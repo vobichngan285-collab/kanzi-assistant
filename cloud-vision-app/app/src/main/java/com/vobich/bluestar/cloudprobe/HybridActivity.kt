@@ -47,7 +47,11 @@ class HybridActivity:Activity(){
     private var profiles=emptyList<CloudProviderStore.Profile>()
     private val metrics=ArrayDeque<String>()
     private fun now()=SystemClock.elapsedRealtime()
-    private fun log(s:String){if(metrics.size>=120)metrics.removeFirst();metrics.addLast(s);report.text=metrics.joinToString("\n\n")}
+    private var uiLogCalls=0L
+    private var uiLogTotalMs=0L
+    private var uiLogMaxMs=0L
+    private var uiLogChars=0
+    private fun log(s:String){val at=now();if(metrics.size>=120)metrics.removeFirst();metrics.addLast(s);val rendered=metrics.joinToString("\n\n");report.text=rendered;val ms=now()-at;uiLogCalls++;uiLogTotalMs+=ms;uiLogMaxMs=maxOf(uiLogMaxMs,ms);uiLogChars=rendered.length}
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
         val scroll=ScrollView(this)
@@ -55,7 +59,7 @@ class HybridActivity:Activity(){
         scroll.addView(root);setContentView(scroll)
         fun label(s:String)=TextView(this).apply{text=s;textSize=18f;root.addView(this)}
         fun button(s:String,action:()->Unit)=Button(this).apply{text=s;root.addView(this);setOnClickListener{action()}}
-        label("端云OCR CPU＋GPU 协同实验 v0.1.5")
+        label("端云OCR CPU＋GPU 协同实验 v0.1.6")
         label("本地冻结 v0.1.11 CPU＋GPU；端云仅发送文字及文字框坐标，不发送照片。AI纠错、合理补全、整理阅读顺序后流式朗读。启用后快捷拍照的朗读文字任务走实验通道；寻找物品和其他任务不变。")
         switch=Switch(this).apply{text="启用端云OCR拍照通道";isChecked=HybridExperiment.enabled(this@HybridActivity);root.addView(this)}
         fullUploadSwitch=Switch(this).apply{text="全量文字上传（关闭：保留0.5过滤）";isChecked=HybridExperiment.fullUpload(this@HybridActivity);root.addView(this);setOnCheckedChangeListener{_,checked->HybridExperiment.saveFullUpload(this@HybridActivity,checked)}}
@@ -98,8 +102,16 @@ class HybridActivity:Activity(){
         offline=button("同图 · 纯离线CPU＋GPU OCR"){start("OFFLINE")}
         visual=button("同图 · 原云端图片识别"){start("VISUAL")}
         button("取消识别 / 停止朗读"){cancel?.cancel();tts?.stop();log("CANCEL run="+sequence)}
+        button("复制完整AI请求（文字＋坐标）"){
+            if(busy){Toast.makeText(this,"请在本次测试结束后复制",Toast.LENGTH_SHORT).show()}
+            else {val prompt=HybridExperiment.latestCloudPrompt()
+                if(prompt==null)Toast.makeText(this,"暂无已准备的端云请求，请先测试",Toast.LENGTH_LONG).show()
+                else {(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("OCR AI input",prompt));Toast.makeText(this,"已复制最近端云请求文字，不含密钥或图片",Toast.LENGTH_LONG).show()}
+            }
+        }
+        label("复制的是原样提交给模型的用户消息，可直接粘贴到豆包；上传策略和提示词以该次请求为准。")
         button("复制完整测试日志（含原文及云端结果）"){
-            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Hybrid OCR",metrics.joinToString("\n")))
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Hybrid OCR",metrics.joinToString("\n")+"\nUI_LOG_DIAG calls=$uiLogCalls total_set_text_ms=$uiLogTotalMs max_set_text_ms=$uiLogMaxMs last_rendered_chars=$uiLogChars includes_join_and_set_text=1 excludes_async_layout=1"))
         }
         button("返回"){finish()}
         report=label("暂无测试");report.setTextIsSelectable(true)
