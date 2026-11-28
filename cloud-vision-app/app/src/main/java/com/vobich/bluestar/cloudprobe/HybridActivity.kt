@@ -49,8 +49,8 @@ class HybridActivity:Activity(){
         scroll.addView(root);setContentView(scroll)
         fun label(s:String)=TextView(this).apply{text=s;textSize=18f;root.addView(this)}
         fun button(s:String,action:()->Unit)=Button(this).apply{text=s;root.addView(this);setOnClickListener{action()}}
-        label("端云OCR纯文字整理实验 v0.1.3")
-        label("端云仅发送识别原文，不发送照片或坐标；AI归类有效文字、过滤乱码，直接返回朗读内容。启用后快捷拍照的朗读文字任务走实验通道；寻找物品和其他任务不变。")
+        label("端云OCR CPU＋GPU 协同实验 v0.1.4")
+        label("本地冻结 v0.1.11 CPU＋GPU；端云仅发送文字及文字框坐标，不发送照片。AI纠错、合理补全、整理阅读顺序后流式朗读。启用后快捷拍照的朗读文字任务走实验通道；寻找物品和其他任务不变。")
         switch=Switch(this).apply{text="启用端云OCR拍照通道";isChecked=HybridExperiment.enabled(this@HybridActivity);root.addView(this)}
         profiles=CloudProviderStore.list(this).filter{it.protocol==CloudProviderStore.CHAT}
         provider=Spinner(this).apply{
@@ -76,19 +76,19 @@ class HybridActivity:Activity(){
             instructionInput.setText(HybridExperiment.DEFAULT_INSTRUCTION)
             HybridExperiment.saveInstruction(this,HybridExperiment.DEFAULT_INSTRUCTION)
         }}
-        label("修改后直接点击同图端云朗读即可生效并保存，无需重新导入；OCR原文自动附加，纯离线和原云端图片对照不受影响。")
+        label("修改后直接点击同图端云朗读即可生效并保存，无需重新导入；OCR文字和坐标自动附加，纯离线和原云端图片对照不受影响。")
         button("保存实验设置"){if(!busy){save();Toast.makeText(this,"已保存",Toast.LENGTH_SHORT).show()}}
-        label("相册选图后自动执行端云流式朗读；下方三种模式使用同一张相册原图，未导入时使用最近快捷拍照。纯云端对照会上传原JPEG，端云只上传识别文本。")
+        label("相册选图后自动执行端云流式朗读；下方三种模式使用同一张相册原图，未导入时使用最近快捷拍照。纯云端对照会上传原JPEG，端云只上传识别文本与坐标。")
         sourceLabel=label("来源：最近快捷拍照")
         album=button("导入相册照片并自动测试"){
             if(!busy)startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="image/*"},41)
         }
         button("切回最近快捷拍照"){if(!busy){albumPhoto=null;albumId="";sourceLabel.text="来源：最近快捷拍照"}}
         hybrid=button("同图 · 端云流式朗读"){start("HYBRID")}
-        offline=button("同图 · 纯离线OCR"){start("OFFLINE")}
+        offline=button("同图 · 纯离线CPU＋GPU OCR"){start("OFFLINE")}
         visual=button("同图 · 原云端图片识别"){start("VISUAL")}
         button("取消识别 / 停止朗读"){cancel?.cancel();tts?.stop();log("CANCEL run="+sequence)}
-        button("复制数值诊断"){
+        button("复制完整测试日志（含原文及云端结果）"){
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Hybrid OCR",metrics.joinToString("\n")))
         }
         button("返回"){finish()}
@@ -187,7 +187,7 @@ class HybridActivity:Activity(){
             job.check();HybridExperiment.record(r)
             val done=now()-at;val streamed=delivered
             runOnUiThread{if(!closed&&seq==sequence&&!job.isCancelled()){
-                log(mode+common+" "+r.details+" end_to_end_ms="+done+" streamed_parts="+streamed)
+                log(mode+common+" "+r.details+" end_to_end_ms="+done+" streamed_parts="+streamed+"\nLOCAL_TEXT_BEGIN\n"+r.raw+"\nLOCAL_TEXT_END\nRESULT_TEXT_BEGIN\n"+r.text+"\nRESULT_TEXT_END")
                 raw.text=r.label+"\n本地原文：\n"+r.raw+"\n\n结果：\n"+r.text
                 if(mode=="HYBRID"&&!r.cloudOk&&streamed>0){
                     tts?.stop();log("PARTIAL_CLOUD_FAILURE"+common+" invalid_for_comparison=1; 请用同图纯离线重测")
@@ -202,7 +202,7 @@ class HybridActivity:Activity(){
             val r=CloudVisionClient.recognize(bytes,service,task,listener,OcrSpeedExperiment.C,network,job)
             job.check();val done=now()-at;val streamed=delivered
             runOnUiThread{if(!closed&&seq==sequence&&!job.isCancelled()){
-                log("VISUAL"+common+" model="+r.model+" jpeg_bytes="+bytes.size+" request_bytes="+r.requestBytes+" upload_ms="+r.uploadMs+" network_ms="+r.networkMs+" first_text_ms="+r.firstTextMs+" first_speakable_ms="+r.firstSpeakableMs+" prompt_tokens="+r.promptTokens+" completion_tokens="+r.completionTokens+" end_to_end_ms="+done+" streamed_parts="+streamed)
+                log("VISUAL"+common+" model="+r.model+" jpeg_bytes="+bytes.size+" request_bytes="+r.requestBytes+" upload_ms="+r.uploadMs+" network_ms="+r.networkMs+" first_text_ms="+r.firstTextMs+" first_speakable_ms="+r.firstSpeakableMs+" prompt_tokens="+r.promptTokens+" completion_tokens="+r.completionTokens+" end_to_end_ms="+done+" streamed_parts="+streamed+"\nRESULT_TEXT_BEGIN\n"+r.text+"\nRESULT_TEXT_END")
                 raw.text="原云端识别结果：\n"+r.text
                 if(streamed==0)queue(r.text,seq,at)
             }}
@@ -211,7 +211,7 @@ class HybridActivity:Activity(){
     private fun failed(t:Throwable,seq:Int,job:CloudVisionClient.Cancellation){
         runOnUiThread{if(!closed&&seq==sequence){
             tts?.stop()
-            log("FAILED run="+seq+" reason="+t.javaClass.simpleName+" cancelled="+job.isCancelled())
+            log("FAILED run="+seq+" reason="+t.javaClass.simpleName+" cancelled="+job.isCancelled()+" message="+t.message)
             raw.text=if(job.isCancelled())"已取消" else if(t is IllegalArgumentException)t.message?:"图片不支持" else "测试未完成，请检查图片、API设置及网络。"
         }}
     }

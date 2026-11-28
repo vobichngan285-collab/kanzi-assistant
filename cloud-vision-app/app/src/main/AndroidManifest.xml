@@ -26,6 +26,8 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/c110_network_security_config">
+        <uses-native-library android:name="libOpenCL.so" android:required="false"/>
+        <service android:name="com.vobich.bluestar.openocrlab.GpuWorker" android:exported="false" android:process=":gpu_worker"/>
         <service android:name=".C110ListenService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice"/>
