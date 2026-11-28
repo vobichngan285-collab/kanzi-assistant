@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 
 // Native GPU lives in a separate process: previous RepSVTR OpenCL crashed.
 // Every handle stays on the same service HandlerThread.
-internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tuning:GpuTuning):AutoCloseable{
+internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tuning:GpuTuning,journalPath:String?=null):AutoCloseable{
  companion object { init{System.loadLibrary("ocr_mnn_jni")} }
  private external fun open(path:String,backend:Int,threads:Int,cachePath:String,tuning:Int):Long
  private external fun run(handle:Long,input:FloatBuffer,shape:LongArray):FloatArray
@@ -21,6 +21,8 @@ internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tu
  private external fun info(handle:Long):String
  private external fun outputShape(handle:Long):IntArray
  private external fun close(handle:Long)
+ private external fun configureJournal(path:String):Boolean
+ val journalReady=journalPath?.let{configureJournal(it)}?:false
  private val handle=open(path,backend,threads,cachePath,tuning.wire).also{check(it!=0L)}
  fun infer(input:FloatBuffer,shape:LongArray)=run(handle,input,shape)
  fun inspect(input:FloatBuffer,shape:LongArray)=inspectNative(handle,input,shape)
@@ -35,10 +37,10 @@ class GpuWorker:Service(){
  private var file:File?=null
  private var tuning=GpuTuning.FAST
  private var threadCount=6
- private var diagnosed=false
- private var verifiedTarget=false
+ private lateinit var journalFile:File
  override fun onCreate(){
   super.onCreate()
+  journalFile=File(File(filesDir,"gpu-crash-evidence").apply{mkdirs()},"stage-"+android.os.Process.myPid()+"-"+System.currentTimeMillis()+".bin")
   thread=HandlerThread("OpenOCR-OpenCL").apply{start()}
   handler=Handler(thread.looper){m->
    val reply=Message.obtain(null,m.what)
@@ -50,15 +52,15 @@ class GpuWorker:Service(){
       // All native handles remain serialized on this HandlerThread.
       val old=engine;engine=null;old?.close();file?.delete();file=null
       tuning=GpuTuning.fromWire(m.arg2)
-      threadCount=m.arg1;diagnosed=false;verifiedTarget=false
+      threadCount=m.arg1
       val stage=SystemClock.elapsedRealtime()
       val f=File.createTempFile("rep-compact-", ".mnn",cacheDir);file=f
       assets.open("rep-compact.mnn").use{src->f.outputStream().use{src.copyTo(it)}}
       val loaded=SystemClock.elapsedRealtime()
       val cache=File(cacheDir,tuning.cacheName)
       val before=cache.length()
-      engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning)
-      b.putString("detail","worker_pid="+android.os.Process.myPid()+" stage_ms="+(loaded-stage)+" load_ms="+(SystemClock.elapsedRealtime()-loaded)+" cache_before_bytes="+before+" "+engine!!.details())
+      engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning,journalFile.absolutePath)
+      b.putString("detail","worker_pid="+android.os.Process.myPid()+" stage_journal="+journalFile.name+" journal_ready="+engine!!.journalReady+" stage_ms="+(loaded-stage)+" load_ms="+(SystemClock.elapsedRealtime()-loaded)+" cache_before_bytes="+before+" "+engine!!.details())
      }
      2->{
       val e=engine?:error("GPU not initialized")
@@ -73,7 +75,7 @@ class GpuWorker:Service(){
         val input=bytes.order(ByteOrder.nativeOrder()).asFloatBuffer()
         var diagnostic=""
         val out=try{e.infer(input,shape)}catch(t:Exception){
-         if(!diagnosed){diagnosed=true;diagnostic=diagnose(e,bytes,shape,t.toString())}
+         diagnostic="FORENSIC_NATIVE_ERROR no_heavy_replay=1"
          throw IllegalStateException(t.toString()+"\n"+diagnostic,t)
         }
         val dims=e.shape()
@@ -84,23 +86,12 @@ class GpuWorker:Service(){
         }
         val allBlank=shape[0]>1&&out.isNotEmpty()&&out.size%2==0&&(out.indices step 2).all{out[it]==0f}
         val ioError=Regex("cl_io_errors=([0-9]+)").find(originalDetail)?.groupValues?.get(1)?.toIntOrNull()?.let{it>0}?:false
-        if((invalid||allBlank||ioError)&&!diagnosed){
-         diagnosed=true
+        if(invalid||allBlank||ioError){
          val firstBad=(0 until out.size/2).firstOrNull{i->val x=out[2*i];val y=out[2*i+1];!x.isFinite()||x<0f||x>=6625f||x!=x.toInt().toFloat()||!y.isFinite()}
          val reason=if(invalid)"invalid_compact first_bad_step=$firstBad pair="+(firstBad?.let{listOf(out[it*2],out[it*2+1])}) else if(ioError)"opencl_transfer_error" else "all_blank_batch"
-         diagnostic=diagnose(e,bytes,shape,reason+" original_detail="+originalDetail)
+         diagnostic="FORENSIC_ANOMALY "+reason+" no_heavy_replay=1"
         }
         require(dims.size==3&&dims[0].toLong()==shape[0]&&dims[2]==2&&out.size<=65536&&dims.fold(1L){a,v->a*v}==out.size.toLong())
-        // Trace the exact previously failing input once, even if now valid.
-        // Preserve original ordinary-path output and detail; diagnostics are not timed benchmarks.
-        if(!invalid&&!ioError&&!verifiedTarget&&tuning==GpuTuning.NONE_LOW&&shape.contentEquals(longArrayOf(1,3,48,423))){
-         val hash=inputDigest(bytes)
-         if(hash=="d946c68f2fff12f21a9c65f3c28d41486e5d1b2ee72bdc8e0ef7d0e0da34f580"){
-          verifiedTarget=true
-          val trace=try{e.inspect(bytes.duplicate().order(ByteOrder.nativeOrder()).apply{rewind()}.asFloatBuffer(),shape)}catch(t:Exception){"MEAN_FIX_TRACE_ERROR "+t}
-          diagnostic+="\nMEAN_FIX_TARGET original_input_sha256=$hash ordinary_output_finite=1 diagnostic_timing_not_benchmark=1\n"+trace.take(140000)
-         }else diagnostic+="\nMEAN_FIX_SHAPE_MATCH input_sha256=$hash target_match=0"
-        }
         val details=originalDetail+" "+diagnostic
         val commands=Regex("executed_commands_by_backend=([^ ]*)").find(details)?.groupValues?.get(1).orEmpty()
         check(Regex("(?:^|,)3:[1-9][0-9]*(?:,|$)").containsMatchIn(commands)){"OpenCL did not execute any traced command: "+details}
@@ -117,8 +108,8 @@ class GpuWorker:Service(){
       val old=engine;engine=null;old?.close()
       val cache=File(cacheDir,tuning.cacheName)
       val before=cache.length()
-      engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning)
-      b.putString("detail","worker_pid="+android.os.Process.myPid()+" session_reset_ms="+(SystemClock.elapsedRealtime()-started)+" cache_before_bytes="+before+" "+engine!!.details())
+      engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning,journalFile.absolutePath)
+      b.putString("detail","worker_pid="+android.os.Process.myPid()+" stage_journal="+journalFile.name+" journal_ready="+engine!!.journalReady+" session_reset_ms="+(SystemClock.elapsedRealtime()-started)+" cache_before_bytes="+before+" "+engine!!.details())
      }
      else->error("unknown GPU message")
     }
@@ -127,41 +118,6 @@ class GpuWorker:Service(){
    runCatching{m.replyTo.send(reply)}
    true
   }
- }
- // Only one anomaly per client session; normal healthy batches keep their path.
- private fun inputDigest(bytes:java.nio.ByteBuffer):String =
-  java.security.MessageDigest.getInstance("SHA-256").apply{update(bytes.duplicate().apply{rewind()})}.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
- private fun diagnose(e:NativeMnn,bytes:java.nio.ByteBuffer,shape:LongArray,reason:String):String{
-  val log=StringBuilder()
-  val digest=inputDigest(bytes)
-  fun input()=bytes.duplicate().order(ByteOrder.nativeOrder()).apply{rewind()}.asFloatBuffer()
-  fun line(s:String){log.append(s).append('\n')}
-  fun summary(out:FloatArray):String{
-   val n=out.size/2
-   var invalidIndex=0;var badScore=0;var blank=0
-   for(i in 0 until n){val x=out[i*2];val y=out[i*2+1];if(!x.isFinite()||x<0f||x>=6625f||x!=x.toInt().toFloat())invalidIndex++;if(!y.isFinite())badScore++;if(x==0f)blank++}
-   return "steps=$n invalid_index=$invalidIndex invalid_score=$badScore zero_index=$blank first="+out.take(8)
-  }
-  line("ROOT_DIAG_BEGIN reason=$reason precision=$tuning shape="+shape.contentToString()+" input_sha256="+digest)
-  // Repeat the ordinary path first. Callback readbacks change synchronization.
-  try{val out=e.infer(input(),shape);line("ROOT_SAME_SESSION "+summary(out)+" "+e.details())}
-  catch(t:Exception){line("ROOT_SAME_SESSION error="+t)}
-  try{line(e.inspect(input(),shape))}catch(t:Exception){line("ROOT_TRACE_EXCEPTION "+t)}
-  val f=file
-  if(f!=null)for(policy in listOf(tuning,GpuTuning.NONE,GpuTuning.NONE_NORMAL).distinct()){
-   // Separate interpreter and unique cache. No re-cropping or padding.
-   var cache:File?=null
-   try{
-    cache=File.createTempFile("rootdiag-", ".cache",cacheDir).also{it.delete()}
-    NativeMnn(f.absolutePath,3,threadCount,cache.absolutePath,policy).use{fresh->
-     try{val out=fresh.infer(input(),shape);line("ROOT_FRESH precision=$policy "+summary(out)+" "+fresh.details())}
-     catch(t:Exception){line("ROOT_FRESH precision=$policy error="+t)}
-    }
-   }catch(t:Exception){line("ROOT_FRESH precision=$policy setup_error="+t)}
-   finally{cache?.delete()}
-  }
-  line("ROOT_DIAG_END diagnostic_timing_not_benchmark=1")
-  return log.toString().take(160000)
  }
  override fun onBind(i:Intent?):IBinder=Messenger(handler).binder
  override fun onDestroy(){
