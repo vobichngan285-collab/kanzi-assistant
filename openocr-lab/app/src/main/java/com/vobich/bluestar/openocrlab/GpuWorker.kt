@@ -31,6 +31,7 @@ internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tu
  override fun close(){close(handle)}
 }
 class GpuWorker:Service(){
+ companion object { private val journalName="stage-"+android.os.Process.myPid()+"-"+System.currentTimeMillis()+".bin" }
  private lateinit var thread:HandlerThread
  private lateinit var handler:Handler
  private var engine:NativeMnn?=null
@@ -40,7 +41,7 @@ class GpuWorker:Service(){
  private lateinit var journalFile:File
  override fun onCreate(){
   super.onCreate()
-  journalFile=File(File(filesDir,"gpu-crash-evidence").apply{mkdirs()},"stage-"+android.os.Process.myPid()+"-"+System.currentTimeMillis()+".bin")
+  journalFile=File(File(filesDir,"gpu-crash-evidence").apply{mkdirs()},journalName)
   thread=HandlerThread("OpenOCR-OpenCL").apply{start()}
   handler=Handler(thread.looper){m->
    val reply=Message.obtain(null,m.what)
