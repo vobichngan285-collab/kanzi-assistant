@@ -1,0 +1,1941 @@
+{
+  "policy": "Keep five newest and earliest in each identical release-title family; retain all non-test releases and atypical assets; runtime protection for referenced tags",
+  "candidates": [
+    {
+      "id": 803794453,
+      "tag": "test-build-517",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (517)"
+    },
+    {
+      "id": 803784197,
+      "tag": "test-build-516",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (516)"
+    },
+    {
+      "id": 803772537,
+      "tag": "test-build-515",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (515)"
+    },
+    {
+      "id": 803736001,
+      "tag": "test-build-514",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (514)"
+    },
+    {
+      "id": 803737217,
+      "tag": "test-build-513",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (513)"
+    },
+    {
+      "id": 803720395,
+      "tag": "test-build-512",
+      "name": "app-release.apk",
+      "size": 210739546,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (512)"
+    },
+    {
+      "id": 803691882,
+      "tag": "test-build-511",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (511)"
+    },
+    {
+      "id": 803651655,
+      "tag": "test-build-510",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (510)"
+    },
+    {
+      "id": 803647832,
+      "tag": "test-build-509",
+      "name": "app-release.apk",
+      "size": 210739547,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (509)"
+    },
+    {
+      "id": 803637901,
+      "tag": "test-build-508",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (508)"
+    },
+    {
+      "id": 803628656,
+      "tag": "test-build-507",
+      "name": "app-release.apk",
+      "size": 210739558,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (507)"
+    },
+    {
+      "id": 803616094,
+      "tag": "test-build-506",
+      "name": "app-release.apk",
+      "size": 210739558,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (506)"
+    },
+    {
+      "id": 803548635,
+      "tag": "test-build-505",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (505)"
+    },
+    {
+      "id": 803424376,
+      "tag": "test-build-504",
+      "name": "app-release.apk",
+      "size": 210739558,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (504)"
+    },
+    {
+      "id": 803414073,
+      "tag": "test-build-503",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (503)"
+    },
+    {
+      "id": 803381239,
+      "tag": "test-build-502",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (502)"
+    },
+    {
+      "id": 803189518,
+      "tag": "test-build-501",
+      "name": "app-release.apk",
+      "size": 210739546,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (501)"
+    },
+    {
+      "id": 803163291,
+      "tag": "test-build-500",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (500)"
+    },
+    {
+      "id": 803151578,
+      "tag": "test-build-499",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (499)"
+    },
+    {
+      "id": 803050438,
+      "tag": "test-build-498",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (498)"
+    },
+    {
+      "id": 802955996,
+      "tag": "test-build-497",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (497)"
+    },
+    {
+      "id": 802950869,
+      "tag": "test-build-496",
+      "name": "app-release.apk",
+      "size": 210739558,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (496)"
+    },
+    {
+      "id": 802938653,
+      "tag": "test-build-495",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (495)"
+    },
+    {
+      "id": 802932694,
+      "tag": "test-build-494",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (494)"
+    },
+    {
+      "id": 802922645,
+      "tag": "test-build-493",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (493)"
+    },
+    {
+      "id": 802912359,
+      "tag": "test-build-492",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (492)"
+    },
+    {
+      "id": 802897241,
+      "tag": "test-build-491",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (491)"
+    },
+    {
+      "id": 802886746,
+      "tag": "test-build-490",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (490)"
+    },
+    {
+      "id": 802868314,
+      "tag": "test-build-489",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (489)"
+    },
+    {
+      "id": 802863887,
+      "tag": "test-build-488",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (488)"
+    },
+    {
+      "id": 802852972,
+      "tag": "test-build-487",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (487)"
+    },
+    {
+      "id": 802847055,
+      "tag": "test-build-486",
+      "name": "app-release.apk",
+      "size": 210739556,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (486)"
+    },
+    {
+      "id": 802845953,
+      "tag": "test-build-485",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (485)"
+    },
+    {
+      "id": 799478004,
+      "tag": "test-build-484",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (484)"
+    },
+    {
+      "id": 799469942,
+      "tag": "test-build-483",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (483)"
+    },
+    {
+      "id": 799469515,
+      "tag": "test-build-482",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (482)"
+    },
+    {
+      "id": 799458049,
+      "tag": "test-build-481",
+      "name": "app-release.apk",
+      "size": 210739541,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (481)"
+    },
+    {
+      "id": 799434759,
+      "tag": "test-build-480",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (480)"
+    },
+    {
+      "id": 799424970,
+      "tag": "test-build-479",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (479)"
+    },
+    {
+      "id": 799415467,
+      "tag": "test-build-478",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (478)"
+    },
+    {
+      "id": 799406886,
+      "tag": "test-build-477",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (477)"
+    },
+    {
+      "id": 799382441,
+      "tag": "test-build-476",
+      "name": "app-release.apk",
+      "size": 210739556,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (476)"
+    },
+    {
+      "id": 799373065,
+      "tag": "test-build-475",
+      "name": "app-release.apk",
+      "size": 210739547,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (475)"
+    },
+    {
+      "id": 799359355,
+      "tag": "test-build-474",
+      "name": "app-release.apk",
+      "size": 210739547,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (474)"
+    },
+    {
+      "id": 799352682,
+      "tag": "test-build-473",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (473)"
+    },
+    {
+      "id": 799296898,
+      "tag": "test-build-472",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (472)"
+    },
+    {
+      "id": 799276186,
+      "tag": "test-build-471",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (471)"
+    },
+    {
+      "id": 799261554,
+      "tag": "test-build-470",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (470)"
+    },
+    {
+      "id": 799216797,
+      "tag": "test-build-469",
+      "name": "app-release.apk",
+      "size": 210739557,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (469)"
+    },
+    {
+      "id": 799188979,
+      "tag": "test-build-468",
+      "name": "app-release.apk",
+      "size": 210739544,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (468)"
+    },
+    {
+      "id": 799177975,
+      "tag": "test-build-467",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (467)"
+    },
+    {
+      "id": 799172962,
+      "tag": "test-build-466",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (466)"
+    },
+    {
+      "id": 799168094,
+      "tag": "test-build-465",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (465)"
+    },
+    {
+      "id": 799153409,
+      "tag": "test-build-464",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (464)"
+    },
+    {
+      "id": 799146183,
+      "tag": "test-build-463",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (463)"
+    },
+    {
+      "id": 799117681,
+      "tag": "test-build-462",
+      "name": "app-release.apk",
+      "size": 210739560,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (462)"
+    },
+    {
+      "id": 799104462,
+      "tag": "test-build-461",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (461)"
+    },
+    {
+      "id": 799081896,
+      "tag": "test-build-460",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (460)"
+    },
+    {
+      "id": 796746841,
+      "tag": "test-build-458",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (458)"
+    },
+    {
+      "id": 795351485,
+      "tag": "test-build-457",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (457)"
+    },
+    {
+      "id": 794920315,
+      "tag": "test-build-456",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (456)"
+    },
+    {
+      "id": 791015593,
+      "tag": "test-build-455",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (455)"
+    },
+    {
+      "id": 785907550,
+      "tag": "test-build-454",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (454)"
+    },
+    {
+      "id": 785856322,
+      "tag": "test-build-453",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (453)"
+    },
+    {
+      "id": 785599042,
+      "tag": "test-build-452",
+      "name": "app-release.apk",
+      "size": 210739556,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (452)"
+    },
+    {
+      "id": 785549656,
+      "tag": "test-build-451",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (451)"
+    },
+    {
+      "id": 784001588,
+      "tag": "test-build-450",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (450)"
+    },
+    {
+      "id": 783807473,
+      "tag": "test-build-449",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (449)"
+    },
+    {
+      "id": 783735972,
+      "tag": "test-build-448",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (448)"
+    },
+    {
+      "id": 783616436,
+      "tag": "test-build-447",
+      "name": "app-release.apk",
+      "size": 210739547,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (447)"
+    },
+    {
+      "id": 783484509,
+      "tag": "test-build-446",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (446)"
+    },
+    {
+      "id": 783422127,
+      "tag": "test-build-445",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (445)"
+    },
+    {
+      "id": 783357953,
+      "tag": "test-build-444",
+      "name": "app-release.apk",
+      "size": 210739558,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (444)"
+    },
+    {
+      "id": 783219992,
+      "tag": "test-build-443",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (443)"
+    },
+    {
+      "id": 783131662,
+      "tag": "test-build-442",
+      "name": "app-release.apk",
+      "size": 210739557,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (442)"
+    },
+    {
+      "id": 772495615,
+      "tag": "test-build-441",
+      "name": "app-release.apk",
+      "size": 210739542,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (441)"
+    },
+    {
+      "id": 772175203,
+      "tag": "test-build-440",
+      "name": "app-release.apk",
+      "size": 210739546,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (440)"
+    },
+    {
+      "id": 771800448,
+      "tag": "test-build-439",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (439)"
+    },
+    {
+      "id": 771719357,
+      "tag": "test-build-438",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (438)"
+    },
+    {
+      "id": 771348972,
+      "tag": "test-build-437",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (437)"
+    },
+    {
+      "id": 771253997,
+      "tag": "test-build-436",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (436)"
+    },
+    {
+      "id": 771119650,
+      "tag": "test-build-435",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (435)"
+    },
+    {
+      "id": 771083263,
+      "tag": "test-build-434",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (434)"
+    },
+    {
+      "id": 770874033,
+      "tag": "test-build-433",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (433)"
+    },
+    {
+      "id": 770602574,
+      "tag": "test-build-432",
+      "name": "app-release.apk",
+      "size": 210739547,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (432)"
+    },
+    {
+      "id": 770602318,
+      "tag": "test-build-431",
+      "name": "app-release.apk",
+      "size": 210739560,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (431)"
+    },
+    {
+      "id": 770471599,
+      "tag": "test-build-430",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (430)"
+    },
+    {
+      "id": 770347025,
+      "tag": "test-build-429",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (429)"
+    },
+    {
+      "id": 770297089,
+      "tag": "test-build-428",
+      "name": "app-release.apk",
+      "size": 210739556,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (428)"
+    },
+    {
+      "id": 768760579,
+      "tag": "test-build-427",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (427)"
+    },
+    {
+      "id": 768692524,
+      "tag": "test-build-426",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (426)"
+    },
+    {
+      "id": 768633482,
+      "tag": "test-build-425",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (425)"
+    },
+    {
+      "id": 768428031,
+      "tag": "test-build-424",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (424)"
+    },
+    {
+      "id": 768364200,
+      "tag": "test-build-423",
+      "name": "app-release.apk",
+      "size": 210739560,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (423)"
+    },
+    {
+      "id": 768191873,
+      "tag": "test-build-422",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (422)"
+    },
+    {
+      "id": 767625522,
+      "tag": "test-build-421",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (421)"
+    },
+    {
+      "id": 767590094,
+      "tag": "test-build-420",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (420)"
+    },
+    {
+      "id": 767401995,
+      "tag": "test-build-419",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (419)"
+    },
+    {
+      "id": 767365030,
+      "tag": "test-build-418",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (418)"
+    },
+    {
+      "id": 767263710,
+      "tag": "test-build-417",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (417)"
+    },
+    {
+      "id": 766923951,
+      "tag": "test-build-416",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (416)"
+    },
+    {
+      "id": 766804472,
+      "tag": "test-build-415",
+      "name": "app-release.apk",
+      "size": 210739557,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (415)"
+    },
+    {
+      "id": 766749335,
+      "tag": "test-build-414",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (414)"
+    },
+    {
+      "id": 766660615,
+      "tag": "test-build-413",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (413)"
+    },
+    {
+      "id": 766468673,
+      "tag": "test-build-412",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (412)"
+    },
+    {
+      "id": 766066916,
+      "tag": "test-build-411",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (411)"
+    },
+    {
+      "id": 765950390,
+      "tag": "test-build-410",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (410)"
+    },
+    {
+      "id": 765864691,
+      "tag": "test-build-409",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (409)"
+    },
+    {
+      "id": 765800885,
+      "tag": "test-build-408",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (408)"
+    },
+    {
+      "id": 765786645,
+      "tag": "test-build-407",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (407)"
+    },
+    {
+      "id": 764539560,
+      "tag": "test-build-406",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (406)"
+    },
+    {
+      "id": 764214532,
+      "tag": "test-build-405",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (405)"
+    },
+    {
+      "id": 764169137,
+      "tag": "test-build-404",
+      "name": "app-release.apk",
+      "size": 210739546,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (404)"
+    },
+    {
+      "id": 764116497,
+      "tag": "test-build-403",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (403)"
+    },
+    {
+      "id": 764058240,
+      "tag": "test-build-402",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (402)"
+    },
+    {
+      "id": 763994915,
+      "tag": "test-build-401",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (401)"
+    },
+    {
+      "id": 763900420,
+      "tag": "test-build-400",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (400)"
+    },
+    {
+      "id": 763860925,
+      "tag": "test-build-399",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (399)"
+    },
+    {
+      "id": 758193795,
+      "tag": "test-build-398",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (398)"
+    },
+    {
+      "id": 758189228,
+      "tag": "test-build-397",
+      "name": "app-release.apk",
+      "size": 210739547,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (397)"
+    },
+    {
+      "id": 758179192,
+      "tag": "test-build-396",
+      "name": "app-release.apk",
+      "size": 210739547,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (396)"
+    },
+    {
+      "id": 758180894,
+      "tag": "test-build-395",
+      "name": "app-release.apk",
+      "size": 210739564,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (395)"
+    },
+    {
+      "id": 758148290,
+      "tag": "test-build-394",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (394)"
+    },
+    {
+      "id": 758153047,
+      "tag": "test-build-393",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (393)"
+    },
+    {
+      "id": 758120554,
+      "tag": "test-build-392",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (392)"
+    },
+    {
+      "id": 758119467,
+      "tag": "test-build-391",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (391)"
+    },
+    {
+      "id": 751780997,
+      "tag": "test-build-390",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (390)"
+    },
+    {
+      "id": 751501751,
+      "tag": "test-build-389",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (389)"
+    },
+    {
+      "id": 750861906,
+      "tag": "test-build-388",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (388)"
+    },
+    {
+      "id": 750610311,
+      "tag": "test-build-387",
+      "name": "app-release.apk",
+      "size": 210739558,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (387)"
+    },
+    {
+      "id": 750606852,
+      "tag": "test-build-386",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (386)"
+    },
+    {
+      "id": 750583952,
+      "tag": "test-build-385",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (385)"
+    },
+    {
+      "id": 750562884,
+      "tag": "test-build-384",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (384)"
+    },
+    {
+      "id": 750535718,
+      "tag": "test-build-383",
+      "name": "app-release.apk",
+      "size": 210739556,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (383)"
+    },
+    {
+      "id": 750533028,
+      "tag": "test-build-382",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (382)"
+    },
+    {
+      "id": 750368477,
+      "tag": "test-build-381",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (381)"
+    },
+    {
+      "id": 750324398,
+      "tag": "test-build-380",
+      "name": "app-release.apk",
+      "size": 210739546,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (380)"
+    },
+    {
+      "id": 750323437,
+      "tag": "test-build-379",
+      "name": "app-release.apk",
+      "size": 210739560,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (379)"
+    },
+    {
+      "id": 750293282,
+      "tag": "test-build-378",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (378)"
+    },
+    {
+      "id": 750263702,
+      "tag": "test-build-377",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (377)"
+    },
+    {
+      "id": 750237839,
+      "tag": "test-build-376",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (376)"
+    },
+    {
+      "id": 750102928,
+      "tag": "test-build-375",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (375)"
+    },
+    {
+      "id": 749948010,
+      "tag": "test-build-374",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (374)"
+    },
+    {
+      "id": 749723634,
+      "tag": "test-build-373",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (373)"
+    },
+    {
+      "id": 748458849,
+      "tag": "test-build-372",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (372)"
+    },
+    {
+      "id": 748376528,
+      "tag": "test-build-371",
+      "name": "app-release.apk",
+      "size": 210739544,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (371)"
+    },
+    {
+      "id": 748346577,
+      "tag": "test-build-370",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (370)"
+    },
+    {
+      "id": 748308477,
+      "tag": "test-build-369",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (369)"
+    },
+    {
+      "id": 748256156,
+      "tag": "test-build-368",
+      "name": "app-release.apk",
+      "size": 210739547,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (368)"
+    },
+    {
+      "id": 748255697,
+      "tag": "test-build-367",
+      "name": "app-release.apk",
+      "size": 210739557,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (367)"
+    },
+    {
+      "id": 747090261,
+      "tag": "test-build-366",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (366)"
+    },
+    {
+      "id": 747049412,
+      "tag": "test-build-365",
+      "name": "app-release.apk",
+      "size": 210739547,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (365)"
+    },
+    {
+      "id": 747015942,
+      "tag": "test-build-364",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (364)"
+    },
+    {
+      "id": 746977494,
+      "tag": "test-build-363",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (363)"
+    },
+    {
+      "id": 746938550,
+      "tag": "test-build-362",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (362)"
+    },
+    {
+      "id": 746905243,
+      "tag": "test-build-361",
+      "name": "app-release.apk",
+      "size": 210739560,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (361)"
+    },
+    {
+      "id": 746865778,
+      "tag": "test-build-360",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (360)"
+    },
+    {
+      "id": 746812768,
+      "tag": "test-build-359",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (359)"
+    },
+    {
+      "id": 746791490,
+      "tag": "test-build-358",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (358)"
+    },
+    {
+      "id": 746589636,
+      "tag": "test-build-357",
+      "name": "app-release.apk",
+      "size": 210739556,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (357)"
+    },
+    {
+      "id": 717312767,
+      "tag": "test-build-356",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (356)"
+    },
+    {
+      "id": 716706648,
+      "tag": "test-build-355",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (355)"
+    },
+    {
+      "id": 716525382,
+      "tag": "test-build-354",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (354)"
+    },
+    {
+      "id": 716395867,
+      "tag": "test-build-353",
+      "name": "app-release.apk",
+      "size": 210739557,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (353)"
+    },
+    {
+      "id": 716379986,
+      "tag": "test-build-352",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (352)"
+    },
+    {
+      "id": 716367168,
+      "tag": "test-build-351",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (351)"
+    },
+    {
+      "id": 716315710,
+      "tag": "test-build-350",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (350)"
+    },
+    {
+      "id": 716314357,
+      "tag": "test-build-349",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (349)"
+    },
+    {
+      "id": 716255804,
+      "tag": "test-build-348",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (348)"
+    },
+    {
+      "id": 715953669,
+      "tag": "test-build-347",
+      "name": "app-release.apk",
+      "size": 210739562,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (347)"
+    },
+    {
+      "id": 715818893,
+      "tag": "test-build-346",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (346)"
+    },
+    {
+      "id": 715814851,
+      "tag": "test-build-345",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (345)"
+    },
+    {
+      "id": 715721631,
+      "tag": "test-build-344",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (344)"
+    },
+    {
+      "id": 714463551,
+      "tag": "test-build-343",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (343)"
+    },
+    {
+      "id": 714465969,
+      "tag": "test-build-342",
+      "name": "app-release.apk",
+      "size": 210739558,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (342)"
+    },
+    {
+      "id": 714424932,
+      "tag": "test-build-341",
+      "name": "app-release.apk",
+      "size": 210739550,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (341)"
+    },
+    {
+      "id": 714365107,
+      "tag": "test-build-340",
+      "name": "app-release.apk",
+      "size": 210739548,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (340)"
+    },
+    {
+      "id": 714164786,
+      "tag": "test-build-339",
+      "name": "app-release.apk",
+      "size": 210739540,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (339)"
+    },
+    {
+      "id": 714046325,
+      "tag": "test-build-338",
+      "name": "app-release.apk",
+      "size": 210739558,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (338)"
+    },
+    {
+      "id": 713900714,
+      "tag": "test-build-337",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (337)"
+    },
+    {
+      "id": 713632398,
+      "tag": "test-build-336",
+      "name": "app-release.apk",
+      "size": 210739558,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (336)"
+    },
+    {
+      "id": 713388456,
+      "tag": "test-build-335",
+      "name": "app-release.apk",
+      "size": 210739561,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (335)"
+    },
+    {
+      "id": 713312473,
+      "tag": "test-build-334",
+      "name": "app-release.apk",
+      "size": 210739557,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (334)"
+    },
+    {
+      "id": 712929216,
+      "tag": "test-build-333",
+      "name": "app-release.apk",
+      "size": 210739557,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (333)"
+    },
+    {
+      "id": 712814194,
+      "tag": "test-build-332",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (332)"
+    },
+    {
+      "id": 712780922,
+      "tag": "test-build-331",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (331)"
+    },
+    {
+      "id": 710366387,
+      "tag": "test-build-330",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (330)"
+    },
+    {
+      "id": 710056420,
+      "tag": "test-build-329",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (329)"
+    },
+    {
+      "id": 709971366,
+      "tag": "test-build-328",
+      "name": "app-release.apk",
+      "size": 210739564,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (328)"
+    },
+    {
+      "id": 709910273,
+      "tag": "test-build-327",
+      "name": "app-release.apk",
+      "size": 210739549,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (327)"
+    },
+    {
+      "id": 709681294,
+      "tag": "test-build-326",
+      "name": "app-release.apk",
+      "size": 210739542,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (326)"
+    },
+    {
+      "id": 708815869,
+      "tag": "test-build-325",
+      "name": "app-release.apk",
+      "size": 210739544,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (325)"
+    },
+    {
+      "id": 708704138,
+      "tag": "test-build-324",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (324)"
+    },
+    {
+      "id": 708615961,
+      "tag": "test-build-323",
+      "name": "app-release.apk",
+      "size": 210739551,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (323)"
+    },
+    {
+      "id": 708565116,
+      "tag": "test-build-322",
+      "name": "app-release.apk",
+      "size": 210739552,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (322)"
+    },
+    {
+      "id": 708501901,
+      "tag": "test-build-321",
+      "name": "app-release.apk",
+      "size": 210739546,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (321)"
+    },
+    {
+      "id": 708405044,
+      "tag": "test-build-320",
+      "name": "app-release.apk",
+      "size": 210739559,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (320)"
+    },
+    {
+      "id": 708355966,
+      "tag": "test-build-319",
+      "name": "app-release.apk",
+      "size": 210739546,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (319)"
+    },
+    {
+      "id": 708336122,
+      "tag": "test-build-318",
+      "name": "app-release.apk",
+      "size": 210739545,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (318)"
+    },
+    {
+      "id": 708305562,
+      "tag": "test-build-317",
+      "name": "app-release.apk",
+      "size": 210739556,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (317)"
+    },
+    {
+      "id": 707941123,
+      "tag": "test-build-316",
+      "name": "app-release.apk",
+      "size": 210739553,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (316)"
+    },
+    {
+      "id": 694229466,
+      "tag": "test-build-56",
+      "name": "app-release.apk",
+      "size": 210739555,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (56)"
+    },
+    {
+      "id": 694225514,
+      "tag": "test-build-55",
+      "name": "app-release.apk",
+      "size": 210739554,
+      "release_name": "看字助手测试版 0.6.0 PP-OCRv6 (55)"
+    },
+    {
+      "id": 701563534,
+      "tag": "test-build-310",
+      "name": "app-release.apk",
+      "size": 387859790,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (310)"
+    },
+    {
+      "id": 701561277,
+      "tag": "test-build-309",
+      "name": "app-release.apk",
+      "size": 387859782,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (309)"
+    },
+    {
+      "id": 701561823,
+      "tag": "test-build-308",
+      "name": "app-release.apk",
+      "size": 387859800,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (308)"
+    },
+    {
+      "id": 701559422,
+      "tag": "test-build-307",
+      "name": "app-release.apk",
+      "size": 387859788,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (307)"
+    },
+    {
+      "id": 701560112,
+      "tag": "test-build-306",
+      "name": "app-release.apk",
+      "size": 387859792,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (306)"
+    },
+    {
+      "id": 701486771,
+      "tag": "test-build-303",
+      "name": "app-release.apk",
+      "size": 313852609,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (303)"
+    },
+    {
+      "id": 701488249,
+      "tag": "test-build-302",
+      "name": "app-release.apk",
+      "size": 313852604,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (302)"
+    },
+    {
+      "id": 701477110,
+      "tag": "test-build-301",
+      "name": "app-release.apk",
+      "size": 313852607,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (301)"
+    },
+    {
+      "id": 701479686,
+      "tag": "test-build-300",
+      "name": "app-release.apk",
+      "size": 313852609,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (300)"
+    },
+    {
+      "id": 701481018,
+      "tag": "test-build-299",
+      "name": "app-release.apk",
+      "size": 313852597,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (299)"
+    },
+    {
+      "id": 701477009,
+      "tag": "test-build-298",
+      "name": "app-release.apk",
+      "size": 313852600,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (298)"
+    },
+    {
+      "id": 701437237,
+      "tag": "test-build-282",
+      "name": "app-release.apk",
+      "size": 260010214,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (282)"
+    },
+    {
+      "id": 701326914,
+      "tag": "test-build-280",
+      "name": "app-release.apk",
+      "size": 260010207,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (280)"
+    },
+    {
+      "id": 701329952,
+      "tag": "test-build-279",
+      "name": "app-release.apk",
+      "size": 260010212,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (279)"
+    },
+    {
+      "id": 701269192,
+      "tag": "test-build-274",
+      "name": "app-release.apk",
+      "size": 260010214,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (274)"
+    },
+    {
+      "id": 701223408,
+      "tag": "test-build-270",
+      "name": "app-release.apk",
+      "size": 260010209,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (270)"
+    },
+    {
+      "id": 701217171,
+      "tag": "test-build-269",
+      "name": "app-release.apk",
+      "size": 260010207,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (269)"
+    },
+    {
+      "id": 701157708,
+      "tag": "test-build-264",
+      "name": "app-release.apk",
+      "size": 260010229,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (264)"
+    },
+    {
+      "id": 701127056,
+      "tag": "test-build-256",
+      "name": "app-release.apk",
+      "size": 260010220,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (256)"
+    },
+    {
+      "id": 701127142,
+      "tag": "test-build-255",
+      "name": "app-release.apk",
+      "size": 260010213,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (255)"
+    },
+    {
+      "id": 701124032,
+      "tag": "test-build-254",
+      "name": "app-release.apk",
+      "size": 260010220,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (254)"
+    },
+    {
+      "id": 701120488,
+      "tag": "test-build-253",
+      "name": "app-release.apk",
+      "size": 260010224,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (253)"
+    },
+    {
+      "id": 701118897,
+      "tag": "test-build-252",
+      "name": "app-release.apk",
+      "size": 260010209,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (252)"
+    },
+    {
+      "id": 700961011,
+      "tag": "test-build-242",
+      "name": "app-release.apk",
+      "size": 260010215,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (242)"
+    },
+    {
+      "id": 700959808,
+      "tag": "test-build-241",
+      "name": "app-release.apk",
+      "size": 260010211,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (241)"
+    },
+    {
+      "id": 700958079,
+      "tag": "test-build-240",
+      "name": "app-release.apk",
+      "size": 260010217,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (240)"
+    },
+    {
+      "id": 700959013,
+      "tag": "test-build-239",
+      "name": "app-release.apk",
+      "size": 260010216,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (239)"
+    },
+    {
+      "id": 700957473,
+      "tag": "test-build-238",
+      "name": "app-release.apk",
+      "size": 260010216,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (238)"
+    },
+    {
+      "id": 700949419,
+      "tag": "test-build-237",
+      "name": "app-release.apk",
+      "size": 260010228,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (237)"
+    },
+    {
+      "id": 700950113,
+      "tag": "test-build-236",
+      "name": "app-release.apk",
+      "size": 260010226,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (236)"
+    },
+    {
+      "id": 700931057,
+      "tag": "test-build-234",
+      "name": "app-release.apk",
+      "size": 260010222,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (234)"
+    },
+    {
+      "id": 700928561,
+      "tag": "test-build-233",
+      "name": "app-release.apk",
+      "size": 260010222,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (233)"
+    },
+    {
+      "id": 700926748,
+      "tag": "test-build-232",
+      "name": "app-release.apk",
+      "size": 260010225,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (232)"
+    },
+    {
+      "id": 700924431,
+      "tag": "test-build-231",
+      "name": "app-release.apk",
+      "size": 260010222,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (231)"
+    },
+    {
+      "id": 700924291,
+      "tag": "test-build-230",
+      "name": "app-release.apk",
+      "size": 260010232,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (230)"
+    },
+    {
+      "id": 700879255,
+      "tag": "test-build-227",
+      "name": "app-release.apk",
+      "size": 260010214,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (227)"
+    },
+    {
+      "id": 700876039,
+      "tag": "test-build-226",
+      "name": "app-release.apk",
+      "size": 260010207,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (226)"
+    },
+    {
+      "id": 700875203,
+      "tag": "test-build-225",
+      "name": "app-release.apk",
+      "size": 260010218,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (225)"
+    },
+    {
+      "id": 700850744,
+      "tag": "test-build-222",
+      "name": "app-release.apk",
+      "size": 260010209,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (222)"
+    },
+    {
+      "id": 700847435,
+      "tag": "test-build-221",
+      "name": "app-release.apk",
+      "size": 260010207,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (221)"
+    },
+    {
+      "id": 700849203,
+      "tag": "test-build-220",
+      "name": "app-release.apk",
+      "size": 260010223,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (220)"
+    },
+    {
+      "id": 700820881,
+      "tag": "test-build-213",
+      "name": "app-release.apk",
+      "size": 260010212,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (213)"
+    },
+    {
+      "id": 700819745,
+      "tag": "test-build-212",
+      "name": "app-release.apk",
+      "size": 260010213,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (212)"
+    },
+    {
+      "id": 700815527,
+      "tag": "test-build-211",
+      "name": "app-release.apk",
+      "size": 260010218,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (211)"
+    },
+    {
+      "id": 700812494,
+      "tag": "test-build-210",
+      "name": "app-release.apk",
+      "size": 260010208,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (210)"
+    },
+    {
+      "id": 700812937,
+      "tag": "test-build-209",
+      "name": "app-release.apk",
+      "size": 260010213,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (209)"
+    },
+    {
+      "id": 700801757,
+      "tag": "test-build-208",
+      "name": "app-release.apk",
+      "size": 259993821,
+      "release_name": "看字助手测试版 0.9.9 轻量版面AI与规则混合实验 (208)"
+    },
+    {
+      "id": 697240404,
+      "tag": "test-build-157",
+      "name": "app-release.apk",
+      "size": 231141649,
+      "release_name": "看字助手测试版 0.7.7 PP-OCRv6 Small (157)"
+    },
+    {
+      "id": 697239329,
+      "tag": "test-build-156",
+      "name": "app-release.apk",
+      "size": 231141647,
+      "release_name": "看字助手测试版 0.7.7 PP-OCRv6 Small (156)"
+    },
+    {
+      "id": 697239836,
+      "tag": "test-build-155",
+      "name": "app-release.apk",
+      "size": 231141646,
+      "release_name": "看字助手测试版 0.7.7 PP-OCRv6 Small (155)"
+    },
+    {
+      "id": 697239643,
+      "tag": "test-build-154",
+      "name": "app-release.apk",
+      "size": 231141652,
+      "release_name": "看字助手测试版 0.7.7 PP-OCRv6 Small (154)"
+    },
+    {
+      "id": 697238159,
+      "tag": "test-build-153",
+      "name": "app-release.apk",
+      "size": 231141653,
+      "release_name": "看字助手测试版 0.7.7 PP-OCRv6 Small (153)"
+    },
+    {
+      "id": 697236638,
+      "tag": "test-build-152",
+      "name": "app-release.apk",
+      "size": 231141660,
+      "release_name": "看字助手测试版 0.7.7 PP-OCRv6 Small (152)"
+    },
+    {
+      "id": 697236932,
+      "tag": "test-build-151",
+      "name": "app-release.apk",
+      "size": 231141661,
+      "release_name": "看字助手测试版 0.7.7 PP-OCRv6 Small (151)"
+    },
+    {
+      "id": 697237239,
+      "tag": "test-build-150",
+      "name": "app-release.apk",
+      "size": 231141649,
+      "release_name": "看字助手测试版 0.7.7 PP-OCRv6 Small (150)"
+    },
+    {
+      "id": 697236391,
+      "tag": "test-build-149",
+      "name": "app-release.apk",
+      "size": 231141643,
+      "release_name": "看字助手测试版 0.7.7 PP-OCRv6 Small (149)"
+    },
+    {
+      "id": 697237879,
+      "tag": "test-build-148",
+      "name": "app-release.apk",
+      "size": 231141649,
+      "release_name": "看字助手测试版 0.7.7 PP-OCRv6 Small (148)"
+    },
+    {
+      "id": 696176588,
+      "tag": "test-build-132",
+      "name": "app-release.apk",
+      "size": 210755951,
+      "release_name": "看字助手测试版 0.7.4 PP-OCRv6 (132)"
+    },
+    {
+      "id": 696178276,
+      "tag": "test-build-131",
+      "name": "app-release.apk",
+      "size": 210755959,
+      "release_name": "看字助手测试版 0.7.4 PP-OCRv6 (131)"
+    },
+    {
+      "id": 696135909,
+      "tag": "test-build-130",
+      "name": "app-release.apk",
+      "size": 210755956,
+      "release_name": "看字助手测试版 0.7.4 PP-OCRv6 (130)"
+    }
+  ],
+  "protected_test_tags": [
+    "test-build-522",
+    "test-build-521",
+    "test-build-520",
+    "test-build-519",
+    "test-build-518",
+    "test-build-54",
+    "test-build-315",
+    "test-build-314",
+    "test-build-313",
+    "test-build-312",
+    "test-build-311",
+    "test-build-207",
+    "test-build-204",
+    "test-build-200",
+    "test-build-199",
+    "test-build-198",
+    "test-build-195",
+    "test-build-194",
+    "test-build-192",
+    "test-build-189",
+    "test-build-188",
+    "test-build-187",
+    "test-build-185",
+    "test-build-183",
+    "test-build-182",
+    "test-build-181",
+    "test-build-180",
+    "test-build-179",
+    "test-build-177",
+    "test-build-99",
+    "test-build-97",
+    "test-build-95",
+    "test-build-92",
+    "test-build-88",
+    "test-build-86",
+    "test-build-53",
+    "test-build-52",
+    "test-build-50",
+    "test-build-49",
+    "test-build-47",
+    "test-build-46",
+    "test-build-45",
+    "test-build-44",
+    "test-build-40",
+    "test-build-38",
+    "test-build-176",
+    "test-build-174",
+    "test-build-173",
+    "test-build-172",
+    "test-build-170",
+    "test-build-169",
+    "test-build-168",
+    "test-build-167",
+    "test-build-166",
+    "test-build-164",
+    "test-build-162",
+    "test-build-161",
+    "test-build-160",
+    "test-build-159",
+    "test-build-158",
+    "test-build-147",
+    "test-build-146",
+    "test-build-145",
+    "test-build-142",
+    "test-build-141",
+    "test-build-140",
+    "test-build-137",
+    "test-build-136",
+    "test-build-135",
+    "test-build-134",
+    "test-build-133",
+    "test-build-129",
+    "test-build-123",
+    "test-build-121",
+    "test-build-118",
+    "test-build-116",
+    "test-build-113",
+    "test-build-111",
+    "test-build-107",
+    "test-build-101",
+    "test-build-6",
+    "test-build-5",
+    "test-build-4",
+    "test-build-3",
+    "test-build-23",
+    "test-build-22",
+    "test-build-2",
+    "test-build-18",
+    "test-build-17",
+    "test-build-16",
+    "test-build-15",
+    "test-build-14",
+    "test-build-13"
+  ]
+}
