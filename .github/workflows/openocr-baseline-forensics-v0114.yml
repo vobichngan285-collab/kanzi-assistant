@@ -64,7 +64,7 @@ jobs:
           root=Path('openocr-lab/app/src/main')
           with ZipFile('baseline.apk') as z:
               for n in z.namelist():
-                  if n.startswith('assets/') and not n.endswith('/'):
+                  if n.startswith('assets/') and not n.startswith('assets/dexopt/') and not n.endswith('/'):
                       p=root/n
                       p.parent.mkdir(parents=True,exist_ok=True)
                       p.write_bytes(z.read(n))
@@ -101,7 +101,7 @@ jobs:
           from pathlib import Path
           import hashlib,json
           def hashes(z):
-              return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/') and (n.startswith('assets/') or n.startswith('lib/'))}
+              return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/') and ((n.startswith('assets/') and not n.startswith('assets/dexopt/')) or n.startswith('lib/'))}
           with ZipFile('baseline.apk') as a, ZipFile('openocr-lab/app/build/outputs/apk/release/app-release.apk') as b:
               old,new=hashes(a),hashes(b)
               assert old.keys()==new.keys(), (old.keys()-new.keys(),new.keys()-old.keys())
@@ -109,7 +109,7 @@ jobs:
               assert not mismatches,mismatches
               for lib in ('libMNN.so','libocr_mnn_jni.so','libc++_shared.so','libonnxruntime.so','libopencv_java4.so'):
                   assert 'lib/arm64-v8a/'+lib in old,lib
-              Path('release/frozen-binary-verification.json').write_text(json.dumps({'baseline_apk_sha256':'3f02b3e1e37720422c1ed448d02a3dbe4b9f22bb5c4e732f9390248f45963bcb','all_native_libraries_and_assets_identical':True,'sha256_by_entry':old},indent=2)+'\n')
+              Path('release/frozen-binary-verification.json').write_text(json.dumps({'baseline_apk_sha256':'3f02b3e1e37720422c1ed448d02a3dbe4b9f22bb5c4e732f9390248f45963bcb','all_native_libraries_and_assets_identical':True,'excluded_generated_metadata':'assets/dexopt/ (Android ART profiles, regenerated for new DEX)','sha256_by_entry':old},indent=2)+'\n')
               print('ALL_NATIVE_LIBRARIES_AND_ASSETS_BYTE_IDENTICAL',len(old))
           PY
           cp "$APK" release/BlueStar_OpenOCR_Cooperative_0.1.14.apk
