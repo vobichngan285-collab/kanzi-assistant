@@ -1,32 +1,81 @@
-name: Review historical APK cleanup
+name: Batch cleanup of obsolete APKs
 on:
   workflow_dispatch:
     inputs:
-      confirm:
-        description: 'Type DELETE-REVIEWED to delete approved assets; otherwise preview'
-        required: false
-        default: 'PREVIEW'
+      mode:
+        description: 'DELETE = remove redundant APKs; PREVIEW = show list only'
+        type: choice
+        options:
+          - PREVIEW
+          - DELETE
+        default: PREVIEW
 permissions:
   contents: write
+concurrency:
+  group: manual-apk-cleanup
+  cancel-in-progress: false
 jobs:
   cleanup:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Review or delete explicitly approved APK assets
+        with:
+          fetch-depth: 0
+      - name: Audit dependencies and clean frozen asset list
         env:
           GH_TOKEN: ${{ github.token }}
-          CONFIRM: ${{ inputs.confirm }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add | map(select(.tag_name | test("^test-build-[0-9]+$"))) | sort_by(.tag_name | split("-") | last | tonumber) | reverse | .[5:] | map(. as $r | .assets[] | select(.name | endswith(".apk")) | {id,name,size,tag:$r.tag_name})' > /tmp/candidates.json
-          jq -r '.[] | [.id,.tag,.name,.size] | @tsv' /tmp/candidates.json >> "$GITHUB_STEP_SUMMARY"
-          if [ "$CONFIRM" != DELETE-REVIEWED ]; then exit 0; fi
-          test -s cleanup/approved-assets.txt || { echo "No audited asset IDs approved"; exit 1; }
-          while IFS= read -r id; do
-            [[ "$id" =~ ^[0-9]+$ ]] || exit 1
-            jq -e --argjson id "$id" 'any(.[]; .id == $id)' /tmp/candidates.json >/dev/null || exit 1
-          done < cleanup/approved-assets.txt
-          while IFS= read -r id; do
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
-          done < cleanup/approved-assets.txt
+          git fetch --force origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add' > /tmp/releases.json
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+          manifest = json.loads(Path('cleanup/approved-assets.json').read_text())
+          releases = json.loads(Path('/tmp/releases.json').read_text())
+          protected = set(manifest['protected_test_tags'])
+          pattern = re.compile(r'test-build-[0-9]+')
+          dynamic = re.compile(r'releases/download/test-build-(?![0-9])|gh\s+release\s+download[^\n]*test-build-(?![0-9])')
+          refs = subprocess.check_output(['git','for-each-ref','--format=%(refname)','refs/remotes/origin','refs/tags'], text=True).splitlines()
+          trees = set()
+          for ref in refs:
+              trees.add(subprocess.check_output(['git','rev-parse',ref+'^{tree}'],text=True).strip())
+          for tree in sorted(trees):
+              p = subprocess.run(['git','grep','-h','-I','-E','test-build-',tree,'--','.',':(exclude)cleanup/**',':(exclude).github/workflows/cleanup-apks.yml'],capture_output=True,text=True,errors='replace')
+              if p.returncode not in (0,1):
+                  raise SystemExit('Dependency scan failed; no deletion')
+              if dynamic.search(p.stdout):
+                  raise SystemExit('Dynamic test-build download reference found; no deletion')
+              protected.update(pattern.findall(p.stdout))
+          for r in releases:
+              protected.update(pattern.findall(r.get('body') or ''))
+          tests = sorted((r for r in releases if pattern.fullmatch(r['tag_name'])),key=lambda r:int(r['tag_name'].split('-')[-1]),reverse=True)
+          protected.update(r['tag_name'] for r in tests[:5])
+          by_tag = {r['tag_name']:r for r in releases}
+          planned = []
+          for a in manifest['candidates']:
+              r = by_tag.get(a['tag'])
+              if not r or a['tag'] in protected or not r['prerelease'] or r['draft'] or r['name'] != a['release_name']:
+                  continue
+              if len(r['assets']) != 1:
+                  continue
+              live = r['assets'][0]
+              if live['id'] == a['id'] and live['name'] == a['name'] == 'app-release.apk' and live['size'] == a['size']:
+                  planned.append(a)
+          summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
+          with summary.open('a') as f:
+              f.write(f"Scanned {len(trees)} unique Git trees; eligible APKs: {len(planned)}; bytes: {sum(a['size'] for a in planned)}\n\n")
+              for a in planned:
+                  f.write(f"- {a['tag']} / {a['id']} / {a['size']} bytes\n")
+          if os.environ['MODE'] != 'DELETE':
+              print('Preview only. Nothing deleted.')
+              raise SystemExit(0)
+          for a in planned:
+              subprocess.run(['gh','api','--method','DELETE',f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/assets/{a['id']}"],check=True)
+              with summary.open('a') as f:
+                  f.write(f"Deleted {a['tag']} / {a['id']}\n")
+          print(f"Deleted {len(planned)} APK assets.")
+          PY
