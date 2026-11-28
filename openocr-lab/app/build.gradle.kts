@@ -6,16 +6,16 @@ android {
  namespace = "com.vobich.bluestar.openocrlab"
  compileSdk = 36
  defaultConfig {
-  applicationId = "com.vobich.bluestar.openocrlab.meanfix0111"
+  applicationId = "com.vobich.bluestar.openocrlab.baselineforensics0114"
   minSdk = 28
   targetSdk = 35
-  versionCode = 12
-  versionName = "0.1.11"
+  versionCode = 15
+  versionName = "0.1.14"
   ndk { abiFilters += "arm64-v8a" }
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  buildTypes { getByName("release") { signingConfig = signingConfigs.getByName("debug"); isMinifyEnabled = false } }
- packaging { jniLibs { useLegacyPackaging = true; pickFirsts += "**/libc++_shared.so" } }
+ packaging { jniLibs { useLegacyPackaging = true; pickFirsts += "**/libc++_shared.so"; keepDebugSymbols += setOf("**/libMNN.so", "**/libocr_mnn_jni.so", "**/libc++_shared.so") } }
 }
 kotlin { jvmToolchain(17) }
 dependencies {

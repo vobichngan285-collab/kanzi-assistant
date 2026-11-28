@@ -25,6 +25,7 @@ class MainActivity:Activity(){
  private lateinit var backend:Spinner
  private lateinit var tuningChoice:Spinner
  private lateinit var history:ExperimentHistory
+ private lateinit var evidence:CrashEvidence
  private var sampleId=""
  private var currentRun=""
  private var speechRun=""
@@ -42,14 +43,7 @@ class MainActivity:Activity(){
  private fun now()=SystemClock.elapsedRealtime()
  private fun gpuExitInfo(client:GpuClient?,note:(String)->Unit){
   val pid=Regex("worker_pid=(\\d+)").find(client?.loadDetail.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
-  if(Build.VERSION.SDK_INT>=30&&pid!=null){
-   runCatching{
-    val am=getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
-    val exits=am.getHistoricalProcessExitReasons(packageName,pid,3)
-    if(exits.isEmpty())note("GPU_EXIT_INFO unavailable_at_query=1 pid=$pid")
-    else for(e in exits)note("GPU_EXIT_INFO pid="+e.pid+" process="+e.processName+" reason="+e.reason+" status="+e.status+" timestamp="+e.timestamp+" pss_kb="+e.pss+" description="+e.description)
-   }.onFailure{note("GPU_EXIT_INFO unavailable="+it.message)}
-  }
+  if(pid!=null)evidence.collect(pid,note)
  }
  // OCR executor owns the client. Binder callbacks only invalidate its own
  // generation; they never replace MainActivity.gpu or submit new inference.
@@ -126,9 +120,11 @@ class MainActivity:Activity(){
   val scroll=ScrollView(this);val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,48,24,32)}
   scroll.addView(box);setContentView(scroll)
   history=ExperimentHistory(this)
+  evidence=CrashEvidence(applicationContext)
+  worker.execute{evidence.collect(null){history.append(it)}}
   if(Build.VERSION.SDK_INT>=30)box.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(t:String)=TextView(this).apply{text=t;textSize=18f;box.addView(this)}
-  label("蓝星 OpenOCR CPU＋GPU v0.1.11\nReduceMean FP32累加修复 · 无CPU容错 · 基于v0.4.8")
+  label("蓝星 OpenOCR CPU＋GPU v0.1.14\n原版v0.1.11二进制不变 · 仅Android层取证")
   choose=Button(this).apply{text="选择相册原图";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},9)}}
   preview=ImageView(this).apply{adjustViewBounds=true;maxHeight=650;box.addView(this)}
   dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);box.addView(this)}
@@ -151,6 +147,10 @@ class MainActivity:Activity(){
   Button(this).apply{text="导出完整累计日志（TXT）";box.addView(this);setOnClickListener{
    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"OpenOCR_CPU_GPU_history.txt")},11)
   }}
+  Button(this).apply{text="导出GPU崩溃取证包（ZIP）";box.addView(this);setOnClickListener{
+   if(!busyNow)startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/zip";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"OpenOCR_v0114_baseline_evidence.zip")},12)
+   else Toast.makeText(this@MainActivity,"请在识别完成后导出",Toast.LENGTH_SHORT).show()
+  }}
   Button(this).apply{text="清空累计日志";box.addView(this);setOnClickListener{
    if(!busyNow)android.app.AlertDialog.Builder(this@MainActivity).setMessage("清空全部历史实验记录？").setNegativeButton("取消",null).setPositiveButton("清空"){_,_->if(!busyNow){stopSpeech();speechRun="";runCatching{history.clear()}.onSuccess{status.text="历史日志已清空"}.onFailure{status.text=it.toString()}}}.show()
    else Toast.makeText(this@MainActivity,"请在识别完成后清空",Toast.LENGTH_SHORT).show()
@@ -164,6 +164,7 @@ class MainActivity:Activity(){
   runCatching{(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("OpenOCR",s))}.onSuccess{Toast.makeText(this,"已复制",Toast.LENGTH_SHORT).show()}.onFailure{status.text="复制失败："+it.message}
  }
  override fun onActivityResult(req:Int,res:Int,data:Intent?){super.onActivityResult(req,res,data)
+  if(req==12&&res==RESULT_OK){val uri=data?.data?:return;worker.execute{try{evidence.collect(null){history.append(it)};val out=contentResolver.openOutputStream(uri)?:error("无法打开取证文件");evidence.export(out,history);runOnUiThread{status.text="已导出GPU崩溃取证包"}}catch(t:Throwable){runOnUiThread{status.text="取证导出失败："+t.message}}};return}
   if(req==11&&res==RESULT_OK){val uri=data?.data?:return;worker.execute{try{val out=contentResolver.openOutputStream(uri)?:error("无法打开导出文件");out.use{history.copyTo(it)};runOnUiThread{status.text="已导出完整历史日志"}}catch(t:Throwable){runOnUiThread{status.text="导出失败："+t.message}}};return}
   if(req!=9||res!=RESULT_OK)return;val uri=data?.data?:return
   busy(true);worker.execute{
@@ -220,7 +221,7 @@ class MainActivity:Activity(){
     val pMs=now()-pStart
     val load=now();if(reader==null||readerThreads!=nt){reader?.close();reader=null;reader=Reader(this,"rep.onnx",nt);readerThreads=nt}
     val engine=reader!!;val loadMs=now()-load
-    note("Field CPU_GPU v0.1.11 source=${bm.width}x${bm.height} detector_threads=$nt rec_threads=$nt detector_init_ms=${init-start} detect_ms=${detected-init} recognizer_load_ms=$loadMs raw_boxes=${found.size} focus_plan_ms=$focusMs focus_reason=${plan?.reason?:"official_bypass"} rec_shape=${engine.inputShape} rec_batch=${if(official)engine.officialBatchSize else 1}\nmode=$name roi=$roi selected=${boxes.size} outside=${outside.size} rows=${rows.size} crops=${rows.sumOf{it.size}} duplicates=${columns?.removed?:0} plan_ms=$pMs\n"+(if(outside.isNotEmpty())"提示：区域外${outside.size}个检测框未识别，可切换官方原框。\n" else "")+outside.joinToString("\n"){q->"outside det=${q.score} quad=${q.points.contentToString()}"}+"\n")
+    note("Field CPU_GPU v0.1.14 source=${bm.width}x${bm.height} detector_threads=$nt rec_threads=$nt detector_init_ms=${init-start} detect_ms=${detected-init} recognizer_load_ms=$loadMs raw_boxes=${found.size} focus_plan_ms=$focusMs focus_reason=${plan?.reason?:"official_bypass"} rec_shape=${engine.inputShape} rec_batch=${if(official)engine.officialBatchSize else 1}\nmode=$name roi=$roi selected=${boxes.size} outside=${outside.size} rows=${rows.size} crops=${rows.sumOf{it.size}} duplicates=${columns?.removed?:0} plan_ms=$pMs\n"+(if(outside.isNotEmpty())"提示：区域外${outside.size}个检测框未识别，可切换官方原框。\n" else "")+outside.joinToString("\n"){q->"outside det=${q.score} quad=${q.points.contentToString()}"}+"\n")
     val scale=min(1f,1200f/max(bm.width,bm.height))
     val scaled=Bitmap.createScaledBitmap(bm,(bm.width*scale).toInt(),(bm.height*scale).toInt(),true)
     val shown=scaled.copy(Bitmap.Config.ARGB_8888,true)

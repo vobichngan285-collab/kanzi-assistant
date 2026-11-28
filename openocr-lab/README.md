@@ -1,3 +1,9 @@
+# v0.1.14 原版二进制取证（2026-11-29）
+
+从冻结 v0.1.11 278788ccb5b9e0df81f4ad82ce311307fabde10a 派生；原发布 APK SHA256 3f02b3e1e37720422c1ed448d02a3dbe4b9f22bb5c4e732f9390248f45963bcb。原 GPU Worker、JNI/MNN 源码、模型、CPU/GPU 调度及默认阅读模式完全保留。CI 不编译原生库，直接提取原 APK 的 MNN、JNI、libc++ 和全部 assets，最终 APK 的全部 lib/ 和 assets/ 条目必须与原版逐字节 SHA256 一致，否则不发布。
+
+仅主进程 Android 崩溃取证及 ZIP 导出；正常推理期间不加入阶段记录、不新增 GPU 张量缓存、不重建会话。进程退出后查询 Android ApplicationExitInfo，保存原始 tombstone protobuf 和摘要；启动/导出时重试。无 v0.1.13 的 JNI 阶段日志，不得用 v0.1.13 符号解析本版不同 Build ID。独立包名意味着 OpenCL 持久缓存和 Android 进程状态仍独立，无法保证与原版运行状态完全相同。原版既有异常诊断保留，不额外启用。先同图同设置交替复测 v0.1.11 与本版；未复现不能证明绝对稳定。
+
 # v0.1.11 GPU ReduceMean FP32累加修复
 基于v0.1.10 3cb0a7dd3a9a2a5594ed3e205522dc2cb2f6576f，不采用v0.1.9 CPU容错。真机原始诊断：单框[1,3,48,423] SHA256 d946c68f2fff12f21a9c65f3c28d41486e5d1b2ee72bdc8e0ef7d0e0da34f580，算子5第一处nonfinite（输入96×1272×1全有限，均值输出96个中1个异常）；原会话及新会话LOW、NORMAL均失败，FP32输出有限但全blank，不能据此确认文字正确。对应固定MNN源码的ReduceMean使用half累加后除以dim，即使NORMAL也是half累加。仅在浮点低精度均值归约的scalar/vector分支将累加、local归约树及除法提升到float，仍保留原始FP16输入/输出存储、模型及其他算子、CPU及调度。生成实际嵌入的OpenCL源和新MD5，所有缓存名隔离。CI增加OpenCL语法检查及1272项正负64的host算术测试，非真机证明。原故障不被吞掉；同一423输入SHA精确匹配且原始输出合法时自动记录MEAN_FIX_TARGET和回调trace、首个均值输入各通道和的最大绝对值及超65504个数。诊断时间不计正常性能；其他图片不逐算子检查（出现异常仍诊断）。默认智能主阅读区/第7项/CPU6/DB1600/NONE_LOW。先验证原始武汉热干面样本，必要时重复以让故障框分配到GPU；成功后才验证正常76/71框速度。非法字符编号和FP32整批blank是否同源尚未确认。原完整概率parity gate仍失败；FP16不保证全部文字真值一致。v0.1.6保留。
  
