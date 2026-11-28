@@ -1,3 +1,9 @@
+# v0.1.15 蓝星 OCR 独立端云板块（2026-11-29）
+
+从冻结 v0.1.11 278788ccb5b9e0df81f4ad82ce311307fabde10a 直接派生。原 Reader/DB/GpuWorker/CoopCore、MNN/JNI、全部原生库和非 ART 资产字节不变；CI 提取已发布 APK 并最终逐项验证。原蓝星 CloudProviderStore / CloudKeyStore / CloudVisionClient 及纯 Java 支持文件从端云 v0.1.7 5ea64f3a73ee07b11ef4a59a0017a55e65692adf 逐字复制；设置 UI 是独立应用适配。仅通过 organizeOcr 发送本地原文及简短任务，无图片、坐标、编号，不引入旧相机、后台服务、USB或其他原生依赖。
+
+千问/豆包添加入口，模型 ID 和 API Key 留空由用户填写，不继承旧应用密钥。默认离线；开启后本地识别成功才发云端，也可手动复用原文。流式正文接原系统 TTS；豆包及受支持千问关闭思考。网络失败保留原文，不重跑或关闭 GPU。新增 INTERNET，仅 HTTPS，禁止明文。独立包缓存不同；真机及接口待验证。相机暂不移植。
+
 # v0.1.11 GPU ReduceMean FP32累加修复
 基于v0.1.10 3cb0a7dd3a9a2a5594ed3e205522dc2cb2f6576f，不采用v0.1.9 CPU容错。真机原始诊断：单框[1,3,48,423] SHA256 d946c68f2fff12f21a9c65f3c28d41486e5d1b2ee72bdc8e0ef7d0e0da34f580，算子5第一处nonfinite（输入96×1272×1全有限，均值输出96个中1个异常）；原会话及新会话LOW、NORMAL均失败，FP32输出有限但全blank，不能据此确认文字正确。对应固定MNN源码的ReduceMean使用half累加后除以dim，即使NORMAL也是half累加。仅在浮点低精度均值归约的scalar/vector分支将累加、local归约树及除法提升到float，仍保留原始FP16输入/输出存储、模型及其他算子、CPU及调度。生成实际嵌入的OpenCL源和新MD5，所有缓存名隔离。CI增加OpenCL语法检查及1272项正负64的host算术测试，非真机证明。原故障不被吞掉；同一423输入SHA精确匹配且原始输出合法时自动记录MEAN_FIX_TARGET和回调trace、首个均值输入各通道和的最大绝对值及超65504个数。诊断时间不计正常性能；其他图片不逐算子检查（出现异常仍诊断）。默认智能主阅读区/第7项/CPU6/DB1600/NONE_LOW。先验证原始武汉热干面样本，必要时重复以让故障框分配到GPU；成功后才验证正常76/71框速度。非法字符编号和FP32整批blank是否同源尚未确认。原完整概率parity gate仍失败；FP16不保证全部文字真值一致。v0.1.6保留。
  
