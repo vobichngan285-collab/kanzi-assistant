@@ -152,6 +152,7 @@ object HybridExperiment {
         if(!offline)lastCloudPrompt=null
         cancel.check()
         val s=reuse?:scan(c,jpeg,cancel).also{onScan?.invoke(it)}
+        cancel.diagnostic("OCR_LOCAL_READY boxes="+s.found+" ocr_ms="+(if(reuse==null)s.elapsed else 0L)+" reused="+(reuse!=null))
         val sendAll=allText&&!offline
         val selected=s.cells.filter{UploadTextPolicy.keep(true,it.confidence,sendAll)}
         val texts=selected.map{it.text}
@@ -178,6 +179,7 @@ object HybridExperiment {
             val cfg=CloudProviderStore.resolveFor(c,CloudProviderStore.VISION,profile(c),model(c))
             requestedModel=cfg.model
             lastCloudPrompt=prompt
+            cancel.diagnostic("CLOUD_DISPATCH model="+cfg.model+" stream="+cfg.stream+" rows="+data.length())
             cloud=CloudVisionClient.organizeOcr(prompt,cfg,network,cancel,listener)
             cancel.check()
             val text=cloud.text.trim()
@@ -186,8 +188,10 @@ object HybridExperiment {
                 base+" model="+cloud.model+" request_bytes="+cloud.requestBytes+" upload_ms="+cloud.uploadMs+" headers_ms="+cloud.responseHeadersMs+" network_ms="+cloud.networkMs+" first_text_ms="+cloud.firstTextMs+" first_speakable_ms="+cloud.firstSpeakableMs+" prompt_tokens="+cloud.promptTokens+" completion_tokens="+cloud.completionTokens+" cloud_ok=1"+promptMeta+engineDetails)
         }catch(t:Exception){
             cancel.check()
-            return Result("",raw,"云端整理失败，本地原文已保留，可选择纯离线朗读",false,ocrMs,s.found,cloud?.requestBytes?:-1,cloud?.networkMs?:now()-cloudAt,cloud?.firstTextMs?:-1,cloud?.promptTokens?:-1,cloud?.completionTokens?:-1,jpeg.size,
-                base+" model="+requestedModel+" request_bytes="+(cloud?.requestBytes?:-1)+" network_ms="+(cloud?.networkMs?:now()-cloudAt)+" first_text_ms="+(cloud?.firstTextMs?:-1)+" prompt_tokens="+(cloud?.promptTokens?:-1)+" completion_tokens="+(cloud?.completionTokens?:-1)+" cloud_ok=0"+promptMeta+" reason="+t.javaClass.simpleName+engineDetails)
+            val failure=ArkOcrPolicy.safe(t.message,null)
+            cancel.diagnostic("CLOUD_FAILURE kind="+t.javaClass.simpleName+" detail="+failure)
+            return Result("",raw,"云端整理失败："+failure+"；本地原文已保留",false,ocrMs,s.found,cloud?.requestBytes?:-1,cloud?.networkMs?:now()-cloudAt,cloud?.firstTextMs?:-1,cloud?.promptTokens?:-1,cloud?.completionTokens?:-1,jpeg.size,
+                base+" model="+requestedModel+" request_bytes="+(cloud?.requestBytes?:-1)+" network_ms="+(cloud?.networkMs?:now()-cloudAt)+" first_text_ms="+(cloud?.firstTextMs?:-1)+" prompt_tokens="+(cloud?.promptTokens?:-1)+" completion_tokens="+(cloud?.completionTokens?:-1)+" cloud_ok=0"+promptMeta+" reason="+t.javaClass.simpleName+" error_detail="+failure+engineDetails)
         }
     }
 }

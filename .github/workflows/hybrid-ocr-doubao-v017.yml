@@ -1,0 +1,268 @@
+name: Blue Star Hybrid OCR v0.1.7 frozen v0.1.11 cooperative
+on:
+  push:
+    branches: [ 'exp/hybrid-ocr-doubao-v017-20261129' ]
+    paths:
+      - 'cloud-vision-app/app/**'
+      - 'cloud-vision-app/tests/**'
+      - 'cloud-vision-app/docs/HYBRID_OCR_EXPERIMENT.md'
+      - '.github/workflows/hybrid-ocr-doubao-v017.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  validated-apk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: ernestp/AndroidUSBCamera
+          ref: 3.6.0
+          path: cloud-vision-app/third_party/AndroidUSBCamera
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/checkout@v4
+        with:
+          repository: lightbringer/clipper-java
+          ref: 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          path: clipper-upstream
+          persist-credentials: false
+      - name: Verify frozen v0.1.11 source and extract exact released native engine and models
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C clipper-upstream rev-parse HEAD)" = 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          APP=cloud-vision-app/app/src/main
+          mkdir -p "$APP/java/de/lighti/clipper" "$APP/assets" "$APP/jniLibs/arm64-v8a"
+          cp clipper-upstream/Clipper/src/de/lighti/clipper/*.java "$APP/java/de/lighti/clipper/"
+          cp clipper-upstream/license.txt "$APP/assets/Clipper-Java-LICENSE.txt"
+          git fetch --no-tags origin 278788ccb5b9e0df81f4ad82ce311307fabde10a
+          for f in DbLocator.kt DbResolution.kt Reader.kt TextLocator.kt OfficialGeometry.kt FocusPlanner.kt RowPlanner.kt ColumnPlanner.kt SpeechChunks.kt CoopCore.kt GpuRecoveryPolicy.kt GpuTuning.kt GpuWorker.kt; do
+            git show 278788ccb5b9e0df81f4ad82ce311307fabde10a:openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/"$f" | cmp - "$APP/java/com/vobich/bluestar/openocrlab/$f"
+          done
+          BASE=https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-openocr-meanfix-v0111-20261128
+          curl -fL --retry 3 "$BASE/BlueStar_OpenOCR_Cooperative_0.1.11.apk" -o baseline.apk
+          echo '3f02b3e1e37720422c1ed448d02a3dbe4b9f22bb5c4e732f9390248f45963bcb  baseline.apk' | sha256sum -c -
+          for f in rep.onnx chars.txt repvit-db.onnx rep-compact.mnn compact-report.json; do
+            unzip -p baseline.apk "assets/$f" > "$APP/assets/$f"
+          done
+          for f in libMNN.so libocr_mnn_jni.so; do
+            unzip -p baseline.apk "lib/arm64-v8a/$f" > "$APP/jniLibs/arm64-v8a/$f"
+          done
+          for f in OpenOCR-LICENSE.txt MNN-LICENSE.txt mean-fix-report.json; do curl -fL --retry 3 "$BASE/$f" -o "$APP/assets/$f"; done
+          echo '576805263c70e6832af51ba6c63bb6813ba381103a2baafdceadb219bded4300  '"$APP/assets/rep-compact.mnn" | sha256sum -c -
+          # CloudVisionClient intentionally changes only for Ark diagnostics and parameter gating.
+          grep -Fq "boolean ark=custom&&ArkOcrPolicy.matches(cfg.url,model)" "$APP/java/com/vobich/bluestar/cloudprobe/CloudVisionClient.java"
+          grep -Fq 'body.remove("max_tokens")' "$APP/java/com/vobich/bluestar/cloudprobe/CloudVisionClient.java"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe/HybridExperiment.kt").read_text()
+          assert "CoopMode.MIXED_EXACT" in p and "GpuTuning.NONE_LOW" in p
+          assert "prompt_mode=text_coords" in p and "data.toString()" in p
+          assert "put(v.text)" in p and "put(v.confidence" not in p
+          assert "根据文字和坐标还原原文，整理阅读顺序，主动纠正错字" in p
+          assert "CloudVisionClient.organizeOcr(prompt,cfg,network,cancel,listener)" in p
+          assert "if(offline)return" in p
+          assert "val sendAll=allText&&!offline" in p
+          assert "UploadTextPolicy.keep(true,it.confidence,sendAll)" in p
+          assert "for(v in selected)" in p
+          assert "val ocrMs=if(reuse==null)s.elapsed else 0L" in p
+          assert "val s=reuse?:scan" in p
+          import subprocess
+          old=subprocess.check_output(["git","show","16bf393408015421b41181b6a699b7a5fdf0e43b:cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe/HybridExperiment.kt"],text=True)
+          for marker in ("const val DEFAULT_INSTRUCTION=", "val prompt=task+", "data.put(JSONArray()"):
+              assert next(x.strip() for x in p.splitlines() if marker in x)==next(x.strip() for x in old.splitlines() if marker in x)
+          a=Path("cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe/HybridActivity.kt").read_text()
+          assert "comparisonBytes?.contentEquals(bytes)==true" in a and "HYBRID_REPLAY" in a
+          assert "lastCloudPrompt=prompt" in p and "payload_sha256=" in p
+          assert "latestCloudPrompt()" in a and 'ClipData.newPlainText("OCR AI input",prompt)' in a
+          assert "CPU_PHASE" in Path("cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe/OcrRuntimeDiagnostic.kt").read_text()
+          print("PASS frozen v0.1.11 and text-coordinate streaming route")
+          PY
+      - name: Test Ark exact vendor scope and reasoning budgets
+        run: |
+          set -euo pipefail
+          BASE=cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe
+          mkdir -p /tmp/ark-tests
+          javac -d /tmp/ark-tests "$BASE/ArkOcrPolicy.java" cloud-vision-app/tests/ArkOcrPolicyTest.java
+          java -cp /tmp/ark-tests com.vobich.bluestar.cloudprobe.ArkOcrPolicyTest
+      - name: Test all-text and legacy upload selection
+        run: |
+          set -euo pipefail
+          BASE=cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe
+          mkdir -p /tmp/bluestar-upload-policy
+          javac -d /tmp/bluestar-upload-policy "$BASE/UploadTextPolicy.java" cloud-vision-app/tests/UploadTextPolicyTest.java
+          java -cp /tmp/bluestar-upload-policy com.vobich.bluestar.cloudprobe.UploadTextPolicyTest
+      - name: Test voice gate and latest physical JPEG handoff without losing baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe
+          mkdir -p /tmp/bluestar-voice-handoff
+          javac -d /tmp/bluestar-voice-handoff "$BASE/C110PhysicalPolicy.java" "$BASE/C110DeferredPhoto.java" cloud-vision-app/tests/C110DeferredPhotoTest.java
+          java -cp /tmp/bluestar-voice-handoff com.vobich.bluestar.cloudprobe.C110DeferredPhotoTest
+      - name: Test physical event gate, deduplication and read-only JPEG path
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe
+          mkdir -p /tmp/bluestar-physical-tests
+          javac -d /tmp/bluestar-physical-tests "$BASE/C110PhotoPolicy.java" "$BASE/C110JpegPath.java" "$BASE/C110PhysicalPolicy.java" cloud-vision-app/tests/C110PhysicalPolicyTest.java
+          java -cp /tmp/bluestar-physical-tests com.vobich.bluestar.cloudprobe.C110PhysicalPolicyTest
+          javac -d /tmp/bluestar-physical-tests "$BASE/C110EventDecoder.java" cloud-vision-app/tests/C110EventDecoderTest.java
+          java -cp /tmp/bluestar-physical-tests com.vobich.bluestar.cloudprobe.C110EventDecoderTest
+      - name: Test camera battery response parsing without fabricated percentages
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe
+          mkdir -p /tmp/bluestar-battery-tests
+          javac -d /tmp/bluestar-battery-tests "$BASE/C110BatteryPolicy.java" cloud-vision-app/tests/C110BatteryPolicyTest.java
+          java -cp /tmp/bluestar-battery-tests com.vobich.bluestar.cloudprobe.C110BatteryPolicyTest
+      - name: Run vendor allow-list, task and C110 pure Java regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe
+          mkdir -p /tmp/bluestar-tests
+          javac -d /tmp/bluestar-tests "$BASE/CloudProviderPolicy.java" cloud-vision-app/tests/CloudProviderPolicyTest.java
+          java -cp /tmp/bluestar-tests com.vobich.bluestar.cloudprobe.CloudProviderPolicyTest
+          javac -d /tmp/bluestar-tests "$BASE/CloudProviderPolicy.java" "$BASE/CloudThinkingPolicy.java" cloud-vision-app/tests/CloudThinkingPolicyTest.java
+          java -cp /tmp/bluestar-tests com.vobich.bluestar.cloudprobe.CloudThinkingPolicyTest
+          javac -d /tmp/bluestar-tests "$BASE/VisionModelCatalog.java" "$BASE/OcrModelCatalog.java" cloud-vision-app/tests/CloudServerListTest.java
+          java -cp /tmp/bluestar-tests com.vobich.bluestar.cloudprobe.CloudServerListTest
+          javac -d /tmp/bluestar-tests "$BASE/VoiceAction.java" cloud-vision-app/tests/VoiceActionSharedTest.java
+          java -cp /tmp/bluestar-tests com.vobich.bluestar.cloudprobe.VoiceActionSharedTest
+          javac -d /tmp/bluestar-tests "$BASE/ProviderKeyReusePolicy.java" cloud-vision-app/tests/ProviderKeyReusePolicyTest.java
+          java -cp /tmp/bluestar-tests com.vobich.bluestar.cloudprobe.ProviderKeyReusePolicyTest
+          javac -d /tmp/bluestar-tests "$BASE/TaskOrder.java" cloud-vision-app/tests/TaskOrderTest.java
+          java -cp /tmp/bluestar-tests com.vobich.bluestar.cloudprobe.TaskOrderTest
+          javac -d /tmp/bluestar-tests "$BASE/FollowupPrompt.java" cloud-vision-app/tests/FollowupPromptTest.java
+          java -cp /tmp/bluestar-tests com.vobich.bluestar.cloudprobe.FollowupPromptTest
+          javac -d /tmp/bluestar-tests "$BASE/C110ZoomGeometry.java" cloud-vision-app/tests/C110ZoomGeometryTest.java
+          java -cp /tmp/bluestar-tests com.vobich.bluestar.cloudprobe.C110ZoomGeometryTest
+          javac -d /tmp/bluestar-tests "$BASE/C110PhotoPolicy.java" cloud-vision-app/tests/C110PhotoPolicyTest.java
+          java -cp /tmp/bluestar-tests com.vobich.bluestar.cloudprobe.C110PhotoPolicyTest
+          javac -d /tmp/bluestar-tests "$BASE/OcrLineChunks.java" "$BASE/OcrSpeedExperiment.java" cloud-vision-app/tests/OcrSpeedExperimentTest.java
+          java -cp /tmp/bluestar-tests com.vobich.bluestar.cloudprobe.OcrSpeedExperimentTest
+      - name: Run independent pure-Java phone upload-size tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe
+          mkdir -p /tmp/bluestar-phone-upload-tests
+          javac -d /tmp/bluestar-phone-upload-tests "$BASE/PhoneStillUploadPolicy.java" cloud-vision-app/tests/PhoneStillUploadPolicyTest.java
+          java -cp /tmp/bluestar-phone-upload-tests com.vobich.bluestar.cloudprobe.PhoneStillUploadPolicyTest
+      - name: Run C110 1440P toggle and original-byte restoration policy tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe
+          mkdir -p /tmp/bluestar-c110-upload-toggle-tests
+          javac -d /tmp/bluestar-c110-upload-toggle-tests "$BASE/C110PhotoUploadPolicy.java" cloud-vision-app/tests/C110PhotoUploadPolicyTest.java
+          java -cp /tmp/bluestar-c110-upload-toggle-tests com.vobich.bluestar.cloudprobe.C110PhotoUploadPolicyTest
+      - name: Pure-Java first pairing and auto-reconnect regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe
+          mkdir -p /tmp/bluestar-wifi-pair
+          javac -d /tmp/bluestar-wifi-pair "$BASE/C110WifiPairingPolicy.java" cloud-vision-app/tests/C110WifiPairingPolicyTest.java
+          java -cp /tmp/bluestar-wifi-pair com.vobich.bluestar.cloudprobe.C110WifiPairingPolicyTest
+      - name: Apply already-proven pinned UVC patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/patch_usbmonitor.py cloud-vision-app/third_party/AndroidUSBCamera/libuvc/src/main/java/com/jiangdg/usb/USBMonitor.java
+          python3 cloud-vision-app/scripts/patch_pinned_uvc.py
+          grep -q BSG_CLOUD_RAW5_GATED cloud-vision-app/third_party/AndroidUSBCamera/libuvc/src/main/jni/UVCCamera/UVCPreview.cpp
+          grep -q BSG_CLOUD_CLOSE_BARRIER cloud-vision-app/third_party/AndroidUSBCamera/libausbc/src/main/java/com/jiangdg/ausbc/camera/CameraUVC.kt
+      - name: Generate unchanged Blue Star launcher assets
+        run: |
+          set -euo pipefail
+          cd cloud-vision-app
+          java scripts/GenerateLauncherIcons.java
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            test -s "app/src/main/res/mipmap-$density/ic_launcher.png"
+          done
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Compile full Android arm64 app
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cloud-vision-app
+          gradle --no-daemon --no-parallel --max-workers=2 :app:assembleDebug
+      - name: Verify APK actual package, launcher, native libraries, sound and SHA256
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp cloud-vision-app/app/build/outputs/apk/debug/app-debug.apk out/BlueStar_Hybrid_OCR_Cooperative_0.1.7.apk
+          APK=out/BlueStar_Hybrid_OCR_Cooperative_0.1.7.apk
+          test -s "$APK"
+          unzip -tq "$APK" >/dev/null
+          unzip -Z1 "$APK" >out/entries.txt
+          grep -Fxq 'lib/arm64-v8a/libUVCCamera.so' out/entries.txt
+          grep -Fxq 'lib/arm64-v8a/libvlc.so' out/entries.txt
+          grep -Fxq 'lib/arm64-v8a/libvlcjni.so' out/entries.txt
+          grep -Fxq 'lib/arm64-v8a/libonnxruntime.so' out/entries.txt
+          grep -Fxq 'lib/arm64-v8a/libopencv_java4.so' out/entries.txt
+          for m in rep.onnx chars.txt repvit-db.onnx rep-compact.mnn compact-report.json; do unzip -p "$APK" "assets/$m" | cmp - "cloud-vision-app/app/src/main/assets/$m"; done
+          for m in libMNN.so libocr_mnn_jni.so; do
+            grep -Fxq "lib/arm64-v8a/$m" out/entries.txt
+            unzip -p "$APK" "lib/arm64-v8a/$m" | cmp - "cloud-vision-app/app/src/main/jniLibs/arm64-v8a/$m"
+          done
+          # Record packaged C++ runtime identity; the old cloud app has other native dependencies.
+          unzip -p "$APK" lib/arm64-v8a/libc++_shared.so | sha256sum > out/cloud-libcpp.sha256
+          unzip -p baseline.apk lib/arm64-v8a/libc++_shared.so | sha256sum > out/baseline-libcpp.sha256
+          grep -Fxq 'res/raw/c_metal_clack_ding.mp3' out/entries.txt
+          grep -Fxq 'res/raw/voice_send_whoosh.wav' out/entries.txt
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          "$APKSIGNER" verify --verbose "$APK"
+          "$AAPT" dump badging "$APK" >out/badging.txt
+          grep -Fq "package: name='com.vobich.bluestar.hybridocrfull'" out/badging.txt
+          grep -Fq "versionName='0.1.7-hybrid-ocr'" out/badging.txt
+          grep -Fq "versionCode='115'" out/badging.txt
+          grep -Fq "launchable-activity: name='com.vobich.bluestar.cloudprobe.HomeActivity'" out/badging.txt
+          test "$(grep -c '^launchable-activity:' out/badging.txt)" -eq 1
+          "$AAPT" dump xmltree "$APK" AndroidManifest.xml >out/manifest-tree.txt
+          grep -Fq 'com.vobich.bluestar.cloudprobe.action.QUICK_SHOT' out/manifest-tree.txt
+          grep -Fq 'C110ListenService' out/manifest-tree.txt
+          grep -Fq 'com.vobich.bluestar.openocrlab.GpuWorker' out/manifest-tree.txt
+          grep -Fq ':gpu_worker' out/manifest-tree.txt
+          grep -Fq 'libOpenCL.so' out/manifest-tree.txt
+          grep -Fq 'android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE' out/manifest-tree.txt
+          ! grep -Fxq 'lib/arm64-v8a/libc110rawframe.so' out/entries.txt
+          (cd out && sha256sum BlueStar_Hybrid_OCR_Cooperative_0.1.7.apk >SHA256SUMS.txt)
+          cat out/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+          BYTES=$(stat -c%s "$APK")
+          echo "Hybrid OCR APK bytes: $BYTES" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlueStar_Hybrid_OCR_Cooperative_0.1.7
+          path: out/*
+          retention-days: 14
+      - name: Publish ONLY if every test and package verification passed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=bluestar-hybrid-ocr-doubao-v017-20261129
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Refusing to overwrite existing release" >&2
+            exit 1
+          fi
+          gh release create "$TAG" out/BlueStar_Hybrid_OCR_Cooperative_0.1.7.apk \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Blue Star Hybrid OCR Cooperative v0.1.7" \
+            --notes-file cloud-vision-app/docs/HYBRID_OCR_EXPERIMENT.md

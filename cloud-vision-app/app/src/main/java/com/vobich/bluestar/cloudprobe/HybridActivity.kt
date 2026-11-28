@@ -25,6 +25,7 @@ class HybridActivity:Activity(){
     private lateinit var switch:Switch
     private lateinit var fullUploadSwitch:Switch
     private lateinit var replay:Button
+    private lateinit var arkThinking:Spinner
     // Accessed only by the single experiment worker; one exact-photo snapshot in RAM.
     private var comparisonScan:HybridExperiment.Scan?=null
     private var comparisonBytes:ByteArray?=null
@@ -59,7 +60,7 @@ class HybridActivity:Activity(){
         scroll.addView(root);setContentView(scroll)
         fun label(s:String)=TextView(this).apply{text=s;textSize=18f;root.addView(this)}
         fun button(s:String,action:()->Unit)=Button(this).apply{text=s;root.addView(this);setOnClickListener{action()}}
-        label("端云OCR CPU＋GPU 协同实验 v0.1.6")
+        label("端云OCR CPU＋GPU 协同实验 v0.1.7")
         label("本地冻结 v0.1.11 CPU＋GPU；端云仅发送文字及文字框坐标，不发送照片。AI纠错、合理补全、整理阅读顺序后流式朗读。启用后快捷拍照的朗读文字任务走实验通道；寻找物品和其他任务不变。")
         switch=Switch(this).apply{text="启用端云OCR拍照通道";isChecked=HybridExperiment.enabled(this@HybridActivity);root.addView(this)}
         fullUploadSwitch=Switch(this).apply{text="全量文字上传（关闭：保留0.5过滤）";isChecked=HybridExperiment.fullUpload(this@HybridActivity);root.addView(this);setOnCheckedChangeListener{_,checked->HybridExperiment.saveFullUpload(this@HybridActivity,checked)}}
@@ -74,6 +75,9 @@ class HybridActivity:Activity(){
             setSelection(VisionModelCatalog.indexOf(HybridExperiment.model(this@HybridActivity)).let{if(it<0)0 else it});root.addView(this)
         }
         label("百炼模型选择仅适用于原有百炼API；自定义服务使用自己的模型。API Key在原蓝星设置中配置。")
+        label("豆包实验思考模式（仅官方Seed 2.1）")
+        arkThinking=Spinner(this).apply{adapter=ArrayAdapter(this@HybridActivity,android.R.layout.simple_spinner_dropdown_item,listOf("关闭（默认）","低强度","高强度"));root.addView(this)}
+        label("其他服务不受影响。思考模式仅对本实验页面有效；普通预览默认关闭。")
         label("云端AI任务（可编辑）")
         instructionInput=EditText(this).apply{
             hint="输入给云端AI的任务"
@@ -134,12 +138,14 @@ class HybridActivity:Activity(){
         HybridExperiment.save(this,switch.isChecked,profiles.getOrNull(provider.selectedItemPosition-1)?.id?:"",VisionModelCatalog.IDS[model.selectedItemPosition.coerceAtLeast(0)])
     }
     private fun controls(active:Boolean){
-        busy=!active;fullUploadSwitch.isEnabled=active;replay.isEnabled=active;hybrid.isEnabled=active;offline.isEnabled=active;visual.isEnabled=active;album.isEnabled=active;instructionInput.isEnabled=active;resetInstruction.isEnabled=active;provider.isEnabled=active;model.isEnabled=active;switch.isEnabled=active
+        busy=!active;arkThinking.isEnabled=active;fullUploadSwitch.isEnabled=active;replay.isEnabled=active;hybrid.isEnabled=active;offline.isEnabled=active;visual.isEnabled=active;album.isEnabled=active;instructionInput.isEnabled=active;resetInstruction.isEnabled=active;provider.isEnabled=active;model.isEnabled=active;switch.isEnabled=active
     }
     private fun beginRun(at:Long,mode:String):Pair<Int,CloudVisionClient.Cancellation>{
         save();controls(false);tts?.stop();val seq=++sequence
         firstQueued=false;firstCallback=false;firstAccepted=false;partNo=0
         val job=CloudVisionClient.Cancellation();cancel=job
+        val think=listOf("off","low","high").getOrElse(arkThinking.selectedItemPosition){"off"}
+        job.configureArk(think){event->runOnUiThread{if(!closed&&seq==sequence){log("DIAG run="+seq+" elapsed_ms="+(now()-at)+" "+event)}}}
         raw.text="测试中…";log("BEGIN run="+seq+" mode="+mode+" tts_ready="+ready)
         return Pair(seq,job)
     }
@@ -225,7 +231,7 @@ class HybridActivity:Activity(){
                 if(isHybrid&&!r.cloudOk&&streamed>0){
                     tts?.stop();log("PARTIAL_CLOUD_FAILURE"+common+" invalid_for_comparison=1; 请用同图纯离线重测")
                 }else if(streamed==0)queue(r.text,seq,at)
-                if(r.text.isBlank())log("NO_TEXT"+common+" no_tts=1 cloud_ok="+(if(r.cloudOk)1 else 0))
+                if(r.text.isBlank()){log("NO_TEXT"+common+" no_tts=1 cloud_ok="+(if(r.cloudOk)1 else 0));if(isHybrid&&!r.cloudOk)Toast.makeText(this,r.label,Toast.LENGTH_LONG).show()}
             }}
         }else{
             require(bytes.size>=3&&(bytes[0].toInt() and 255)==255&&(bytes[1].toInt() and 255)==216&&(bytes[2].toInt() and 255)==255){"纯云端原图对照仅支持JPEG；端云及纯离线仍可识别其他系统支持图片"}
@@ -245,7 +251,7 @@ class HybridActivity:Activity(){
         runOnUiThread{if(!closed&&seq==sequence){
             tts?.stop()
             log("FAILED run="+seq+" reason="+t.javaClass.simpleName+" cancelled="+job.isCancelled()+" message="+t.message)
-            raw.text=if(job.isCancelled())"已取消" else if(t is IllegalArgumentException)t.message?:"图片不支持" else "测试未完成，请检查图片、API设置及网络。"
+            raw.text=if(job.isCancelled())"已取消" else if(t is IllegalArgumentException)t.message?:"图片不支持" else "测试未完成："+ArkOcrPolicy.safe(t.message,null)
         }}
     }
     private fun finishRun(seq:Int){runOnUiThread{if(!closed&&seq==sequence){controls(true);cancel=null}}}
