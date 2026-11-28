@@ -39,6 +39,8 @@ object HybridExperiment {
     fun latestResult()=latest
     private fun now()=SystemClock.elapsedRealtime()
     fun model(c:Context)=c.getSharedPreferences(PREF,0).getString("model",VisionModelCatalog.FLASH_37)?:VisionModelCatalog.FLASH_37
+    fun fullUpload(c:Context)=c.getSharedPreferences(PREF,0).getBoolean("full_upload",false)
+    fun saveFullUpload(c:Context,value:Boolean){c.getSharedPreferences(PREF,0).edit().putBoolean("full_upload",value).apply()}
     fun profile(c:Context)=c.getSharedPreferences(PREF,0).getString("profile","")?:""
     fun save(c:Context,enabled:Boolean,profile:String,model:String){
         c.getSharedPreferences(PREF,0).edit().putBoolean("enabled",enabled).putString("profile",profile).putString("model",model).apply()
@@ -114,7 +116,7 @@ object HybridExperiment {
                     for((i,answer) in answers.withIndex()){
                         if(answer.text.isBlank())blank++
                         if(answer.confidence<.5f)dropped++
-                        if(answer.text.isNotBlank()&&answer.confidence>=.5f)
+                        if(answer.text.isNotBlank())
                             cells.add(Cell(answer.text,boxes[i].rect,answer.confidence))
                     }
                 }finally{rgba.release();bgr.release()}
@@ -126,16 +128,21 @@ object HybridExperiment {
         }finally{db?.clearProbability();bm.recycle()}
     }
     @JvmStatic fun run(c:Context,jpeg:ByteArray,network:Network?,cancel:CloudVisionClient.Cancellation):Result=runTest(c,jpeg,network,cancel,null,false)
-    internal fun runTest(c:Context,jpeg:ByteArray,network:Network?,cancel:CloudVisionClient.Cancellation,listener:CloudVisionClient.PartListener?,offline:Boolean,taskInstruction:String=instruction(c)):Result{
-        val s=scan(c,jpeg,cancel)
-        val texts=s.cells.map{it.text}
+    internal fun runTest(c:Context,jpeg:ByteArray,network:Network?,cancel:CloudVisionClient.Cancellation,listener:CloudVisionClient.PartListener?,offline:Boolean,taskInstruction:String=instruction(c),allText:Boolean=fullUpload(c),reuse:Scan?=null,onScan:((Scan)->Unit)?=null):Result{
+        cancel.check()
+        val s=reuse?:scan(c,jpeg,cancel).also{onScan?.invoke(it)}
+        val sendAll=allText&&!offline
+        val selected=s.cells.filter{UploadTextPolicy.keep(true,it.confidence,sendAll)}
+        val texts=selected.map{it.text}
+        val ocrMs=if(reuse==null)s.elapsed else 0L
+        val engineDetails=if(reuse==null)s.engineDetails else " engine=v0.1.11 replay_no_inference=1"
         val raw=texts.joinToString("\n")
-        val base="jpeg_bytes="+jpeg.size+" source="+s.width+"x"+s.height+" decode_ms="+s.decodeMs+" ocr_ms="+s.elapsed+" boxes="+s.found+" kept="+texts.size+" dropped="+s.dropped+" blank="+s.blank
-        if(texts.isEmpty())return Result("","","未检测到文字",false,s.elapsed,s.found,0,0,-1,-1,-1,jpeg.size,base+" no_text"+s.engineDetails)
-        if(offline)return Result(raw,raw,"纯离线OCR",false,s.elapsed,s.found,0,0,-1,-1,-1,jpeg.size,base+" offline=1"+s.engineDetails)
+        val base="jpeg_bytes="+jpeg.size+" source="+s.width+"x"+s.height+" decode_ms="+s.decodeMs+" ocr_ms="+ocrMs+" boxes="+s.found+" kept="+texts.size+" dropped="+(s.found-texts.size)+" blank="+s.blank+" available_nonblank="+s.cells.size+" legacy_low_conf="+s.dropped+" low_conf_nonblank="+s.cells.count{!UploadTextPolicy.keep(true,it.confidence,false)}+" upload_policy="+(if(offline)"offline_filtered" else if(sendAll)"all_nonblank" else "filtered_0.5")+" ocr_reused="+(if(reuse==null)0 else 1)+" original_ocr_ms="+s.elapsed
+        if(texts.isEmpty())return Result("","","未检测到文字",false,ocrMs,s.found,0,0,-1,-1,-1,jpeg.size,base+" no_text"+engineDetails)
+        if(offline)return Result(raw,raw,"纯离线OCR",false,ocrMs,s.found,0,0,-1,-1,-1,jpeg.size,base+" offline=1"+engineDetails)
         val task=normalizeInstruction(taskInstruction)
         val data=JSONArray()
-        for(v in s.cells){
+        for(v in selected){
             val r=v.rect
             data.put(JSONArray().put(r.left.roundToInt()).put(r.top.roundToInt()).put(r.right.roundToInt()).put(r.bottom.roundToInt()).put(v.text))
         }
@@ -152,12 +159,12 @@ object HybridExperiment {
             cancel.check()
             val text=cloud.text.trim()
             require(text.isNotEmpty()){"empty cloud text"}
-            return Result(text,raw,"端云整理完成",true,s.elapsed,s.found,cloud.requestBytes,cloud.networkMs,cloud.firstTextMs,cloud.promptTokens,cloud.completionTokens,jpeg.size,
-                base+" model="+cloud.model+" request_bytes="+cloud.requestBytes+" upload_ms="+cloud.uploadMs+" headers_ms="+cloud.responseHeadersMs+" network_ms="+cloud.networkMs+" first_text_ms="+cloud.firstTextMs+" first_speakable_ms="+cloud.firstSpeakableMs+" prompt_tokens="+cloud.promptTokens+" completion_tokens="+cloud.completionTokens+" cloud_ok=1"+promptMeta+s.engineDetails)
+            return Result(text,raw,"端云整理完成",true,ocrMs,s.found,cloud.requestBytes,cloud.networkMs,cloud.firstTextMs,cloud.promptTokens,cloud.completionTokens,jpeg.size,
+                base+" model="+cloud.model+" request_bytes="+cloud.requestBytes+" upload_ms="+cloud.uploadMs+" headers_ms="+cloud.responseHeadersMs+" network_ms="+cloud.networkMs+" first_text_ms="+cloud.firstTextMs+" first_speakable_ms="+cloud.firstSpeakableMs+" prompt_tokens="+cloud.promptTokens+" completion_tokens="+cloud.completionTokens+" cloud_ok=1"+promptMeta+engineDetails)
         }catch(t:Exception){
             cancel.check()
-            return Result("",raw,"云端整理失败，本地原文已保留，可选择纯离线朗读",false,s.elapsed,s.found,cloud?.requestBytes?:-1,cloud?.networkMs?:now()-cloudAt,cloud?.firstTextMs?:-1,cloud?.promptTokens?:-1,cloud?.completionTokens?:-1,jpeg.size,
-                base+" model="+requestedModel+" request_bytes="+(cloud?.requestBytes?:-1)+" network_ms="+(cloud?.networkMs?:now()-cloudAt)+" first_text_ms="+(cloud?.firstTextMs?:-1)+" prompt_tokens="+(cloud?.promptTokens?:-1)+" completion_tokens="+(cloud?.completionTokens?:-1)+" cloud_ok=0"+promptMeta+" reason="+t.javaClass.simpleName+s.engineDetails)
+            return Result("",raw,"云端整理失败，本地原文已保留，可选择纯离线朗读",false,ocrMs,s.found,cloud?.requestBytes?:-1,cloud?.networkMs?:now()-cloudAt,cloud?.firstTextMs?:-1,cloud?.promptTokens?:-1,cloud?.completionTokens?:-1,jpeg.size,
+                base+" model="+requestedModel+" request_bytes="+(cloud?.requestBytes?:-1)+" network_ms="+(cloud?.networkMs?:now()-cloudAt)+" first_text_ms="+(cloud?.firstTextMs?:-1)+" prompt_tokens="+(cloud?.promptTokens?:-1)+" completion_tokens="+(cloud?.completionTokens?:-1)+" cloud_ok=0"+promptMeta+" reason="+t.javaClass.simpleName+engineDetails)
         }
     }
 }

@@ -23,6 +23,12 @@ class HybridActivity:Activity(){
     private lateinit var report:TextView
     private lateinit var raw:TextView
     private lateinit var switch:Switch
+    private lateinit var fullUploadSwitch:Switch
+    private lateinit var replay:Button
+    // Accessed only by the single experiment worker; one exact-photo snapshot in RAM.
+    private var comparisonScan:HybridExperiment.Scan?=null
+    private var comparisonBytes:ByteArray?=null
+    private var comparisonOrigin=0
     private lateinit var provider:Spinner
     private lateinit var model:Spinner
     private lateinit var instructionInput:EditText
@@ -49,9 +55,11 @@ class HybridActivity:Activity(){
         scroll.addView(root);setContentView(scroll)
         fun label(s:String)=TextView(this).apply{text=s;textSize=18f;root.addView(this)}
         fun button(s:String,action:()->Unit)=Button(this).apply{text=s;root.addView(this);setOnClickListener{action()}}
-        label("端云OCR CPU＋GPU 协同实验 v0.1.4")
+        label("端云OCR CPU＋GPU 协同实验 v0.1.5")
         label("本地冻结 v0.1.11 CPU＋GPU；端云仅发送文字及文字框坐标，不发送照片。AI纠错、合理补全、整理阅读顺序后流式朗读。启用后快捷拍照的朗读文字任务走实验通道；寻找物品和其他任务不变。")
         switch=Switch(this).apply{text="启用端云OCR拍照通道";isChecked=HybridExperiment.enabled(this@HybridActivity);root.addView(this)}
+        fullUploadSwitch=Switch(this).apply{text="全量文字上传（关闭：保留0.5过滤）";isChecked=HybridExperiment.fullUpload(this@HybridActivity);root.addView(this);setOnCheckedChangeListener{_,checked->HybridExperiment.saveFullUpload(this@HybridActivity,checked)}}
+        label("开启后上传全部非空OCR文字及原坐标，关闭则沿用原过滤。仅影响端云，纯离线不变。")
         profiles=CloudProviderStore.list(this).filter{it.protocol==CloudProviderStore.CHAT}
         provider=Spinner(this).apply{
             adapter=ArrayAdapter(this@HybridActivity,android.R.layout.simple_spinner_dropdown_item,listOf("原有百炼API")+profiles.map{it.name+" · "+it.model})
@@ -85,6 +93,8 @@ class HybridActivity:Activity(){
         }
         button("切回最近快捷拍照"){if(!busy){albumPhoto=null;albumId="";sourceLabel.text="来源：最近快捷拍照"}}
         hybrid=button("同图 · 端云流式朗读"){start("HYBRID")}
+        replay=button("复用上次OCR结果 · 端云对照"){start("HYBRID_REPLAY")}
+        label("先正常端云测试，再切换全量上传开关并点复用。仅对完全相同的照片有效，不重新识别；复用耗时不计入正常拍照速度。")
         offline=button("同图 · 纯离线CPU＋GPU OCR"){start("OFFLINE")}
         visual=button("同图 · 原云端图片识别"){start("VISUAL")}
         button("取消识别 / 停止朗读"){cancel?.cancel();tts?.stop();log("CANCEL run="+sequence)}
@@ -107,11 +117,12 @@ class HybridActivity:Activity(){
         }}}
     }
     private fun save(){
+        HybridExperiment.saveFullUpload(this,fullUploadSwitch.isChecked)
         HybridExperiment.saveInstruction(this,instructionInput.text.toString())
         HybridExperiment.save(this,switch.isChecked,profiles.getOrNull(provider.selectedItemPosition-1)?.id?:"",VisionModelCatalog.IDS[model.selectedItemPosition.coerceAtLeast(0)])
     }
     private fun controls(active:Boolean){
-        busy=!active;hybrid.isEnabled=active;offline.isEnabled=active;visual.isEnabled=active;album.isEnabled=active;instructionInput.isEnabled=active;resetInstruction.isEnabled=active;provider.isEnabled=active;model.isEnabled=active;switch.isEnabled=active
+        busy=!active;fullUploadSwitch.isEnabled=active;replay.isEnabled=active;hybrid.isEnabled=active;offline.isEnabled=active;visual.isEnabled=active;album.isEnabled=active;instructionInput.isEnabled=active;resetInstruction.isEnabled=active;provider.isEnabled=active;model.isEnabled=active;switch.isEnabled=active
     }
     private fun beginRun(at:Long,mode:String):Pair<Int,CloudVisionClient.Cancellation>{
         save();controls(false);tts?.stop();val seq=++sequence
@@ -183,13 +194,23 @@ class HybridActivity:Activity(){
             }
         }
         if(mode!="VISUAL"){
-            val r=HybridExperiment.runTest(this,bytes,network,job,if(mode=="HYBRID")listener else null,mode=="OFFLINE",taskInstruction)
+            val isReplay=mode=="HYBRID_REPLAY"
+            val isHybrid=mode!="OFFLINE"
+            val snapshot=if(isReplay){
+                require(comparisonBytes?.contentEquals(bytes)==true&&comparisonScan!=null){"请先对当前照片执行一次正常端云朗读，再复用OCR结果"}
+                comparisonScan
+            }else null
+            if(mode=="HYBRID"){comparisonScan=null;comparisonBytes=null;comparisonOrigin=0}
+            val origin=if(isReplay)comparisonOrigin else seq
+            val capture:((HybridExperiment.Scan)->Unit)?=if(mode=="HYBRID") { s -> comparisonScan=s;comparisonBytes=bytes;comparisonOrigin=seq } else null
+            val r=HybridExperiment.runTest(this,bytes,network,job,if(isHybrid)listener else null,mode=="OFFLINE",taskInstruction,
+                allText=HybridExperiment.fullUpload(this),reuse=snapshot,onScan=capture)
             job.check();HybridExperiment.record(r)
             val done=now()-at;val streamed=delivered
             runOnUiThread{if(!closed&&seq==sequence&&!job.isCancelled()){
-                log(mode+common+" "+r.details+" end_to_end_ms="+done+" streamed_parts="+streamed+"\nLOCAL_TEXT_BEGIN\n"+r.raw+"\nLOCAL_TEXT_END\nRESULT_TEXT_BEGIN\n"+r.text+"\nRESULT_TEXT_END")
+                log(mode+common+" ocr_origin_run="+origin+" "+r.details+" end_to_end_ms="+done+" streamed_parts="+streamed+"\nLOCAL_TEXT_BEGIN\n"+r.raw+"\nLOCAL_TEXT_END\nRESULT_TEXT_BEGIN\n"+r.text+"\nRESULT_TEXT_END")
                 raw.text=r.label+"\n本地原文：\n"+r.raw+"\n\n结果：\n"+r.text
-                if(mode=="HYBRID"&&!r.cloudOk&&streamed>0){
+                if(isHybrid&&!r.cloudOk&&streamed>0){
                     tts?.stop();log("PARTIAL_CLOUD_FAILURE"+common+" invalid_for_comparison=1; 请用同图纯离线重测")
                 }else if(streamed==0)queue(r.text,seq,at)
                 if(r.text.isBlank())log("NO_TEXT"+common+" no_tts=1 cloud_ok="+(if(r.cloudOk)1 else 0))
