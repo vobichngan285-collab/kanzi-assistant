@@ -18,12 +18,14 @@ internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tu
  private external fun open(path:String,backend:Int,threads:Int,cachePath:String,tuning:Int):Long
  private external fun run(handle:Long,input:FloatBuffer,shape:LongArray):FloatArray
  private external fun inspectNative(handle:Long,input:FloatBuffer,shape:LongArray):String
+ private external fun compareNative(old:Long,fresh:Long,input:FloatBuffer,shape:LongArray):String
  private external fun info(handle:Long):String
  private external fun outputShape(handle:Long):IntArray
  private external fun close(handle:Long)
  private val handle=open(path,backend,threads,cachePath,tuning.wire).also{check(it!=0L)}
  fun infer(input:FloatBuffer,shape:LongArray)=run(handle,input,shape)
  fun inspect(input:FloatBuffer,shape:LongArray)=inspectNative(handle,input,shape)
+ fun compare(fresh:NativeMnn,input:FloatBuffer,shape:LongArray)=compareNative(handle,fresh.handle,input,shape)
  fun details()=info(handle)
  fun shape()=outputShape(handle)
  override fun close(){close(handle)}
@@ -37,6 +39,23 @@ class GpuWorker:Service(){
  private var threadCount=6
  private var diagnosed=false
  private var verifiedTarget=false
+ private var sessionTargetChecked=false
+ private data class Captured(val shape:LongArray,val data:ByteArray,val hash:String)
+ private val recent=java.util.ArrayDeque<Captured>()
+ private var recentBytes=0
+ private fun remember(bytes:java.nio.ByteBuffer,shape:LongArray):Captured {
+  val source=bytes.duplicate().apply{rewind()}
+  val data=ByteArray(source.remaining());source.get(data)
+  return Captured(shape.copyOf(),data,inputDigest(bytes))
+ }
+ private fun push(c:Captured){
+  recent.addLast(c);recentBytes+=c.data.size
+  while(recent.size>8||recentBytes>24*1024*1024){recentBytes-=recent.removeFirst().data.size}
+ }
+ private fun clearRecent(){recent.clear();recentBytes=0;sessionTargetChecked=false}
+ private fun direct(c:Captured):FloatBuffer=java.nio.ByteBuffer.allocateDirect(c.data.size).order(ByteOrder.nativeOrder()).apply{put(c.data);rewind()}.asFloatBuffer()
+ private fun countNonzero(v:FloatArray)= (v.indices step 2).count{v[it]!=0f}
+ private fun sameIds(a:FloatArray,b:FloatArray)=a.size==b.size&&(a.indices step 2).all{a[it]==b[it]}
  override fun onCreate(){
   super.onCreate()
   thread=HandlerThread("OpenOCR-OpenCL").apply{start()}
@@ -50,7 +69,7 @@ class GpuWorker:Service(){
       // All native handles remain serialized on this HandlerThread.
       val old=engine;engine=null;old?.close();file?.delete();file=null
       tuning=GpuTuning.fromWire(m.arg2)
-      threadCount=m.arg1;diagnosed=false;verifiedTarget=false
+      threadCount=m.arg1;diagnosed=false;verifiedTarget=false;clearRecent()
       val stage=SystemClock.elapsedRealtime()
       val f=File.createTempFile("rep-compact-", ".mnn",cacheDir);file=f
       assets.open("rep-compact.mnn").use{src->f.outputStream().use{src.copyTo(it)}}
@@ -71,9 +90,11 @@ class GpuWorker:Service(){
        val bytes=mem.mapReadOnly()
        try{
         val input=bytes.order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val captured=remember(bytes,shape)
+        val history=recent.toList()
         var diagnostic=""
         val out=try{e.infer(input,shape)}catch(t:Exception){
-         if(!diagnosed){diagnosed=true;diagnostic=diagnose(e,bytes,shape,t.toString())}
+         if(!diagnosed){diagnosed=true;diagnostic=diagnoseSession(e,captured,history,t.toString(),null)}
          throw IllegalStateException(t.toString()+"\n"+diagnostic,t)
         }
         val dims=e.shape()
@@ -88,7 +109,7 @@ class GpuWorker:Service(){
          diagnosed=true
          val firstBad=(0 until out.size/2).firstOrNull{i->val x=out[2*i];val y=out[2*i+1];!x.isFinite()||x<0f||x>=6625f||x!=x.toInt().toFloat()||!y.isFinite()}
          val reason=if(invalid)"invalid_compact first_bad_step=$firstBad pair="+(firstBad?.let{listOf(out[it*2],out[it*2+1])}) else if(ioError)"opencl_transfer_error" else "all_blank_batch"
-         diagnostic=diagnose(e,bytes,shape,reason+" original_detail="+originalDetail)
+         diagnostic=diagnoseSession(e,captured,history,reason,out)
         }
         require(dims.size==3&&dims[0].toLong()==shape[0]&&dims[2]==2&&out.size<=65536&&dims.fold(1L){a,v->a*v}==out.size.toLong())
         // Trace the exact previously failing input once, even if now valid.
@@ -101,10 +122,18 @@ class GpuWorker:Service(){
           diagnostic+="\nMEAN_FIX_TARGET original_input_sha256=$hash ordinary_output_finite=1 diagnostic_timing_not_benchmark=1\n"+trace.take(140000)
          }else diagnostic+="\nMEAN_FIX_SHAPE_MATCH input_sha256=$hash target_match=0"
         }
-        val details=originalDetail+" "+diagnostic
+        // The exact observed failing crop is checked once even when it succeeds.
+        val target=captured.hash=="ede55814fc2e0641b75fdbd253975db869a0e43fc1612caa629faae7a66ee015"
+        if(target&&!sessionTargetChecked){
+         sessionTargetChecked=true
+         if(diagnostic.isEmpty())diagnostic=diagnoseSession(e,captured,history,"known_target_control",out)
+        }
+        push(captured)
+        val details=originalDetail+" SESSION_INPUT sha256="+captured.hash+" prefix_widths="+history.map{it.shape[3]}+" target_match="+target+" "+diagnostic
         val commands=Regex("executed_commands_by_backend=([^ ]*)").find(details)?.groupValues?.get(1).orEmpty()
         check(Regex("(?:^|,)3:[1-9][0-9]*(?:,|$)").containsMatchIn(commands)){"OpenCL did not execute any traced command: "+details}
         if(invalid)throw IllegalStateException("ROOT_ORIGINAL_INVALID "+diagnostic)
+        // Preserve original result for evidence. Do not silently substitute reference values.
         b.putFloatArray("values",out);b.putIntArray("dims",dims);b.putString("detail",details+" cache_bytes="+File(cacheDir,tuning.cacheName).length())
         b.putLong("pss",Debug.getPss())
        }finally{SharedMemory.unmap(bytes)}
@@ -114,7 +143,7 @@ class GpuWorker:Service(){
       // Fresh interpreter/session, same process and persistent cache.
       val f=file?:error("model not staged")
       val started=SystemClock.elapsedRealtime()
-      val old=engine;engine=null;old?.close()
+      val old=engine;engine=null;old?.close();clearRecent();diagnosed=false
       val cache=File(cacheDir,tuning.cacheName)
       val before=cache.length()
       engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning)
@@ -127,6 +156,50 @@ class GpuWorker:Service(){
    runCatching{m.replyTo.send(reply)}
    true
   }
+ }
+ // Replay the actual recent tensor bytes, not regenerated crops or synthetic text.
+ private fun diagnoseSession(old:NativeMnn,target:Captured,history:List<Captured>,reason:String,original:FloatArray?):String {
+  val log=StringBuilder()
+  fun line(s:String){log.append(s).append('\n')}
+  fun summary(out:FloatArray)="steps="+out.size/2+" nonzero="+countNonzero(out)+" invalid="+(out.indices step 2).count{i->!out[i].isFinite()||!out[i+1].isFinite()||out[i]<0f||out[i]>=6625f||out[i]!=out[i].toInt().toFloat()}
+  val sequence=history+target
+  line("SESSION_DIAG_BEGIN reason=$reason precision=$tuning target_sha256="+target.hash+" target_shape="+target.shape.contentToString()+" captured_prefix="+history.size+" original="+(original?.let{summary(it)}?:"unavailable"))
+  for((i,v) in sequence.withIndex())line("SESSION_SEQUENCE step=$i shape="+v.shape.contentToString()+" sha256="+v.hash)
+  var repeated:FloatArray?=null
+  try{val r=old.infer(direct(target),target.shape);repeated=r;line("SESSION_OLD_REPEAT "+summary(r)+" same_original_ids="+(original?.let{sameIds(it,r)}?:"unknown"))}catch(t:Exception){line("SESSION_OLD_REPEAT_ERROR "+t)}
+  val f=file?:return log.toString()
+  // Fresh direct control: isolated empty cache, same precision, same exact input.
+  var directCache:File?=null
+  var reference:FloatArray?=null
+  try{
+   directCache=File.createTempFile("session-direct-", ".cache",cacheDir).also{it.delete()}
+   NativeMnn(f.absolutePath,3,threadCount,directCache.absolutePath,tuning).use{fresh->
+    val result=fresh.infer(direct(target),target.shape);reference=result
+    line("SESSION_FRESH_DIRECT "+summary(result)+" same_original_ids="+(original?.let{sameIds(it,result)}?:"unknown"))
+    // Compare normal-path results first; callbacks may alter synchronization.
+    if(repeated!=null&&!sameIds(repeated!!,result)){
+     line(old.compare(fresh,direct(target),target.shape))
+     val oldAfter=old.infer(direct(target),target.shape)
+     val freshAfter=fresh.infer(direct(target),target.shape)
+     line("SESSION_POST_TRACE old="+summary(oldAfter)+" fresh="+summary(freshAfter)+" old_same_before="+sameIds(repeated!!,oldAfter)+" fresh_same_before="+sameIds(result,freshAfter))
+    }else line("PAIR_SKIPPED reason=ordinary_ids_match_or_old_repeat_unavailable")
+   }
+  }catch(t:Exception){line("SESSION_FRESH_DIRECT_ERROR "+t)}
+  finally{directCache?.delete()}
+  // Recreate the observed sequence in another independent session.
+  var replayCache:File?=null
+  try{
+   replayCache=File.createTempFile("session-replay-", ".cache",cacheDir).also{it.delete()}
+   NativeMnn(f.absolutePath,3,threadCount,replayCache.absolutePath,tuning).use{replay->
+    for((i,v) in sequence.withIndex()){
+     val result=replay.infer(direct(v),v.shape)
+     line("SESSION_REPLAY step=$i shape="+v.shape.contentToString()+" "+summary(result)+" target="+(i==sequence.lastIndex)+" same_direct_ids="+(if(i==sequence.lastIndex&&reference!=null)sameIds(reference!!,result).toString() else "n/a"))
+    }
+   }
+  }catch(t:Exception){line("SESSION_REPLAY_ERROR "+t)}
+  finally{replayCache?.delete()}
+  line("SESSION_DIAG_END diagnostic_timing_not_benchmark=1 original_result_not_replaced=1 prefix_is_bounded_history=1")
+  return log.toString().take(190000)
  }
  // Only one anomaly per client session; normal healthy batches keep their path.
  private fun inputDigest(bytes:java.nio.ByteBuffer):String =

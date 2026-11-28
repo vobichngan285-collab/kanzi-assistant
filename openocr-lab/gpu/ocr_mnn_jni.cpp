@@ -13,6 +13,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <functional>
+#include <utility>
 extern "C" void ocr_trace_reset();
 extern "C" const char* ocr_trace_get();
 extern "C" void ocr_device_reset();
@@ -280,3 +282,100 @@ extern "C" JNIEXPORT void JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_
    return e->NewStringUTF(log.str().c_str());
   }catch(const std::exception& x){return e->NewStringUTF((std::string("ROOT_TRACE_ERROR ")+x.what()).c_str());}
  }
+
+/* v0.1.12: compare SAME precision sessions, including actual device input.
+ * Only on diagnostic request. Callback synchronization can perturb execution.
+ * Exact full-tensor fingerprint, moments, and deterministic evenly spaced samples.
+ */
+struct PairSnap {
+ std::string key,shape,kind;
+ uint64_t hash=14695981039346656037ull;
+ int n=0, nonfinite=0, sentinel=0;
+ double mean=0,rms=0;
+ std::vector<double> sample;
+ bool ok=false;
+};
+static PairSnap pairSnapshot(MNN::Tensor* t,const std::string& key){
+ PairSnap q;q.key=key;
+ if(!t)return q;
+ auto type=t->getType();
+ std::ostringstream sh;for(auto d:t->shape())sh<<d<<",";
+ q.shape=sh.str();q.kind=std::to_string(int(type.code))+":"+std::to_string(int(type.bits));
+ if(type.bits!=32||(type.code!=halide_type_float&&type.code!=halide_type_int)||t->usize()==0||t->usize()>32u*1024u*1024u)return q;
+ MNN::Tensor host(t,MNN::Tensor::CAFFE);
+ const MNN::Tensor* v=t;
+ if(!t->buffer().host){
+  if(!host.buffer().host)return q;
+  std::memset(host.buffer().host,0xA5,host.size());ocr_io_reset();
+  if(!t->copyToHostTensor(&host)||std::string(ocr_io_get()).find("cl_io_errors=0 ")==std::string::npos)return q;
+  v=&host;
+ }
+ q.n=v->elementSize();if(q.n<=0)return q;
+ double sum=0,sq=0;
+ auto at=[&](int i){return type.code==halide_type_float?double(v->host<float>()[i]):double(v->host<int32_t>()[i]);};
+ for(int i=0;i<q.n;i++){
+  uint32_t bits;std::memcpy(&bits,v->buffer().host+4*i,4);
+  q.hash^=bits;q.hash*=1099511628211ull;
+  if(bits==0xA5A5A5A5u)q.sentinel++;
+  double x=at(i);if(!std::isfinite(x)){q.nonfinite++;continue;}sum+=x;sq+=x*x;
+ }
+ q.mean=sum/q.n;q.rms=std::sqrt(sq/q.n);
+ int samples=std::min(q.n,256);
+ for(int i=0;i<samples;i++)q.sample.push_back(at(samples==1?0:int(int64_t(i)*(q.n-1)/(samples-1))));
+ q.ok=q.nonfinite==0&&q.sentinel==0;return q;
+}
+static void pairTrace(State* s,const float* data,size_t count,const std::vector<int>& shape,
+ const std::function<void(PairSnap)>& consume,std::ostringstream& log,const char* tag){
+ check(shape==s->shape,"pair trace requires already resized session");
+ auto* in=s->net->getSessionInput(s->session,nullptr);check(in,"pair missing input");
+ MNN::Tensor host(in,MNN::Tensor::CAFFE);
+ check(host.host<float>()&&host.elementSize()==count,"pair input shape");
+ std::memcpy(host.host<float>(),data,count*sizeof(float));ocr_io_reset();
+ check(in->copyFromHostTensor(&host),"pair input upload");
+ consume(pairSnapshot(in,"INPUT_DEVICE"));
+ int seq=0;
+ auto before=[](const std::vector<MNN::Tensor*>&,const MNN::OperatorInfo*){return true;};
+ auto after=[&](const std::vector<MNN::Tensor*>& ts,const MNN::OperatorInfo* info){
+  for(size_t k=0;k<ts.size();k++)consume(pairSnapshot(ts[k],std::to_string(seq)+":"+ (info?info->name():"unknown")+":"+std::to_string(k)));
+  seq++;return true;
+ };
+ auto rc=s->net->runSessionWithCallBackInfo(s->session,before,after,true);
+ log<<"PAIR_TRACE tag="<<tag<<" rc="<<int(rc)<<" callbacks="<<seq<<"\n";
+ check(rc==MNN::NO_ERROR,"pair trace execution failed");
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_compareNative(JNIEnv* e,jobject,jlong a,jlong b,jobject input,jlongArray dims){
+ try{
+  auto old=state(a),fresh=state(b);
+  check(old!=fresh&&old->tuning==fresh->tuning,"pair requires distinct same-precision sessions");
+  check(e->GetArrayLength(dims)==4,"pair rank");
+  jlong raw[4];e->GetLongArrayRegion(dims,0,4,raw);std::vector<int> shape;size_t count=1;
+  for(auto x:raw){check(x>0&&x<=4096,"pair shape");shape.push_back(int(x));count*=x;}
+  auto* data=static_cast<float*>(e->GetDirectBufferAddress(input));
+  check(data&&e->GetDirectBufferCapacity(input)>=(jlong)count,"pair input buffer");
+  std::ostringstream log;log.precision(9);
+  log<<"PAIR_BEGIN precision="<<old->tuning<<" callback_sync=1 full_hash=fnv1a64_word samples_per_tensor_max=256 significant_threshold=0.01 relative_rms_or_moments\n";
+  std::vector<PairSnap> ref;
+  pairTrace(fresh,data,count,shape,[&](PairSnap q){ref.push_back(std::move(q));},log,"fresh");
+  size_t pos=0;std::string firstExact,firstLarge,firstUnavailable;int exact=0,large=0,unavailable=0;
+  pairTrace(old,data,count,shape,[&](PairSnap q){
+   if(pos>=ref.size()){unavailable++;if(firstUnavailable.empty())firstUnavailable=q.key;return;}
+   auto& r=ref[pos++];
+   if(!q.ok||!r.ok||q.key!=r.key||q.shape!=r.shape||q.kind!=r.kind||q.n!=r.n||q.sample.size()!=r.sample.size()){
+    unavailable++;if(firstUnavailable.empty())firstUnavailable=q.key;
+    log<<"PAIR_UNAVAILABLE key="<<q.key<<" fresh_key="<<r.key<<" old_ok="<<q.ok<<" fresh_ok="<<r.ok<<" old_n="<<q.n<<" fresh_n="<<r.n<<" old_shape="<<q.shape<<" fresh_shape="<<r.shape<<"\n";return;
+   }
+   double sq=0,refSq=0,mx=0;
+   for(size_t i=0;i<q.sample.size();i++){double delta=q.sample[i]-r.sample[i];sq+=delta*delta;refSq+=r.sample[i]*r.sample[i];mx=std::max(mx,std::abs(delta));}
+   double rel=std::sqrt(sq/std::max(1e-20,refSq));
+   double moment=std::max(std::abs(q.rms-r.rms),std::abs(q.mean-r.mean))/std::max(1e-10,r.rms);
+   bool same=q.hash==r.hash,significant=rel>0.01||moment>0.01;
+   if(!same){exact++;if(firstExact.empty())firstExact=q.key;}
+   if(significant){large++;if(firstLarge.empty())firstLarge=q.key;}
+   log<<"PAIR_OP key="<<q.key<<" n="<<q.n<<" shape="<<q.shape<<" exact_hash_equal="<<same<<" old_hash="<<std::hex<<q.hash<<" fresh_hash="<<r.hash<<std::dec
+      <<" old_mean="<<q.mean<<" fresh_mean="<<r.mean<<" old_rms="<<q.rms<<" fresh_rms="<<r.rms<<" sampled_rel_rms="<<rel<<" sampled_max_abs="<<mx<<" moment_rel="<<moment<<" significant="<<significant<<"\n";
+  },log,"old");
+  if(pos!=ref.size()){unavailable++;if(firstUnavailable.empty())firstUnavailable="TRACE_COUNT_MISMATCH";}
+  log<<"PAIR_END fresh_tensors="<<ref.size()<<" compared="<<pos<<" exact_differences="<<exact<<" significant_differences="<<large<<" unavailable="<<unavailable<<" first_exact="<<(firstExact.empty()?"none":firstExact)<<" first_significant="<<(firstLarge.empty()?"none":firstLarge)<<" first_unavailable="<<(firstUnavailable.empty()?"none":firstUnavailable)<<" diagnostic_timing_not_benchmark=1\n";
+  return e->NewStringUTF(log.str().c_str());
+ }catch(const std::exception& x){return e->NewStringUTF((std::string("PAIR_ERROR ")+x.what()).c_str());}
+}
