@@ -3,6 +3,17 @@ set -euo pipefail
 test "$(git -C mnn-src rev-parse HEAD)" = c35f14f3ab5cb65094863b9a0e888370b027a670
 python openocr-lab/gpu/instrument_mnn.py
 python openocr-lab/gpu/fix_reduce_mean.py
+# The pinned MNN Android command-mode Release branch adds -s at link time,
+# destroying DWARF before we can archive it. Remove only that flag; keep
+# Release/O3 and every existing inference option intact.
+python - <<'PY'
+from pathlib import Path
+p = Path("mnn-src/CMakeLists.txt")
+s = p.read_text()
+old = 'set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -s")'
+assert s.count(old) == 1, "Pinned MNN strip flag changed"
+p.write_text(s.replace(old, '# BlueStar forensics: defer stripping until APK packaging'))
+PY
 NDK="$ANDROID_HOME/ndk/27.2.12479018"
 cmake -S mnn-src -B mnn-build -G Ninja \
  -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
@@ -28,11 +39,15 @@ cp "$TOOL/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$DST/"
 cp mnn-src/LICENSE.txt MNN-LICENSE.txt
 git -C mnn-src diff > MNN-diagnostics.patch
 
-# Extract separate symbol files from the exact binaries before Android packaging.
+# Archive the full unstripped ELF files before Android packaging. Keeping the
+# complete ELF also avoids llvm-readelf warnings on debug-only ELF files.
 mkdir -p native-symbols
 for so in libMNN.so libocr_mnn_jni.so; do
- "$TOOL/bin/llvm-objcopy" --only-keep-debug "$DST/$so" "native-symbols/$so.debug"
+ cp "$DST/$so" "native-symbols/$so.debug"
  "$TOOL/bin/llvm-readelf" --notes "$DST/$so" > "native-symbols/$so.build-id.txt"
  grep -F 'Build ID:' "native-symbols/$so.build-id.txt"
- "$TOOL/bin/llvm-readelf" --sections "native-symbols/$so.debug" | grep -F '.debug_line'
+ "$TOOL/bin/llvm-readelf" --sections "native-symbols/$so.debug" > "native-symbols/$so.sections.txt"
+ grep -E '[[:space:]]\.debug_line[[:space:]]' "native-symbols/$so.sections.txt"
+ "$TOOL/bin/llvm-readelf" --notes "native-symbols/$so.debug" > "native-symbols/$so.symbol-id.txt"
+ diff "native-symbols/$so.build-id.txt" "native-symbols/$so.symbol-id.txt"
 done
