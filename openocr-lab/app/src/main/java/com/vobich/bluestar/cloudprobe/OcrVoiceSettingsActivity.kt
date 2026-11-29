@@ -60,7 +60,7 @@ class OcrVoiceSettingsActivity:Activity(){
  private fun render(){
   list.removeAllViews()
   if(!voice){
-   choice("阅读模式","mode",OcrPreferences.modes,1)
+   choice("阅读模式","mode",OcrPreferences.modes,0)
    choice("DB检测分辨率","db",DbResolution.sizes.map{DbResolution.label(it)},DbResolution.defaultIndex)
    choice("CPU线程","threads",OcrPreferences.threads,2)
    choice("识别后端","backend",OcrPreferences.backends,6)

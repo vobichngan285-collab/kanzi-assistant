@@ -126,7 +126,7 @@ class MainActivity:Activity(){
   shutter=MediaActionSound().apply{runCatching{load(MediaActionSound.SHUTTER_CLICK)}}
  }
  private fun applyOcrSettings(){
-  mode.setSelection(OcrPreferences.index(this,"mode",1,2))
+  mode.setSelection(OcrPreferences.index(this,"mode",0,2))
   threads.setSelection(OcrPreferences.index(this,"threads",2,3))
   dbSize.setSelection(OcrPreferences.index(this,"db",DbResolution.defaultIndex,DbResolution.sizes.size))
   backend.setSelection(OcrPreferences.index(this,"backend",6,8))
@@ -388,7 +388,7 @@ class MainActivity:Activity(){
   Button(this).apply{text="同图CPU/GPU对照参数 ›";box.addView(this);setOnClickListener{advanced.visibility=if(advanced.visibility==View.VISIBLE)View.GONE else View.VISIBLE;text=if(advanced.visibility==View.VISIBLE)"收起对照参数" else "同图CPU/GPU对照参数 ›"}}
   box.addView(advanced)
   dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);advanced.addView(this)}
-  mode=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("官方原框（还原实验）","智能主阅读区（保留原版）"));setSelection(1);advanced.addView(this)}
+  mode=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("官方原框（还原实验）","智能主阅读区（保留原版）"));setSelection(0);advanced.addView(this)}
   threads=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("CPU 4线程","CPU 2线程","CPU 6线程（默认）"));setSelection(2);advanced.addView(this)}
   backend=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("原版 ORT CPU（原宽度对照）","CPU＋GPU 协同（固定宽度）","GPU单独识别（固定宽度）","ORT CPU（固定宽度精度对照）","GPU原始形状（精度诊断）","GPU原宽度（仅尾批补齐）","CPU＋GPU协同（原始宽度，尾批CPU）","GPU尾批优先（新会话诊断）"));setSelection(6);advanced.addView(this)}
   tuningChoice=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("GPU FAST（v0.1.5基线）","GPU NONE（FP32对照）","GPU NONE（FP16存储＋FP32计算）","GPU NONE（FP16存储＋FP16计算，均值修复默认）"));setSelection(3);advanced.addView(this)}
@@ -651,7 +651,7 @@ class MainActivity:Activity(){
       else if(tuning==GpuTuning.NONE_NORMAL||tuning==GpuTuning.NONE_LOW)compare(references["high/$key"],"PRECISION_COMPARE")
      }
     }
-    note("\n$name detect_ms=${detected-init} first_row_ms=$first rec_ms=$rec total_ms=$total crops=$count suspect=$uncertain blank=$blank official_dropped=$dropped pss_kb=${Debug.getPss()}\n"+lines.joinToString("\n")+"\n"+notes.joinToString("\n")+"\n OCR 点击至原文就绪：${done-clicked} ms\n")
+    note("\n$name detect_ms=${detected-init} first_row_ms=$first rec_ms=$rec total_ms=$total crops=$count suspect=$uncertain blank=$blank official_dropped=$dropped\n"+lines.joinToString("\n")+"\n"+notes.joinToString("\n")+"\n OCR 点击至原文就绪：${done-clicked} ms\n")
     note("SUMMARY run=$runId sample_sha256=$sample backend=$backendName gpu_tuning=${if(needsGpu)tuning.name else "NA"} complete_ms=${done-clicked} rec_ms=$rec detect_ms=${detected-init} crops=$count first_row_scope="+(if(selected==0)"baseline" else "not_measured_see_batch_finish")+" thermal_status="+(if(Build.VERSION.SDK_INT>=29)(getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus else -1))
     note("RAW_TEXT_BEGIN\n"+original+"\nRAW_TEXT_END\nEND run=$runId success=1")
     // v0.1.11 finishes the whole recognition transaction before any consumer.
