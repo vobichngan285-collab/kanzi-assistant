@@ -42,6 +42,26 @@ class OcrVoiceSettingsActivity:Activity(){
    AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(values.toTypedArray(),pos){d,i->OcrPreferences.prefs(this).edit().putInt(key,i).apply();d.dismiss();render()}.setNegativeButton("取消",null).show()
   }
  }
+ private fun repeatRate(){
+  val prefs=OcrPreferences.prefs(this)
+  val value=prefs.getInt("fast_repeat_percent",65).coerceIn(30,100)
+  row("朗读重复率 · "+value+"%  ›"){
+   val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(22),dp(12),dp(22),dp(12))}
+   val label=TextView(this).apply{textSize=22f;gravity=Gravity.CENTER;text="$value%"}
+   layout.addView(label)
+   val slider=SeekBar(this).apply{max=14;progress=(value-30)/5}
+   layout.addView(slider)
+   layout.addView(TextView(this).apply{text="数值越低，防重复越强；数值越高，对新文字越敏感。";textSize=16f})
+   slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+    override fun onStartTrackingTouch(s:SeekBar){}
+    override fun onStopTrackingTouch(s:SeekBar){}
+    override fun onProgressChanged(s:SeekBar,i:Int,user:Boolean){label.text=(30+i*5).toString()+"%"}
+   })
+   AlertDialog.Builder(this).setTitle("朗读重复率").setView(layout)
+    .setNegativeButton("取消",null)
+    .setPositiveButton("确定"){_,_->prefs.edit().putInt("fast_repeat_percent",30+slider.progress*5).apply();render()}.show()
+  }
+ }
  private fun toggle(title:String,key:String,default:Boolean){
   val p=OcrPreferences.speech(this);val value=p.getBoolean(key,default)
   row(title+" · "+if(value)"开启" else "关闭"){p.edit().putBoolean(key,!value).apply();if(key=="follow_tts_engine_rate")initTts();render()}
@@ -67,6 +87,7 @@ class OcrVoiceSettingsActivity:Activity(){
    choice("GPU精度","precision",OcrPreferences.precisions,3)
    choice("自动采样间隔","interval",OcrPreferences.intervals,1)
    choice("快速阅读清晰度","fast_clarity",listOf("1","2","3","4","5"),2)
+   repeatRate()
    return
   }
   row("选择语音引擎 · "+OcrPreferences.engine(this).ifBlank{"跟随系统默认"}+"  ›"){engines()}
