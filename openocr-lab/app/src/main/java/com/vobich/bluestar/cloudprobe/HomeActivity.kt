@@ -14,7 +14,6 @@ import android.widget.TextView
 
 class HomeActivity : Activity() {
     private val bg = Color.rgb(8, 27, 50)
-    private val panel = Color.rgb(24, 53, 83)
     private val blue = Color.rgb(23, 107, 172)
     private val blueSoft = Color.rgb(44, 84, 125)
     private val white = Color.rgb(243, 248, 255)
@@ -33,29 +32,15 @@ class HomeActivity : Activity() {
         }
         setContentView(root)
 
-        val cameraInfo = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), dp(18), dp(22), dp(18))
-            background = rounded(panel, 22)
-        }
-        val cameraTitle = label("C110 运动相机", 23, white, true)
-        cameraInfo.addView(cameraTitle)
-        val cameraStatus = label("Wi-Fi 未连接", 17, Color.rgb(195, 215, 239), false)
-        val statusParams = LinearLayout.LayoutParams(-1, -2)
-        statusParams.topMargin = dp(15)
-        cameraInfo.addView(cameraStatus, statusParams)
-        root.addView(cameraInfo, LinearLayout.LayoutParams(-1, dp(132)))
-
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
         val actionsParams = LinearLayout.LayoutParams(-1, dp(190))
-        actionsParams.topMargin = dp(34)
+        actionsParams.topMargin = dp(24)
         root.addView(actions, actionsParams)
         actions.addView(tile("▣", "快捷拍照", blue) {
-            startActivity(Intent(this, QuickCaptureActivity::class.java))
+            startActivity(Intent(this, com.vobich.bluestar.openocrlab.MainActivity::class.java).putExtra("phone_camera", true))
         }, LinearLayout.LayoutParams(0, -1, 1f))
         val gap = View(this)
         actions.addView(gap, LinearLayout.LayoutParams(dp(16), 1))
