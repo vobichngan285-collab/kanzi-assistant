@@ -8,10 +8,8 @@ import android.os.*
 import android.widget.*
 import android.Manifest
 import android.content.pm.PackageManager
-import android.media.MediaActionSound
 import android.view.TextureView
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import android.view.View
 import com.vobich.bluestar.cloudprobe.SpeechFilter
@@ -43,7 +41,6 @@ class MainActivity:Activity(){
  private var busyNow=false
  private val cloudWorker=Executors.newSingleThreadExecutor()
  private var cloudRequest:OcrCloudPanel.Request?=null
- private lateinit var cloudSwitch:Switch
  private lateinit var cloudSettings:Button
  private lateinit var cloudResult:TextView
  private lateinit var cloudAgain:Button
@@ -68,7 +65,7 @@ class MainActivity:Activity(){
  private var previousAutoText=""
  private var autoSpeech:Long?=null
  private var albumUri:android.net.Uri?=null
- private var shutter:MediaActionSound?=null
+ private var captureFeedback:CaptureFeedback?=null
  private data class CameraTask(val id:Long,val auto:Boolean,val bypass:Boolean,val origin:Long)
  private data class Input(val task:CameraTask,val decode:()->Bitmap)
  private var currentTask:CameraTask?=null
@@ -117,7 +114,7 @@ class MainActivity:Activity(){
     if(id!=null&&gate.automatic)scheduleAuto(OcrPreferences.interval(this))
    }
   },::cameraLog)
-  shutter=MediaActionSound().apply{runCatching{load(MediaActionSound.SHUTTER_CLICK)}}
+  captureFeedback=CaptureFeedback(this)
  }
  private fun applyOcrSettings(){
   mode.setSelection(OcrPreferences.index(this,"mode",0,2))
@@ -144,9 +141,7 @@ class MainActivity:Activity(){
    requestPermissions(arrayOf(Manifest.permission.CAMERA),21);return
   }
   if(!gate.automatic){
-   val prefs=OcrPreferences.speech(this)
-   if(prefs.getBoolean("shutter_feedback_sound",true))runCatching{shutter?.play(MediaActionSound.SHUTTER_CLICK)}
-   if(prefs.getBoolean("shutter_feedback_vibration",true))texture.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+   captureFeedback?.signalCapture()
   }
   requestCamera(true)
  }
@@ -207,7 +202,7 @@ class MainActivity:Activity(){
   if(text.isBlank()){if(task.auto)scheduleAuto(OcrPreferences.interval(this));return}
   if(task.auto){
    if(!task.bypass&&AutoTextRepeat.same(previousAutoText,text)){cameraLog("AUTO_DUPLICATE task="+task.id);scheduleAuto(OcrPreferences.interval(this));return}
-   previousAutoText=text;autoSpeech=task.id;speak(text,task.origin)
+   previousAutoText=text;autoSpeech=task.id;if(filterSpeech(text).isNotBlank())captureFeedback?.signalAutoSpeech();speak(text,task.origin)
   }else if(OcrCloudPanel.enabled(this))startCloud(text,task.origin,currentRun)
   else if(!streamed)speak(text,task.origin)
  }
@@ -360,14 +355,14 @@ class MainActivity:Activity(){
    if(code!=TextToSpeech.SUCCESS){stopSpeech();voiceNote("系统 TTS 入队失败："+code);speechError();break}
   }
  }
- override fun onDestroy(){if(cameraMode){gate.pause();phone?.close();shutter?.release();latestInput=null;ui.removeCallbacksAndMessages(null)};cloudRequest?.cancel();cloudRequest=null;cloudWorker.shutdownNow();serial++;pending=null;tts?.stop();tts?.shutdown();tts=null;worker.execute{runCatching{db?.close()};runCatching{reader?.close()};runCatching{gpu?.close()};source?.recycle();source=null};worker.shutdown();super.onDestroy()}
+ override fun onDestroy(){if(cameraMode){gate.pause();phone?.close();captureFeedback?.release();latestInput=null;ui.removeCallbacksAndMessages(null)};cloudRequest?.cancel();cloudRequest=null;cloudWorker.shutdownNow();serial++;pending=null;tts?.stop();tts?.shutdown();tts=null;worker.execute{runCatching{db?.close()};runCatching{reader?.close()};runCatching{gpu?.close()};source?.recycle();source=null};worker.shutdown();super.onDestroy()}
  override fun onCreate(state:Bundle?){super.onCreate(state)
   val scroll=ScrollView(this);val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,48,24,32)}
   scroll.addView(box);setContentView(scroll)
   history=ExperimentHistory(this)
   if(Build.VERSION.SDK_INT>=30)box.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(t:String)=TextView(this).apply{text=t;textSize=18f;box.addView(this)}
-  label("蓝星 OCR v0.2.2 · 运行诊断")
+  label("蓝星 OCR v0.2.22 · 运行诊断")
   choose=Button(this).apply{text="选择相册原图";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},9)}}
   preview=ImageView(this).apply{adjustViewBounds=true;maxHeight=650;box.addView(this)}
   dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);box.addView(this)}
@@ -377,7 +372,6 @@ class MainActivity:Activity(){
   tuningChoice=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("GPU FAST（v0.1.5基线）","GPU NONE（FP32对照）","GPU NONE（FP16存储＋FP32计算）","GPU NONE（FP16存储＋FP16计算，均值修复默认）"));setSelection(3);box.addView(this)}
   run=Button(this).apply{text="开始识别 / 同图复测";box.addView(this);setOnClickListener{test()}}
   cloudSettings=Button(this).apply{text="云端 AI / 服务器管理";box.addView(this);setOnClickListener{if(!busyNow)OcrCloudPanel.show(this@MainActivity){text="云端 AI · "+OcrCloudPanel.description(this@MainActivity)}}}
-  cloudSwitch=Switch(this).apply{text="识别后云端整理并朗读（仅上传纯文字）";isChecked=OcrCloudPanel.enabled(this@MainActivity);box.addView(this);setOnCheckedChangeListener{_,v->OcrCloudPanel.setEnabled(this@MainActivity,v)}}
   status=label("请选择图片")
   voiceStatus=label("系统 TTS 初始化中")
   replay=Button(this).apply{text="重新朗读原文";isEnabled=false;box.addView(this);setOnClickListener{if(cloudRequest==null){speechRun=currentRun+"/replay";speak(lastText,now())}}}
@@ -461,7 +455,7 @@ class MainActivity:Activity(){
    }catch(t:Throwable){runOnUiThread{status.text=t.toString();busy(false)}}
   }
  }
- private fun busy(v:Boolean){busyNow=v;cloudSettings.isEnabled=!v;cloudSwitch.isEnabled=!v;cloudAgain.isEnabled=!v&&lastText.isNotBlank();choose.isEnabled=!v;run.isEnabled=!v;mode.isEnabled=!v;threads.isEnabled=!v;dbSize.isEnabled=!v;backend.isEnabled=!v;tuningChoice.isEnabled=!v}
+ private fun busy(v:Boolean){busyNow=v;cloudSettings.isEnabled=!v;cloudAgain.isEnabled=!v&&lastText.isNotBlank();choose.isEnabled=!v;run.isEnabled=!v;mode.isEnabled=!v;threads.isEnabled=!v;dbSize.isEnabled=!v;backend.isEnabled=!v;tuningChoice.isEnabled=!v}
  private fun test(task:CameraTask?=null){
   if(busyNow)return
   val clicked=task?.origin?:now();val bm=source?:return
