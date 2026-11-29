@@ -3,3 +3,7 @@
 唯一目的：保存相机原始数据、OCR 输入、DB 框、实际 GPU 输入和返回的 compact CTC 输出。默认完整图像取证，原设置仍可关闭。GPU 输入保存发生在原 infer 调用前，输出保存在原解码前；只读取副本，不增加推理、不改变调度和正常结果。写盘、哈希、图片复制会产生额外开销，本版不能直接当作原版性能基准。文件可能因空间限制、图片 writer busy 或异常而跳过，必须检查状态日志。张量预算 256 MiB，全部取证预算检查 1 GiB、剩余空间 256 MiB；并发图片写入可能临时越界。导出后及时清理。原图可能含个人信息，导出前注意隐私。
 CPU 对照在设备外使用 cpu_replay.py 及原 v0.2.9 APK 对相同张量运行 ONNX CPU，不参与手机正常识别、不兜底。CPU 一致性不是人工真值。
 保留所有 v0.2.9 模型和原生二进制及符号，构建校验 assets/lib 逐项 SHA256 完全一致。保留原生 Tombstone、JNI 记录、双队列、Kernel 隔离机制。
+
+
+## v0.2.11 Session isolation experiment
+Base: v0.2.10 `39c572b85eb27f8a57d949663d758a9a44f05bc4`. Ordinary output, double lanes, native binaries, model assets and precision unchanged. On the first existing anomaly trigger: replay the same target tensor in fresh same-precision sessions using a copied production cache or an empty cache; test three A-B-A shape cycles in the empty-cache session (B is synthetic repacking, not the previous real tensor); log raw CTC IDs and exact-input CPU reference text. Original GPU output is preserved. Diagnostics are not performance benchmarks. No import of the prior diagnostic ZIP is implemented; the next live anomaly supplies the target. No repair is claimed.

@@ -222,6 +222,16 @@ class Reader(context:Context, asset:String,threads:Int=4):AutoCloseable {
         actualOutputShape=o.shape.contentToString()
         TensorEvidence.output(evidence,evidenceBatch,o.shape,o.values)
         details=o.detail+" compact_bytes="+o.values.size*4+" "+details
+        // Reference only: exact GPU input, including any existing padding.
+        // Preserve original output; never substitute CPU or diagnostic text.
+        if(o.detail.contains("SESSION_ISOLATION_BEGIN")||o.detail.contains("all_blank=true")){
+         val refAt=System.nanoTime()
+         val reference=try{
+          val cpu=runCpu(j.copy(input=padded,shape=gpuShape))
+          "CPU_EXACT_REFERENCE texts="+org.json.JSONArray(cpu.map{it.text}).toString()+" confidences="+cpu.map{it.confidence}
+         }catch(t:Exception){"CPU_EXACT_REFERENCE error="+t}
+         details+="\n"+reference+" reference_ms="+ms(System.nanoTime()-refAt)+" diagnostic_timing_not_benchmark=1"
+        }
         require(o.shape[0].toLong()==gpuShape[0])
         val realShape=o.shape.copyOf().apply{this[0]=j.ids.size}
         decodeCompact(FixedGpuInput.realPrefix(o.values,o.shape,j.ids.size),realShape,j.shape[3].toInt())

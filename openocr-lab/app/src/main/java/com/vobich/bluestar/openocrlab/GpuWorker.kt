@@ -41,6 +41,7 @@ class GpuWorker:Service(){
  private var threadCount=6
  private var diagnosed=false
  private var verifiedTarget=false
+ private var previousShape:LongArray?=null
  override fun onCreate(){
   super.onCreate()
   journalFile=File(File(filesDir,"gpu-crash-evidence").apply{mkdirs()},journalName)
@@ -55,7 +56,7 @@ class GpuWorker:Service(){
       // All native handles remain serialized on this HandlerThread.
       val old=engine;engine=null;old?.close();file?.delete();file=null
       tuning=GpuTuning.fromWire(m.arg2)
-      threadCount=m.arg1;diagnosed=false;verifiedTarget=false
+      threadCount=m.arg1;diagnosed=false;verifiedTarget=false;previousShape=null
       val stage=SystemClock.elapsedRealtime()
       val f=File.createTempFile("rep-compact-", ".mnn",cacheDir);file=f
       assets.open("rep-compact.mnn").use{src->f.outputStream().use{src.copyTo(it)}}
@@ -77,10 +78,12 @@ class GpuWorker:Service(){
        val bytes=mem.mapReadOnly()
        try{
         val input=bytes.order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val prior=previousShape?.copyOf()
+        previousShape=shape.copyOf()
         var diagnostic=""
         val nativeAt=SystemClock.elapsedRealtime()
         val out=try{e.infer(input,shape)}catch(t:Exception){
-         if(!diagnosed){diagnosed=true;diagnostic=diagnose(e,bytes,shape,t.toString())}
+         if(!diagnosed){diagnosed=true;diagnostic=diagnose(e,bytes,shape,prior,t.toString())}
          throw IllegalStateException(t.toString()+"\n"+diagnostic,t)
         }
         val nativeWall=SystemClock.elapsedRealtime()-nativeAt
@@ -97,7 +100,7 @@ class GpuWorker:Service(){
          diagnosed=true
          val firstBad=(0 until out.size/2).firstOrNull{i->val x=out[2*i];val y=out[2*i+1];!x.isFinite()||x<0f||x>=6625f||x!=x.toInt().toFloat()||!y.isFinite()}
          val reason=if(invalid)"invalid_compact first_bad_step=$firstBad pair="+(firstBad?.let{listOf(out[it*2],out[it*2+1])}) else if(ioError)"opencl_transfer_error" else "all_blank_batch"
-         diagnostic=diagnose(e,bytes,shape,reason+" original_detail="+originalDetail)
+         diagnostic=diagnose(e,bytes,shape,prior,reason+" original_detail="+originalDetail)
         }
         require(dims.size==3&&dims[0].toLong()==shape[0]&&dims[2]==2&&out.size<=65536&&dims.fold(1L){a,v->a*v}==out.size.toLong())
         // Trace the exact previously failing input once, even if now valid.
@@ -126,7 +129,7 @@ class GpuWorker:Service(){
       // Fresh interpreter/session, same process and persistent cache.
       val f=file?:error("model not staged")
       val started=SystemClock.elapsedRealtime()
-      val old=engine;engine=null;old?.close()
+      val old=engine;engine=null;old?.close();previousShape=null
       val cache=File(cacheDir,tuning.cacheName)
       val before=cache.length()
       engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning,journalFile.absolutePath)
@@ -143,7 +146,7 @@ class GpuWorker:Service(){
  // Only one anomaly per client session; normal healthy batches keep their path.
  private fun inputDigest(bytes:java.nio.ByteBuffer):String =
   java.security.MessageDigest.getInstance("SHA-256").apply{update(bytes.duplicate().apply{rewind()})}.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
- private fun diagnose(e:NativeMnn,bytes:java.nio.ByteBuffer,shape:LongArray,reason:String):String{
+ private fun diagnose(e:NativeMnn,bytes:java.nio.ByteBuffer,shape:LongArray,prior:LongArray?,reason:String):String{
   val log=StringBuilder()
   val digest=inputDigest(bytes)
   fun input()=bytes.duplicate().order(ByteOrder.nativeOrder()).apply{rewind()}.asFloatBuffer()
@@ -152,14 +155,61 @@ class GpuWorker:Service(){
    val n=out.size/2
    var invalidIndex=0;var badScore=0;var blank=0
    for(i in 0 until n){val x=out[i*2];val y=out[i*2+1];if(!x.isFinite()||x<0f||x>=6625f||x!=x.toInt().toFloat())invalidIndex++;if(!y.isFinite())badScore++;if(x==0f)blank++}
-   return "steps=$n invalid_index=$invalidIndex invalid_score=$badScore zero_index=$blank first="+out.take(8)
+   val ids=if(out.size%2==0&&shape[0]>0&&n>=shape[0]&&n%shape[0].toInt()==0) (0 until n).map{out[it*2]}.chunked(n/shape[0].toInt()).joinToString("|"){row->row.joinToString(","){it.toString()}} else "unavailable"
+   return "steps=$n invalid_index=$invalidIndex invalid_score=$badScore zero_index=$blank first="+out.take(8)+" raw_ctc_ids="+ids
   }
   line("ROOT_DIAG_BEGIN reason=$reason precision=$tuning shape="+shape.contentToString()+" input_sha256="+digest)
   // Repeat the ordinary path first. Callback readbacks change synchronization.
   try{val out=e.infer(input(),shape);line("ROOT_SAME_SESSION "+summary(out)+" "+e.details())}
   catch(t:Exception){line("ROOT_SAME_SESSION error="+t)}
-  try{line(e.inspect(input(),shape))}catch(t:Exception){line("ROOT_TRACE_EXCEPTION "+t)}
+  // Capture original-session operator trace before new-session experiments.
+  val trace=try{e.inspect(input(),shape)}catch(t:Exception){"ROOT_TRACE_EXCEPTION "+t}
   val f=file
+  line("SESSION_ISOLATION_BEGIN prior_shape="+(prior?.contentToString()?:"none")+" target_shape="+shape.contentToString()+" input_sha256="+digest)
+  if(f!=null){
+   // Same precision, fresh interpreter, copy of production cache vs empty cache.
+   // Never update the real cache from diagnostic sessions.
+   for(copyCache in listOf(true,false)){
+    var cache:File?=null
+    try{
+     val temp=File.createTempFile("sessiondiag-", ".cache",cacheDir)
+     cache=temp
+     val production=File(cacheDir,tuning.cacheName)
+     if(copyCache&&production.isFile&&production.length()>0L) production.copyTo(temp,overwrite=true)
+     else temp.delete()
+     val cacheBytes=temp.length()
+     val started=SystemClock.elapsedRealtime()
+     NativeMnn(f.absolutePath,3,threadCount,temp.absolutePath,tuning).use{fresh->
+      val a=fresh.infer(input(),shape)
+      line("SESSION_FRESH cache_copy=$copyCache cache_before_bytes=$cacheBytes total_ms="+(SystemClock.elapsedRealtime()-started)+" "+summary(a)+" "+fresh.details())
+      if(!copyCache){
+       // Controlled A->B->A. B is synthetic, not a stored prior image.
+       val alt=prior?.takeIf{!it.contentEquals(shape)&&it.size==4&&it[1]==3L&&it[2]==48L&&it.fold(1L){a,v->a*v}<=4L*1024*1024}
+        ?:shape.copyOf().apply{this[3]=if(this[3]==320L)321L else 320L}
+       val nAlt=alt.fold(1L){a,v->a*v}.toInt()
+       if(nAlt in 1..4*1024*1024){
+        val altInput=java.nio.ByteBuffer.allocateDirect(nAlt*4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val aInput=input()
+        val rows=minOf(shape[0],alt[0]).toInt()
+        val aw=shape[3].toInt();val bw=alt[3].toInt()
+        for(row in 0 until rows)for(c in 0 until 3)for(y in 0 until 48)for(x in 0 until minOf(aw,bw)){
+         altInput.put(((row*3+c)*48+y)*bw+x,aInput.get(((row*3+c)*48+y)*aw+x))
+        }
+        repeat(3){cycle->
+         val at=SystemClock.elapsedRealtime()
+         fresh.infer(altInput.duplicate().apply{rewind()},alt)
+         val after=fresh.infer(input(),shape)
+         val sameIds=after.size==a.size&&(after.indices step 2).all{after[it]==a[it]}
+         line("SESSION_ABA cycle=${cycle+1} alternate_shape="+alt.contentToString()+" alternate_synthetic=1 target_ids_equal_initial=$sameIds total_ms="+(SystemClock.elapsedRealtime()-at)+" "+summary(after)+" "+fresh.details())
+        }
+       }else line("SESSION_ABA skipped_alt_size=$nAlt")
+      }
+     }
+    }catch(t:Exception){line("SESSION_ISOLATION cache_copy=$copyCache error="+t)}
+    finally{cache?.delete()}
+   }
+  }
+  line("SESSION_ISOLATION_END original_output_preserved=1 diagnostic_timing_not_benchmark=1")
   if(f!=null)for(policy in listOf(tuning,GpuTuning.NONE,GpuTuning.NONE_NORMAL).distinct()){
    // Separate interpreter and unique cache. No re-cropping or padding.
    var cache:File?=null
@@ -173,6 +223,7 @@ class GpuWorker:Service(){
    finally{cache?.delete()}
   }
   line("ROOT_DIAG_END diagnostic_timing_not_benchmark=1")
+  line(trace)
   return log.toString().take(160000)
  }
  override fun onBind(i:Intent?):IBinder=Messenger(handler).binder
