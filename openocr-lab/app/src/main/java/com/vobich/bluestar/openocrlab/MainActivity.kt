@@ -161,7 +161,7 @@ class MainActivity:Activity(){
   if(!gate.active||checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)return
   invalidateCamera()
   val id=gate.next();val task=CameraTask(id,gate.automatic,bypass,now());currentTask=task
-  cameraLog("TASK task=$id auto="+task.auto+" bypass=$bypass+" execution=v0111_complete_result")
+  cameraLog("TASK task=$id auto="+task.auto+" bypass=$bypass execution=v0111_complete_result")
   phone?.start(gate.automatic);phone?.request(id)
  }
  private fun scheduleAuto(delay:Long){
