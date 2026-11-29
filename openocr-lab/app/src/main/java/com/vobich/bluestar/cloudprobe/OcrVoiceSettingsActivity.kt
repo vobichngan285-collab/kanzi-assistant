@@ -66,6 +66,7 @@ class OcrVoiceSettingsActivity:Activity(){
    choice("识别后端","backend",OcrPreferences.backends,6)
    choice("GPU精度","precision",OcrPreferences.precisions,3)
    choice("自动采样间隔","interval",OcrPreferences.intervals,1)
+   choice("快速阅读清晰度","fast_clarity",listOf("1","2","3","4","5"),2)
    return
   }
   row("选择语音引擎 · "+OcrPreferences.engine(this).ifBlank{"跟随系统默认"}+"  ›"){engines()}
