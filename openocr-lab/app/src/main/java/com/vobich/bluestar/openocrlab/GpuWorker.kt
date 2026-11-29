@@ -166,7 +166,7 @@ class GpuWorker:Service(){
   line("ROOT_DIAG_BEGIN reason=$reason precision=$tuning shape="+shape.contentToString()+" input_sha256="+digest)
   // Repeat the ordinary path first. Callback readbacks change synchronization.
   try{val out=e.infer(input(),shape);line("ROOT_SAME_SESSION "+summary(out)+" "+e.details())}
-  catch(t:Exception){line("ROOT_SAME_SESSION error="+t)}
+  catch(t:Exception){if(t.toString().contains("GPU_FATAL_IO"))throw t;line("ROOT_SAME_SESSION error="+t)}
   // Capture original-session operator trace before new-session experiments.
   val trace=try{e.inspect(input(),shape)}catch(t:Exception){"ROOT_TRACE_EXCEPTION "+t}
   val f=file
@@ -210,7 +210,7 @@ class GpuWorker:Service(){
        }else line("SESSION_ABA skipped_alt_size=$nAlt")
       }
      }
-    }catch(t:Exception){line("SESSION_ISOLATION cache_copy=$copyCache error="+t)}
+    }catch(t:Exception){if(t.toString().contains("GPU_FATAL_IO"))throw t;line("SESSION_ISOLATION cache_copy=$copyCache error="+t)}
     finally{cache?.delete()}
    }
   }
@@ -222,9 +222,9 @@ class GpuWorker:Service(){
     cache=File.createTempFile("rootdiag-", ".cache",cacheDir).also{it.delete()}
     NativeMnn(f.absolutePath,3,threadCount,cache.absolutePath,policy).use{fresh->
      try{val out=fresh.infer(input(),shape);line("ROOT_FRESH precision=$policy "+summary(out)+" "+fresh.details())}
-     catch(t:Exception){line("ROOT_FRESH precision=$policy error="+t)}
+     catch(t:Exception){if(t.toString().contains("GPU_FATAL_IO"))throw t;line("ROOT_FRESH precision=$policy error="+t)}
     }
-   }catch(t:Exception){line("ROOT_FRESH precision=$policy setup_error="+t)}
+   }catch(t:Exception){if(t.toString().contains("GPU_FATAL_IO"))throw t;line("ROOT_FRESH precision=$policy setup_error="+t)}
    finally{cache?.delete()}
   }
   line("ROOT_DIAG_END diagnostic_timing_not_benchmark=1")

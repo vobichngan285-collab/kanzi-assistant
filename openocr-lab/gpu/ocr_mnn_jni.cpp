@@ -246,6 +246,7 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_Nat
    for(int i=0;i<ids.elementSize();i++){int32_t id=ids.host<int32_t>()[i];if(id<0||id>=6625){std::ostringstream err;err<<"invalid int32 character index step="<<i<<" actual="<<id<<" compact_float_index="<<exact[2*i]<<" compact_score="<<exact[2*i+1];throw std::runtime_error(err.str());}exact[2*i]=static_cast<float>(id);}
    e->SetFloatArrayRegion(values,0,length,exact.data());
   }else e->SetFloatArrayRegion(values,0,length,result.host<float>());
+  ocr_queue_read_sync(0); // output reads only; do not synchronize cache bookkeeping
   double download=ms(t);
   t=Clock::now();int cacheRc=-1;
   if(resized&&s->requested==3){stage(25);cacheRc=static_cast<int>(s->net->updateCacheFile(s->session));stage(26);}
