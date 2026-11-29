@@ -1,7 +1,7 @@
-name: BlueStar OCR frozen binary cloud panel v0.1.15
+name: BlueStar UI shell v0.2.0
 on:
   push:
-    branches: [exp/openocr-cloud-panel-v0115-20261129]
+    branches: [exp/openocr-cloud-panel-v0115-20261129, exp/bluestar-ui-shell-v020-20261129]
     paths: ['openocr-lab/**','.github/workflows/openocr-cloud-panel-v0115.yml']
   workflow_dispatch:
 permissions:
@@ -44,6 +44,10 @@ jobs:
           from pathlib import Path
           allowed = {
               'openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/MainActivity.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/HomeActivity.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/QuickCaptureActivity.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/SettingsActivity.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudSettingsActivity.kt',
               'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudKeyStore.java',
               'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudProviderPolicy.java',
               'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudProviderStore.java',
@@ -110,7 +114,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.openocrlab.cloudpanel0115' versionCode='16' versionName='0.1.15'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.openocrlab.cloudpanel0115' versionCode='17' versionName='0.2.0'" badging.txt
           grep -F android.permission.INTERNET badging.txt
           "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest-tree.txt
           grep -F ':gpu_worker' manifest-tree.txt
@@ -132,7 +136,7 @@ jobs:
               Path('release/frozen-binary-verification.json').write_text(json.dumps({'baseline_apk_sha256':'3f02b3e1e37720422c1ed448d02a3dbe4b9f22bb5c4e732f9390248f45963bcb','all_native_libraries_and_assets_identical':True,'excluded_generated_metadata':'assets/dexopt/ (Android ART profiles, regenerated for new DEX)','sha256_by_entry':old},indent=2)+'\n')
               print('ALL_NATIVE_LIBRARIES_AND_ASSETS_BYTE_IDENTICAL',len(old))
           PY
-          cp "$APK" release/BlueStar_OpenOCR_Cooperative_0.1.15.apk
+          cp "$APK" release/BlueStar_UI_Shell_0.2.0.apk
           cp openocr-lab/README.md OpenOCR-LICENSE.txt MNN-LICENSE.txt Clipper-Java-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json release/
           (cd release && sha256sum *.apk frozen-binary-verification.json > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
@@ -156,10 +160,10 @@ jobs:
         run: |
           set -euo pipefail
           (cd release && sha256sum -c SHA256SUMS.txt)
-          TAG=bluestar-openocr-cloud-panel-v0115-20261129
-          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星 OpenOCR v0.1.15 独立端云板块" --notes-file release/README.md --prerelease --draft; fi
+          TAG=bluestar-ui-shell-v020-20261129
+          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星向导 UI 外壳 v0.2.0" --notes-file release/README.md --prerelease --draft; fi
           gh release view "$TAG" --json targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha'
           for i in 1 2 3; do gh release upload "$TAG" release/* && break; test "$i" != 3; sleep 5; done
           gh release edit "$TAG" --draft=false --prerelease
           gh release view "$TAG" --json isDraft,targetCommitish,assets | tee published-release.json
-          jq -e --arg sha "$GITHUB_SHA" '.isDraft == false and .targetCommitish == $sha and any(.assets[]; .name == "BlueStar_OpenOCR_Cooperative_0.1.15.apk" and .size > 0)' published-release.json
+          jq -e --arg sha "$GITHUB_SHA" '.isDraft == false and .targetCommitish == $sha and any(.assets[]; .name == "BlueStar_UI_Shell_0.2.0.apk" and .size > 0)' published-release.json
