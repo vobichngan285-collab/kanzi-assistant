@@ -142,17 +142,22 @@ object OcrCloudPanel {
         a.startActivity(Intent(a, CloudSettingsActivity::class.java))
     }
 
+    // Never persist credentials or raw endpoint URLs embedded in transport errors.
+    fun safeError(message:String,key:String=""):String = ArkOcrPolicy.safe(message,key)
+        .replace(Regex("(?i)https?://[^\\s]+"),"[接口地址]")
+        .replace(Regex("(?i)Bearer\\s+[^\\s]+"),"Bearer [REDACTED]")
     class Request {
         private val cancel = CloudVisionClient.Cancellation()
         fun cancel() { cancel.cancel() }
 
-        fun run(c: Context, text: String, onRequest: (String) -> Unit = {}, onPart: (String) -> Unit): Result {
+        fun run(c: Context, text: String, onRequest: (String) -> Unit = {}, onDiagnostic: (String) -> Unit = {}, onPart: (String) -> Unit): Result {
             require(text.isNotBlank()) { "没有可上传的本地文字" }
             val id = active(c)
+            onDiagnostic("CLOUD_CONFIG model="+selectedModel(c)+" profile_present="+id.isNotEmpty())
             require(id.isNotEmpty()) { "请先填写所选服务商的 API Key" }
-            val cfg = CloudProviderStore.resolveFor(c, CloudProviderStore.VISION, id, "")
+            val cfg = try { CloudProviderStore.resolveFor(c, CloudProviderStore.VISION, id, "") } catch(e:Exception){ throw IllegalStateException("所选服务商配置或密钥不可用，请重新填写 API Key") }
             val instruction = prefs(c).getString("task", TASK).orEmpty().ifBlank { TASK }
-            cancel.configureArk("off", null)
+            cancel.setDiagnostic { event -> onDiagnostic(safeError(event,cfg.key)) }
             try {
                 val prompt = instruction + "\n\n" + text
                 onRequest(prompt)
@@ -162,7 +167,7 @@ object OcrCloudPanel {
                 return Result(result.text, result.model, result.requestBytes, result.promptTokens,
                     result.completionTokens, result.networkMs, result.firstTextMs, result.firstSpeakableMs)
             } catch (error: Exception) {
-                throw IllegalStateException(ArkOcrPolicy.safe(error.message ?: "云端请求失败", cfg.key))
+                throw IllegalStateException(error.javaClass.simpleName+": "+safeError(error.message ?: "云端请求失败", cfg.key))
             }
         }
     }

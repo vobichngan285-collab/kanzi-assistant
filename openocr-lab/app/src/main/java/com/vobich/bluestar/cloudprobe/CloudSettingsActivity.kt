@@ -23,6 +23,22 @@ class CloudSettingsActivity : Activity() {
     private val white = Color.rgb(243, 248, 255)
     private val sub = Color.rgb(195, 215, 239)
     private lateinit var content: LinearLayout
+    private val probeWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var probe:OcrCloudPanel.Request?=null
+    override fun onDestroy(){probe?.cancel();probeWorker.shutdownNow();super.onDestroy()}
+    private fun testConnection(){
+        if(probe!=null)return
+        val model=OcrCloudPanel.selectedModel(this);val req=OcrCloudPanel.Request();probe=req
+        val dialog=AlertDialog.Builder(this).setTitle("云端连接测试").setMessage("正在测试 "+OcrCloudPanel.modelName(model)).setNegativeButton("取消"){_,_->req.cancel();probe=null}.create()
+        dialog.setOnCancelListener{req.cancel();probe=null};dialog.show()
+        probeWorker.execute{
+            val started=android.os.SystemClock.elapsedRealtime();val result=runCatching{req.run(applicationContext,"连接正常。"){} }
+            runOnUiThread{if(isDestroyed||probe!==req)return@runOnUiThread;probe=null;dialog.dismiss()
+                val msg=result.fold({r->if(r.text.replace(Regex("[\\s。！!，,]"),"")=="连接正常")"连接成功 · "+r.model+" · "+(android.os.SystemClock.elapsedRealtime()-started)+" ms" else "接口有响应，但测试正文不一致："+r.text.take(120)},{e->"连接失败："+OcrCloudPanel.safeError(e.message?:e.javaClass.simpleName)})
+                AlertDialog.Builder(this).setTitle("测试结果").setMessage(msg).setPositiveButton("关闭",null).show()
+            }
+        }
+    }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onCreate(state: Bundle?) {
@@ -107,15 +123,12 @@ class CloudSettingsActivity : Activity() {
             }
         }
 
+        row("测试当前模型连接") { testConnection() }
         heading("模型选项")
         switchRow("流式传输", OcrCloudPanel.streamingEnabled(this)) {
             OcrCloudPanel.setStreamingEnabled(this, it)
         }
-        if (OcrCloudPanel.thinkingAvailable(this)) {
-            switchRow("思考模式", OcrCloudPanel.thinkingEnabled(this)) {
-                OcrCloudPanel.setThinkingEnabled(this, it)
-            }
-        }
+
     }
 
     private fun heading(value: String) {

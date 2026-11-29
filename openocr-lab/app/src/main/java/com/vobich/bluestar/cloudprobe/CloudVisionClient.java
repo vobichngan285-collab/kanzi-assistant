@@ -15,24 +15,17 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 /** Beijing DashScope-compatible single-image OCR / streaming vision (no key/image logging). */
-public final class CloudVisionClient {
+final class CloudVisionClient {
     private static final String ENDPOINT="https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
     interface PartListener { void onSpeakablePart(String part); }
     interface DiagnosticListener { void onEvent(String event); }
-    private static final java.util.concurrent.ScheduledExecutorService ARK_WATCHDOG=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"ArkDeadline");t.setDaemon(true);return t;});
-    private static void arkNote(Cancellation cancel,String event){android.util.Log.i("BlueStarArk",event);if(cancel!=null&&cancel.diagnostic!=null)try{cancel.diagnostic.onEvent(event);}catch(RuntimeException ignored){}}
-    private static String textField(JSONObject o,String key){return o==null||o.isNull(key)?"":o.optString(key,"");}
-    private static void arkUsage(Cancellation cancel,JSONObject usage){if(usage==null)return;JSONObject detail=usage.optJSONObject("completion_tokens_details");int completion=usage.optInt("completion_tokens",-1), reasoning=detail==null?-1:detail.optInt("reasoning_tokens",-1);arkNote(cancel,"ARK_USAGE prompt_tokens="+usage.optInt("prompt_tokens",-1)+" completion_tokens="+completion+" reasoning_tokens="+reasoning+" non_reasoning_completion_tokens="+(completion>=0&&reasoning>=0&&completion>=reasoning?completion-reasoning:-1)+" total_tokens="+usage.optInt("total_tokens",-1));}
-    private static void arkFinish(String finish)throws Exception{if("length".equals(finish)||"content_filter".equals(finish)||"tool_calls".equals(finish))throw new Exception("豆包未完整返回正文: finish_reason="+finish);}
-    private static String arkError(JSONObject error,String key){return ArkOcrPolicy.safe(error.optString("code","unknown")+" "+error.optString("message",""),key);}
 
     /** Per-photo cancellation: mark stale first, then disconnect its actual socket. */
-    public static final class Cancellation {
+    static final class Cancellation {
         private volatile boolean cancelled;
         private volatile DiagnosticListener diagnostic;
-        private volatile String arkMode="off";
-        void configureArk(String mode,DiagnosticListener listener){arkMode=ArkOcrPolicy.mode(mode);diagnostic=listener;}
-        void diagnostic(String event){if(diagnostic!=null)try{diagnostic.onEvent(event);}catch(RuntimeException ignored){}}
+        void setDiagnostic(DiagnosticListener listener){diagnostic=listener;}
+        void note(String event){if(diagnostic!=null)try{diagnostic.onEvent(event);}catch(RuntimeException ignored){}}
         private HttpURLConnection active;
         synchronized void attach(HttpURLConnection connection) throws InterruptedException {
             if(cancelled||Thread.currentThread().isInterrupted()){
@@ -157,9 +150,7 @@ public final class CloudVisionClient {
             OcrSpeedExperiment.A,network,cfg);
     }
 
-    static Result organizeOcr(String prompt,CloudProviderStore.Config cfg,Network network,Cancellation cancel) throws Exception {
-        return organizeOcr(prompt,cfg,network,cancel,null);
-    }
+    /** OCR cleanup uses the formal text-only transport, with a larger output budget and request-scoped cancellation. */
     static Result organizeOcr(String prompt,CloudProviderStore.Config cfg,Network network,Cancellation cancel,PartListener listener) throws Exception {
         if(prompt==null||prompt.trim().isEmpty())throw new IllegalArgumentException("没有OCR文字");
         TaskCatalog.Task task=new TaskCatalog.Task("hybrid-order","端云文字整理",prompt,TaskCatalog.VISION,true,"▤");
@@ -263,8 +254,6 @@ public final class CloudVisionClient {
         boolean fastMax=VisionModelCatalog.isEmergencyMax(model);
         int maxOutput=hybrid?3800:isOcr?(isBook?3800:1200):(connectionTest?64:
             (textOnly?550:("menu".equals(task.id)?550:((task.custom||customPreset)?650:350))));
-        boolean ark=custom&&ArkOcrPolicy.matches(cfg.url,model);
-        String arkMode=ark&&cancel!=null&&!connectionTest?cancel.arkMode:"off";
         JSONObject body=new JSONObject().put("model",model).put("stream",streaming)
             .put("max_tokens",maxOutput).put("messages",new JSONArray().put(
                 new JSONObject().put("role","user").put("content",content)));
@@ -274,7 +263,7 @@ public final class CloudVisionClient {
             body.put("enable_thinking",!hybrid&&cfg.thinking);
         else if(cfg!=null&&CloudThinkingPolicy.ZHIPU.equals(cfg.thinkingStyle))
             body.put("thinking",new JSONObject().put("type",
-                !hybrid&&cfg.thinking?"enabled":"disabled"));
+                cfg.thinking?"enabled":"disabled"));
         else if(!custom&&(VisionModelCatalog.isBudgetFlash(model)||fastMax))
             body.put("enable_thinking",false);
         // For unknown/unsupported vendors: NO guessed thinking parameters.
@@ -284,13 +273,12 @@ public final class CloudVisionClient {
         // never creates an extra HTTP request, and never searches OCR photos.
         boolean web=!custom&&SearchRoutePolicy.allow(task.id,task.engine,model,allowSearch);
         if(web)body.put("enable_search",true);
-        if(ark){
-            body.put("thinking",new JSONObject().put("type",ArkOcrPolicy.enabled(arkMode)?"enabled":"disabled"));
-            if(ArkOcrPolicy.enabled(arkMode))body.put("reasoning_effort",arkMode);
-            body.remove("max_tokens"); // Ark forbids both length parameters in the same request.
-            body.put("max_completion_tokens",ArkOcrPolicy.totalBudget(maxOutput,arkMode));
+        // Preserve only the established Ark Seed 2.1 text request compatibility.
+        if(hybrid&&ArkOcrPolicy.matches(cfg.url,model)){
+            body.remove("max_tokens");body.put("max_completion_tokens",maxOutput);
+            body.put("thinking",new JSONObject().put("type","disabled"));
         }
-        if(streaming&&(!custom||ark))
+        if(streaming&&!custom)
             body.put("stream_options",new JSONObject().put("include_usage",true));
 
         URL endpoint=new URL(custom?CloudProviderPolicy.validatedUrl(cfg.url):ENDPOINT);
@@ -299,7 +287,7 @@ public final class CloudVisionClient {
         connection.setRequestMethod("POST");
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(12000);
-        connection.setReadTimeout(ark?ArkOcrPolicy.readTimeout(arkMode):(web?90000:45000));
+        connection.setReadTimeout(web?90000:45000);
         connection.setDoOutput(true);
         connection.setRequestProperty("Authorization","Bearer "+key.trim());
         connection.setRequestProperty("Content-Type","application/json");
@@ -309,22 +297,19 @@ public final class CloudVisionClient {
         // Java's standard HTTPS keep-alive connection on the next capture.
         // Errors, interruptions and other vendors still disconnect explicitly.
         boolean keepAliveEligible=false;
-        java.util.concurrent.atomic.AtomicBoolean arkExpired=new java.util.concurrent.atomic.AtomicBoolean(false);
-        java.util.concurrent.ScheduledFuture<?> arkDeadline=ark?ARK_WATCHDOG.schedule(()->{arkExpired.set(true);arkNote(cancel,"ARK_DEADLINE total_ms="+ArkOcrPolicy.totalTimeout(arkMode));connection.disconnect();},ArkOcrPolicy.totalTimeout(arkMode),java.util.concurrent.TimeUnit.MILLISECONDS):null;
         try{
             byte[] request=body.toString().getBytes(StandardCharsets.UTF_8);
-            if(ark)arkNote(cancel,"ARK_REQUEST model="+model+" stream="+streaming+" thinking="+arkMode+" base_budget="+maxOutput+" total_limit="+ArkOcrPolicy.totalBudget(maxOutput,arkMode)+" request_bytes="+request.length+" image_sent="+(textOnly?0:1));
+            if(hybrid&&cancel!=null)cancel.note("CLOUD_REQUEST model="+model+" stream="+streaming+" request_bytes="+request.length+" image_sent=0");
             // Images are large: avoid HttpURLConnection's extra full-body buffer.
             // Text-only followups retain their existing transport behavior.
-            if(!textOnly||hybrid)connection.setFixedLengthStreamingMode(request.length);
+            if(!textOnly)connection.setFixedLengthStreamingMode(request.length);
             try(OutputStream out=connection.getOutputStream()){out.write(request);}
             if(cancel!=null)cancel.check();
             // Includes connection establishment and request-body upload, not model execution.
             long uploadMs=SystemClock.elapsedRealtime()-started;
-            if(ark)arkNote(cancel,"ARK_UPLOAD_DONE elapsed_ms="+uploadMs);
             int status=connection.getResponseCode();
             long headersMs=SystemClock.elapsedRealtime()-started;
-            if(ark)arkNote(cancel,"ARK_HEADERS status="+status+" elapsed_ms="+headersMs+" content_type="+ArkOcrPolicy.safe(connection.getContentType(),key)+" request_id="+ArkOcrPolicy.safe(connection.getHeaderField("X-Request-Id"),key));
+            if(hybrid&&cancel!=null)cancel.note("CLOUD_HTTP status="+status+" upload_ms="+uploadMs+" headers_ms="+headersMs);
             if(status<200||status>=300){
                 String error=readLimited(connection.getErrorStream());
                 String reason="请求失败";
@@ -336,19 +321,16 @@ public final class CloudVisionClient {
                         if(obj!=null)reason=obj.optString("code",obj.optString("message",reason));
                     }
                 }catch(Exception ignored){}
-                if(ark){try{JSONObject er=new JSONObject(error);JSONObject nested=er.optJSONObject("error");reason=arkError(nested==null?er:nested,key);}catch(Exception ignored){} arkNote(cancel,"ARK_HTTP_ERROR status="+status+" detail="+ArkOcrPolicy.safe(reason,key));}
                 throw new Exception("云端HTTP "+status+"："+reason);
             }
             if(!streaming){
                 JSONObject response=new JSONObject(readLimited(connection.getInputStream()));
                 if(cancel!=null)cancel.check();
-                if(ark){JSONObject error=response.optJSONObject("error");if(error!=null)throw new Exception("豆包API: "+arkError(error,key));arkUsage(cancel,response.optJSONObject("usage"));}
                 JSONArray choices=response.optJSONArray("choices");
                 if(choices==null||choices.length()==0)throw new Exception("云端没有返回识别内容");
-                JSONObject choice0=choices.getJSONObject(0);
-                JSONObject message=choice0.getJSONObject("message");
-                String answer=ark?textField(message,"content"):message.optString("content","");
-                if(ark){String finish=textField(choice0,"finish_reason");arkNote(cancel,"ARK_NONSTREAM_RESULT elapsed_ms="+(SystemClock.elapsedRealtime()-started)+" finish_reason="+finish+" server_model="+response.optString("model","")+" reasoning_summary_chars="+textField(message,"reasoning_content").length()+" content_chars="+answer.length());arkFinish(finish);}
+                JSONObject choice0=choices.getJSONObject(0);JSONObject message=choice0.getJSONObject("message");
+                if(hybrid&&!"stop".equals(choice0.optString("finish_reason","stop")))throw new Exception("云端正文未完整返回："+choice0.optString("finish_reason"));
+                String answer=message.isNull("content")?"":message.optString("content","");
                 // Empty success is not a server/transport failure: notify via voice, no modal.
                 JSONObject usage=response.optJSONObject("usage");
                 int prompt=usage==null?-1:usage.optInt("prompt_tokens",-1);
@@ -394,9 +376,7 @@ public final class CloudVisionClient {
             };
             int promptTokens=-1,completionTokens=-1;
             boolean outputTruncated=false;
-            long arkFirstPacket=-1,arkFirstReason=-1,arkLastProgress=0;
-            int arkChunks=0,arkReasonChars=0;
-            String arkFinishReason="";boolean arkDone=false;
+            boolean streamDone=false;String finishReason="";
             try(BufferedReader reader=new BufferedReader(
                     new InputStreamReader(connection.getInputStream(),StandardCharsets.UTF_8))){
                 String line;
@@ -406,28 +386,27 @@ public final class CloudVisionClient {
                     else if(Thread.currentThread().isInterrupted())throw new InterruptedException();
                     if(!line.startsWith("data:"))continue;
                     String payload=line.substring(5).trim();
-                    if("[DONE]".equals(payload)){arkDone=true;break;}
+                    if("[DONE]".equals(payload)){streamDone=true;break;}
                     if(payload.isEmpty())continue;
                     JSONObject chunk=new JSONObject(payload);
-                    if(ark){arkChunks++;long elapsed=SystemClock.elapsedRealtime()-started;if(arkFirstPacket<0){arkFirstPacket=elapsed;arkNote(cancel,"ARK_FIRST_PACKET elapsed_ms="+elapsed);}JSONObject error=chunk.optJSONObject("error");if(error!=null)throw new Exception("豆包SSE: "+arkError(error,key));}
+                    if(hybrid&&chunk.optJSONObject("error")!=null){JSONObject e=chunk.optJSONObject("error");throw new Exception("云端SSE错误："+e.optString("code",e.optString("message","unknown")));}
                     if(serverModel.isEmpty())
                         serverModel=chunk.optString("model","");
                     JSONObject usage=chunk.optJSONObject("usage");
                     if(usage!=null){
-                        if(ark)arkUsage(cancel,usage);
                         promptTokens=usage.optInt("prompt_tokens",promptTokens);
                         completionTokens=usage.optInt("completion_tokens",completionTokens);
                     }
                     JSONArray choices=chunk.optJSONArray("choices");
                     if(choices==null||choices.length()==0)continue;
                     JSONObject choice=choices.getJSONObject(0);
+                    if(hybrid&&!choice.isNull("finish_reason"))finishReason=choice.optString("finish_reason",finishReason);
                     if(isBook&&ReadingRules.truncated(choice.optString("finish_reason","")))
                         outputTruncated=true;
                     JSONObject delta=choice.optJSONObject("delta");
-                    String part=ark?textField(delta,"content"):(delta==null?"":delta.optString("content",""));
-                    if(ark){long elapsed=SystemClock.elapsedRealtime()-started;String f=textField(choice,"finish_reason");if(!f.isEmpty())arkFinishReason=f;String reasoning=textField(delta,"reasoning_content");arkReasonChars+=reasoning.length();if(!reasoning.isEmpty()&&arkFirstReason<0){arkFirstReason=elapsed;arkNote(cancel,"ARK_FIRST_REASONING_SUMMARY elapsed_ms="+elapsed);}if(elapsed-arkLastProgress>=5000){arkLastProgress=elapsed;arkNote(cancel,"ARK_PROGRESS elapsed_ms="+elapsed+" packets="+arkChunks+" reasoning_summary_chars="+arkReasonChars+" content_chars="+all.length());}}
+                    String part=delta==null||delta.isNull("content")?"":delta.optString("content","");
                     if(part.isEmpty())continue;
-                    if(firstText<0){firstText=SystemClock.elapsedRealtime()-started;if(ark)arkNote(cancel,"ARK_FIRST_CONTENT elapsed_ms="+firstText);}
+                    if(firstText<0)firstText=SystemClock.elapsedRealtime()-started;
                     charBudget+=part.length();
                     if(charBudget>(isBook?ReadingRules.MAX_PAGE_CHARS:6000))
                         throw new Exception("云端响应超过安全长度");
@@ -438,7 +417,10 @@ public final class CloudVisionClient {
             }
             if(cancel!=null)cancel.check();
             String answer=all.toString().trim();
-            if(ark){arkNote(cancel,"ARK_STREAM_END done="+arkDone+" packets="+arkChunks+" finish_reason="+arkFinishReason+" server_model="+serverModel+" reasoning_summary_chars="+arkReasonChars+" content_chars="+answer.length()+" first_packet_ms="+arkFirstPacket+" first_reasoning_summary_ms="+arkFirstReason+" first_content_ms="+firstText);arkFinish(arkFinishReason);if(!arkDone&&!"stop".equals(arkFinishReason))throw new Exception("豆包流式响应未正常结束");}
+            if(hybrid){
+                if(cancel!=null)cancel.note("CLOUD_SSE_END done="+streamDone+" finish_reason="+finishReason+" chars="+answer.length());
+                if((!finishReason.isEmpty()&&!"stop".equals(finishReason))||(!streamDone&&!"stop".equals(finishReason)))throw new Exception("云端流式正文未正常结束："+finishReason);
+            }
             if(isBook&&outputTruncated)
                 throw new Exception("书页输出达到模型长度限制，文字可能不完整，本页未保存");
             if(isBook&&!ReadingRules.usable(answer))
@@ -454,11 +436,7 @@ public final class CloudVisionClient {
             return new Result(answer,model,serverModel,SystemClock.elapsedRealtime()-started,
                 uploadMs,firstText,firstSpeakable[0],firstLineReady[0],headersMs,
                 promptTokens,completionTokens).withRequestBytes(request.length);
-        }catch(Exception ex){
-            if(ark){String detail=ArkOcrPolicy.safe(ex.getMessage(),key);arkNote(cancel,"ARK_ERROR elapsed_ms="+(SystemClock.elapsedRealtime()-started)+" kind="+ex.getClass().getSimpleName()+" detail="+detail);if(arkExpired.get())throw new Exception("豆包请求达到总超时限制",ex);throw new Exception("豆包请求失败: "+ex.getClass().getSimpleName()+" "+detail,ex);}
-            throw ex;
         }finally{
-            if(arkDeadline!=null)arkDeadline.cancel(false);
             if(cancel!=null)cancel.detach(connection);
             if(!keepAliveEligible||(cancel!=null&&cancel.isCancelled()))connection.disconnect();
         }

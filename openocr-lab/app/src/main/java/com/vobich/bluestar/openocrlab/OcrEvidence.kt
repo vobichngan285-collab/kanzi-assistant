@@ -58,6 +58,11 @@ internal object OcrEvidence{
  private const val MAX_TOTAL=1024L*1024*1024
  fun root(c:Context)=File(c.filesDir,"ocr-evidence")
  fun mode(c:Context)=OcrPreferences.index(c,"diagnostic_mode",1,3)
+ fun stats(c:Context):Pair<Int,Int>{
+  val dirs=root(c).listFiles()?.filter{it.isDirectory}.orEmpty()
+  val good=dirs.count{File(it,"02_ocr_input.png").isFile&&File(it,"03_detection_boxes.png").isFile&&runCatching{File(it,"image_status.txt").readText().startsWith("COMPLETE")}.getOrDefault(false)}
+  return Pair(good,dirs.size-good)
+ }
  fun begin(c:Context,id:String,meta:JSONObject):EvidenceRun?{
   if(mode(c)!=2)return null
   return runCatching{
@@ -130,6 +135,7 @@ internal object OcrEvidence{
    try{ZipOutputStream(out.buffered()).use{z->
     z.putNextEntry(ZipEntry("README.txt"));z.write(("Local OCR diagnostic evidence. Original camera JPEG bytes or packed NV21; PNG is the actual upright bitmap snapshot (ARGB_8888). No API keys or HTTP authorization headers. Image evidence can be partial/skipped; inspect image_status.txt. Times are elapsed monotonic milliseconds. Sharpness is a comparative sample, not a calibrated threshold. PSS is sampled, not absolute peak.\n").toByteArray());z.closeEntry()
     z.putNextEntry(ZipEntry("09_diagnostics.txt"));history.copyTo(z);z.closeEntry()
+    val counts=stats(c);z.putNextEntry(ZipEntry("evidence_manifest.txt"));z.write(("mode="+mode(c)+"\ncomplete_image_runs="+counts.first+"\npartial_or_pending_runs="+counts.second+"\n"+(if(counts.first==0)"NO_COMPLETE_IMAGE_EVIDENCE: enable full image evidence before capture and retry.\n"else "")).toByteArray());z.closeEntry()
     if(root.isDirectory)for(f in root.walkTopDown().filter{it.isFile&&!it.name.endsWith(".tmp")}){
      z.putNextEntry(ZipEntry("runs/"+f.relativeTo(root).invariantSeparatorsPath));f.inputStream().use{it.copyTo(z)};z.closeEntry()
     }

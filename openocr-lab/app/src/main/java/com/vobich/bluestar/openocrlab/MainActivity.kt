@@ -44,6 +44,7 @@ class MainActivity:Activity(){
  private val cloudWorker=Executors.newSingleThreadExecutor()
  private var cloudRequest:OcrCloudPanel.Request?=null
  private lateinit var cloudSwitch:Switch
+ private lateinit var evidenceStatus:TextView
  private lateinit var cloudSettings:Button
  private lateinit var cloudResult:TextView
  private lateinit var cloudAgain:Button
@@ -252,6 +253,8 @@ class MainActivity:Activity(){
  }
  override fun onResume(){
   super.onResume()
+  if(::cloudSwitch.isInitialized){cloudSwitch.isChecked=OcrCloudPanel.enabled(this);cloudSettings.text="云端 AI · "+OcrCloudPanel.description(this);cloudAgain.isEnabled=!busyNow&&lastText.isNotBlank()}
+  if(::evidenceStatus.isInitialized)refreshEvidenceStatus()
   if(!cameraMode)return
   gate.resume()
   if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED){phone?.start(gate.automatic);phone?.setPreview(previewOn)}
@@ -461,60 +464,70 @@ class MainActivity:Activity(){
  }
  override fun onDestroy(){if(cameraMode){gate.pause();phone?.close();shutter?.release();latestInput=null;ui.removeCallbacksAndMessages(null)};clearOcrSpeechState();cloudRequest?.cancel();cloudRequest=null;cloudWorker.shutdownNow();serial++;pending=null;tts?.stop();tts?.shutdown();tts=null;worker.execute{runCatching{db?.close()};runCatching{reader?.close()};runCatching{gpu?.close()};source?.recycle();source=null};worker.shutdown();super.onDestroy()}
  override fun onCreate(state:Bundle?){super.onCreate(state)
-  val scroll=ScrollView(this);val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,48,24,32)}
-  scroll.addView(box);setContentView(scroll)
+  val bg=0xFF091B32.toInt();val panel=0xFF183553.toInt();val white=0xFFF3F8FF.toInt();val sub=0xFFC3D7EF.toInt()
+  fun rounded(color:Int,radius:Int)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=dp(radius).toFloat()}
+  val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg);setPadding(dp(12),dp(12),dp(12),dp(12))}
+  window.statusBarColor=bg;window.navigationBarColor=bg;window.decorView.systemUiVisibility=0
+  val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL};root.addView(bar,LinearLayout.LayoutParams(-1,dp(66)))
+  val back=Button(this).apply{text="‹";textSize=30f;setTextColor(white);background=rounded(0xFF265077.toInt(),16);setOnClickListener{finish()};contentDescription="返回"};bar.addView(back,LinearLayout.LayoutParams(dp(58),dp(62)))
+  bar.addView(TextView(this).apply{text="运行诊断";textSize=25f;setTextColor(white);setTypeface(null,android.graphics.Typeface.BOLD);gravity=Gravity.CENTER_VERTICAL;setPadding(dp(9),0,0,0)},LinearLayout.LayoutParams(0,-1,1f))
+  val scroll=ScrollView(this);val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(4),dp(10),dp(4),dp(18))}
+  root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));scroll.addView(box);setContentView(root)
   history=ExperimentHistory(this)
-  if(Build.VERSION.SDK_INT>=30)box.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
-  fun label(t:String)=TextView(this).apply{text=t;textSize=18f;box.addView(this)}
-  label("蓝星 OCR v0.2.4 · 运行诊断")
-  val diagnosticChoices=arrayOf("关闭（仅异常）","基础诊断（默认）","完整图像取证")
+  if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(dp(12)+bars.left,dp(12)+bars.top,dp(12)+bars.right,dp(12)+bars.bottom);i}
+  fun label(t:String)=TextView(this).apply{text=t;textSize=16f;setTextColor(sub);setPadding(dp(8),dp(8),dp(8),dp(8));box.addView(this)}
+  fun decorate(parent:LinearLayout){for(i in 0 until parent.childCount){val child=parent.getChildAt(i);if(child is Button){child.isAllCaps=false;child.textSize=19f;child.setTextColor(white);child.background=rounded(panel,15);child.minHeight=dp(60);child.setPadding(dp(16),dp(8),dp(16),dp(8));child.layoutParams=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)}}else if(child is LinearLayout)decorate(child)}}
+  val diagnosticChoices=arrayOf("关闭（仅异常）","基础诊断","完整图像取证")
+  evidenceStatus=label("")
   Button(this).apply{text="诊断模式："+diagnosticChoices[OcrEvidence.mode(this@MainActivity)];box.addView(this);setOnClickListener{
    if(!busyNow)android.app.AlertDialog.Builder(this@MainActivity).setTitle("诊断模式").setSingleChoiceItems(diagnosticChoices,OcrEvidence.mode(this@MainActivity)){dialog,i->
-    OcrPreferences.prefs(this@MainActivity).edit().putInt("diagnostic_mode",i).apply();text="诊断模式："+diagnosticChoices[i];dialog.dismiss()
+    OcrPreferences.prefs(this@MainActivity).edit().putInt("diagnostic_mode",i).apply();text="诊断模式："+diagnosticChoices[i];refreshEvidenceStatus();dialog.dismiss()
    }.setNegativeButton("取消",null).show()
   }}
   Button(this).apply{text="导出完整取证包（ZIP）";box.addView(this);setOnClickListener{
    if(!busyNow)startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/zip";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_OCR_Diagnostics.zip")},24)
   }}
-  Button(this).apply{text="清理本地取证图片及分任务文件";box.addView(this);setOnClickListener{
-   if(!busyNow)android.app.AlertDialog.Builder(this@MainActivity).setMessage("确认删除全部完整取证文件？请先导出。累计文本日志仍保留。").setNegativeButton("取消",null).setPositiveButton("删除"){_,_->OcrEvidence.clear(this@MainActivity){ok->runOnUiThread{Toast.makeText(this@MainActivity,if(ok)"已清理取证文件"else "清理失败",Toast.LENGTH_SHORT).show()}}}.show()
+  Button(this).apply{text="清理取证与累计日志";box.addView(this);setOnClickListener{
+   if(!busyNow)android.app.AlertDialog.Builder(this@MainActivity).setMessage("确认删除全部取证图片和累计诊断日志？请先导出。").setNegativeButton("取消",null).setPositiveButton("删除"){_,_->OcrEvidence.clear(this@MainActivity){ok->runOnUiThread{if(ok)runCatching{history.clear()};refreshEvidenceStatus();Toast.makeText(this@MainActivity,if(ok)"已清理取证文件和日志"else "清理失败",Toast.LENGTH_SHORT).show()}}}.show()
   }}
   choose=Button(this).apply{text="选择相册原图";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},9)}}
   preview=ImageView(this).apply{adjustViewBounds=true;maxHeight=650;box.addView(this)}
-  dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);box.addView(this)}
-  mode=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("官方原框（还原实验）","智能主阅读区（保留原版）"));setSelection(1);box.addView(this)}
-  threads=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("CPU 4线程","CPU 2线程","CPU 6线程（默认）"));setSelection(2);box.addView(this)}
-  backend=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("原版 ORT CPU（原宽度对照）","CPU＋GPU 协同（固定宽度）","GPU单独识别（固定宽度）","ORT CPU（固定宽度精度对照）","GPU原始形状（精度诊断）","GPU原宽度（仅尾批补齐）","CPU＋GPU协同（原始宽度，尾批CPU）","GPU尾批优先（新会话诊断）"));setSelection(6);box.addView(this)}
-  tuningChoice=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("GPU FAST（v0.1.5基线）","GPU NONE（FP32对照）","GPU NONE（FP16存储＋FP32计算）","GPU NONE（FP16存储＋FP16计算，均值修复默认）"));setSelection(3);box.addView(this)}
-  run=Button(this).apply{text="开始识别 / 同图复测";box.addView(this);setOnClickListener{test()}}
-  cloudSettings=Button(this).apply{text="云端 AI / 服务器管理";box.addView(this);setOnClickListener{if(!busyNow)OcrCloudPanel.show(this@MainActivity){text="云端 AI · "+OcrCloudPanel.description(this@MainActivity)}}}
-  cloudSwitch=Switch(this).apply{text="识别后云端整理并朗读（仅上传纯文字）";isChecked=OcrCloudPanel.enabled(this@MainActivity);box.addView(this);setOnCheckedChangeListener{_,v->OcrCloudPanel.setEnabled(this@MainActivity,v)}}
+  val advanced=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
+  Button(this).apply{text="同图CPU/GPU对照参数 ›";box.addView(this);setOnClickListener{advanced.visibility=if(advanced.visibility==View.VISIBLE)View.GONE else View.VISIBLE;text=if(advanced.visibility==View.VISIBLE)"收起对照参数" else "同图CPU/GPU对照参数 ›"}}
+  box.addView(advanced)
+  dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);advanced.addView(this)}
+  mode=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("官方原框（还原实验）","智能主阅读区（保留原版）"));setSelection(1);advanced.addView(this)}
+  threads=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("CPU 4线程","CPU 2线程","CPU 6线程（默认）"));setSelection(2);advanced.addView(this)}
+  backend=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("原版 ORT CPU（原宽度对照）","CPU＋GPU 协同（固定宽度）","GPU单独识别（固定宽度）","ORT CPU（固定宽度精度对照）","GPU原始形状（精度诊断）","GPU原宽度（仅尾批补齐）","CPU＋GPU协同（原始宽度，尾批CPU）","GPU尾批优先（新会话诊断）"));setSelection(6);advanced.addView(this)}
+  tuningChoice=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("GPU FAST（v0.1.5基线）","GPU NONE（FP32对照）","GPU NONE（FP16存储＋FP32计算）","GPU NONE（FP16存储＋FP16计算，均值修复默认）"));setSelection(3);advanced.addView(this)}
+  run=Button(this).apply{text="识别 / 同图复测";box.addView(this);setOnClickListener{test()}}
+  cloudSettings=Button(this).apply{text="云端 AI · "+OcrCloudPanel.description(this@MainActivity);box.addView(this);setOnClickListener{if(!busyNow)OcrCloudPanel.show(this@MainActivity){text="云端 AI · "+OcrCloudPanel.description(this@MainActivity)}}}
+  cloudSwitch=Switch(this).apply{isChecked=OcrCloudPanel.enabled(this@MainActivity);visibility=View.GONE}
   status=label("请选择图片")
   voiceStatus=label("系统 TTS 初始化中")
   replay=Button(this).apply{text="重新朗读原文";isEnabled=false;box.addView(this);setOnClickListener{if(cloudRequest==null){speechRun=currentRun+"/replay";speak(lastText,now())}}}
   stopVoice=Button(this).apply{text="停止朗读 / 取消云端";box.addView(this);setOnClickListener{val wasCloud=cloudRequest!=null;cloudRequest?.cancel();cloudRequest=null;stopSpeech();if(wasCloud){status.text="云端已取消 · 本地原文已保留";busy(false)}}}
-  cloudAgain=Button(this).apply{text="仅整理上次本地原文（不重新识别）";isEnabled=false;box.addView(this);setOnClickListener{if(!busyNow&&lastText.isNotBlank()){busy(true);startCloud(lastLayout.ifBlank{lastText},now(),currentRun+"/cloud-replay")}}}
+  cloudAgain=Button(this).apply{text="云端复测上次原文";isEnabled=false;box.addView(this);setOnClickListener{if(!busyNow&&lastText.isNotBlank()){busy(true);startCloud(lastLayout.ifBlank{lastText},now(),currentRun+"/cloud-replay")}}}
   cloudResult=label("");cloudResult.setTextIsSelectable(true)
-  Button(this).apply{text="复制全部照片实验日志";box.addView(this);setOnClickListener{
-   try{val all=history.allForClipboard()
-    if(all==null)Toast.makeText(this@MainActivity,"日志超过安全剪贴板容量，请使用导出完整日志",Toast.LENGTH_LONG).show()
-    else copy(all)
-   }catch(t:Throwable){status.text="复制失败："+t.message}
+  Button(this).apply{text="导出累计日志（TXT）";box.addView(this);setOnClickListener{
+   if(!busyNow)startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"OpenOCR_CPU_GPU_history.txt")},11)
   }}
-  Button(this).apply{text="复制当前结果及诊断";box.addView(this);setOnClickListener{copy(output.text.toString()+"\n原文：\n"+raw.text)}}
-  Button(this).apply{text="导出完整累计日志（TXT）";box.addView(this);setOnClickListener{
-   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"OpenOCR_CPU_GPU_history.txt")},11)
-  }}
-  Button(this).apply{text="清空累计日志";box.addView(this);setOnClickListener{
-   if(!busyNow)android.app.AlertDialog.Builder(this@MainActivity).setMessage("清空全部历史实验记录？").setNegativeButton("取消",null).setPositiveButton("清空"){_,_->if(!busyNow){stopSpeech();speechRun="";runCatching{history.clear()}.onSuccess{status.text="历史日志已清空"}.onFailure{status.text=it.toString()}}}.show()
-   else Toast.makeText(this@MainActivity,"请在识别完成后清空",Toast.LENGTH_SHORT).show()
+  Button(this).apply{text="查看 / 复制本次诊断";box.addView(this);setOnClickListener{
+   val value=output.text.toString()+"\n原文：\n"+raw.text
+   android.app.AlertDialog.Builder(this@MainActivity).setTitle("本次诊断").setMessage(value.ifBlank{"暂无本次结果"}).setPositiveButton("复制"){_,_->copy(value)}.setNegativeButton("关闭",null).show()
   }}
   raw=label("");raw.setTextIsSelectable(true)
   output=TextView(this)
   applyOcrSettings()
-  lastText=OcrPreferences.prefs(this).getString("last_original","").orEmpty();lastLayout=OcrPreferences.prefs(this).getString("last_layout",lastText).orEmpty();raw.text=lastText;replay.isEnabled=lastText.isNotBlank()
+  lastText=OcrPreferences.prefs(this).getString("last_original","").orEmpty();lastLayout=OcrPreferences.prefs(this).getString("last_layout",lastText).orEmpty();raw.text=lastText;replay.isEnabled=lastText.isNotBlank();cloudAgain.isEnabled=lastText.isNotBlank();run.isEnabled=source!=null
+  decorate(box);refreshEvidenceStatus()
   if(cameraMode)renderCamera()
   initSpeech()
+ }
+ private fun refreshEvidenceStatus(){
+  if(!::evidenceStatus.isInitialized)return
+  val stats=OcrEvidence.stats(this)
+  evidenceStatus.text="图像取证："+if(OcrEvidence.mode(this)==2)"已开启 · 已保存 "+stats.first+" 组，待完成/异常 "+stats.second+" 组" else "未开启 · 已保存 "+stats.first+" 组"
  }
  private fun pumpCloudSpeech(state:CloudSpeech){
   if(cloudSpeech!==state||state.serial!=serial||state.failed)return
@@ -548,7 +561,7 @@ class MainActivity:Activity(){
   evidence?.event("CLOUD_DISPATCH image_sent=0 coordinate_metadata_sent=0")
   cloudWorker.execute{
    try{
-    val result=req.run(applicationContext,text,onRequest={prompt->evidence?.put("06_cloud_request.txt",prompt)}){part->runOnUiThread{
+    val result=req.run(applicationContext,text,onRequest={prompt->evidence?.put("06_cloud_request.txt",prompt)},onDiagnostic={event->val line="CLOUD run=$runId "+event;evidence?.event(line);runCatching{history.append(line)}}){part->runOnUiThread{
      if(isDestroyed||cloudRequest!==req)return@runOnUiThread
      if(spoken.isNotEmpty())spoken.append("\n")
      spoken.append(part);cloudResult.text=spoken.toString();if(cameraMode)cameraText.text=spoken.toString()
@@ -571,9 +584,9 @@ class MainActivity:Activity(){
     }
    }catch(t:Exception){runOnUiThread{
     if(isDestroyed||cloudRequest!==req){evidence?.event("CLOUD_CANCELLED");return@runOnUiThread}
-    cloudRequest=null;val hadSpeech=state.next>0;stopSpeech();val log="CLOUD run=$runId cloud_ok=0";evidence?.event(log);runCatching{recordHistory(log)}
-    status.text="云端整理失败："+(t.message?:"请求失败")+"；本地原文已保留";busy(false)
-    if(cameraMode){cameraText.text=lastText;Toast.makeText(this,"云端整理失败，本地原文已保留",Toast.LENGTH_LONG).show()}
+    cloudRequest=null;val hadSpeech=state.next>0;stopSpeech();val reason=OcrCloudPanel.safeError(t.message?:t.javaClass.simpleName);val log="CLOUD run=$runId cloud_ok=0 model="+OcrCloudPanel.selectedModel(this)+" elapsed_ms="+(now()-dispatch)+" reason="+reason;evidence?.event(log);runCatching{recordHistory(log)}
+    status.text="云端整理失败："+reason+"；本地原文已保留";busy(false)
+    if(cameraMode){cameraText.text=lastText;Toast.makeText(this,"云端整理失败："+reason,Toast.LENGTH_LONG).show()}
     if(!hadSpeech&&lastText.isNotBlank()){speechEvidence=evidence;speak(lastText,origin)}
    }}
   }
@@ -583,7 +596,7 @@ class MainActivity:Activity(){
   runCatching{(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("OpenOCR",s))}.onSuccess{Toast.makeText(this,"已复制",Toast.LENGTH_SHORT).show()}.onFailure{status.text="复制失败："+it.message}
  }
  override fun onActivityResult(req:Int,res:Int,data:Intent?){super.onActivityResult(req,res,data)
-  if(req==24&&res==RESULT_OK){val uri=data?.data?:return;try{val out=contentResolver.openOutputStream(uri)?:error("无法打开导出文件");status.text="正在导出取证包";OcrEvidence.export(this,history,out){error->runOnUiThread{if(!isDestroyed)status.text=if(error==null)"完整取证包已导出"else "取证导出失败：$error"}}}catch(t:Throwable){status.text="导出失败："+t.message};return}
+  if(req==24&&res==RESULT_OK){val uri=data?.data?:return;try{val out=contentResolver.openOutputStream(uri)?:error("无法打开导出文件");status.text="正在导出取证包";OcrEvidence.export(this,history,out){error->runOnUiThread{if(!isDestroyed)status.text=if(error==null)"取证包已导出"else "取证导出失败：$error";refreshEvidenceStatus();Toast.makeText(this,if(error==null)"取证包已导出"else error,Toast.LENGTH_LONG).show()}}}catch(t:Throwable){status.text="导出失败："+t.message};return}
   if(req==19){if(res==RESULT_OK){albumUri=data?.data;if(gate.active)processAlbum()};return}
   if(req==11&&res==RESULT_OK){val uri=data?.data?:return;worker.execute{try{val out=contentResolver.openOutputStream(uri)?:error("无法打开导出文件");out.use{history.copyTo(it)};runOnUiThread{status.text="已导出完整历史日志"}}catch(t:Throwable){runOnUiThread{status.text="导出失败："+t.message}}};return}
   if(req!=9||res!=RESULT_OK)return;val uri=data?.data?:return
@@ -599,7 +612,7 @@ class MainActivity:Activity(){
    }catch(t:Throwable){runOnUiThread{status.text=t.toString();busy(false)}}
   }
  }
- private fun busy(v:Boolean){busyNow=v;cloudSettings.isEnabled=!v;cloudSwitch.isEnabled=!v;cloudAgain.isEnabled=!v&&lastText.isNotBlank();choose.isEnabled=!v;run.isEnabled=!v;mode.isEnabled=!v;threads.isEnabled=!v;dbSize.isEnabled=!v;backend.isEnabled=!v;tuningChoice.isEnabled=!v}
+ private fun busy(v:Boolean){busyNow=v;cloudSettings.isEnabled=!v;cloudSwitch.isEnabled=!v;cloudAgain.isEnabled=!v&&lastText.isNotBlank();choose.isEnabled=!v;run.isEnabled=!v&&source!=null;mode.isEnabled=!v;threads.isEnabled=!v;dbSize.isEnabled=!v;backend.isEnabled=!v;tuningChoice.isEnabled=!v}
  private fun test(task:CameraTask?=null){
   if(busyNow)return
   val clicked=task?.origin?:now();val bm=source?:return;val capture=sourceCapture
@@ -619,6 +632,7 @@ class MainActivity:Activity(){
   stopSpeech();lastText="";lastLayout="";raw.text="";cloudResult.text="";replay.isEnabled=false;testStart=clicked
   val evidence=OcrEvidence.begin(this,runId,org.json.JSONObject().put("run",runId).put("task_id",task?.id?:org.json.JSONObject.NULL).put("device",Build.MODEL).put("sdk",Build.VERSION.SDK_INT).put("source_width",bm.width).put("source_height",bm.height).put("expected_db_long_side",longSide).put("backend",backendName).put("cpu_threads",nt).put("precision",tuning.name).put("mode",name).put("origin_elapsed_ms",clicked).put("pss_start_kb",Debug.getPss()).put("sample_id",sample))
   currentEvidence=evidence;speechEvidence=evidence;speechRun=runId
+  runCatching{history.append("EVIDENCE run=$runId mode="+OcrEvidence.mode(this)+" initialized="+(evidence!=null))}
   evidence?.event("OCR_START")
   val streamOcr=task!=null&&(task.auto||!OcrCloudPanel.enabled(this))
   if(streamOcr)beginOcrSpeechStream(task!!,clicked)
