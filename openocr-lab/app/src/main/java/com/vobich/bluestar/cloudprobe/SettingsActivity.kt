@@ -12,7 +12,6 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 
 class SettingsActivity : Activity() {
     private val bg = Color.rgb(8, 27, 50)
@@ -74,8 +73,6 @@ class SettingsActivity : Activity() {
         row(list, "OCR设置") { startActivity(Intent(this,OcrVoiceSettingsActivity::class.java)) }
         row(list, "语音与朗读") { startActivity(Intent(this,OcrVoiceSettingsActivity::class.java).putExtra("voice",true)) }
         row(list, "云端 AI") { startActivity(Intent(this, CloudSettingsActivity::class.java)) }
-        row(list, "任务管理") { showTasks() }
-        row(list, "提示音与振动") { startActivity(Intent(this,OcrVoiceSettingsActivity::class.java).putExtra("voice",true)) }
         row(list, "上次识别结果") { AlertDialog.Builder(this).setTitle("上次识别结果").setMessage(com.vobich.bluestar.openocrlab.OcrPreferences.prefs(this).getString("last_original","暂无识别结果")).setPositiveButton("关闭",null).show() }
         row(list, "运行诊断") { startActivity(Intent(this,com.vobich.bluestar.openocrlab.MainActivity::class.java)) }
     }
@@ -96,21 +93,4 @@ class SettingsActivity : Activity() {
         parent.addView(item, params)
     }
 
-    private fun placeholder(title: String) {
-        Toast.makeText(this, title + "将在后续版本接入", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun showTasks() {
-        val tasks = TaskCatalog.all(this)
-        val names = tasks.map { it.name }.toTypedArray()
-        val selected = tasks.indexOfFirst { it.id == TaskCatalog.selectedId(this) }.coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle("任务管理")
-            .setSingleChoiceItems(names, selected) { dialog, which ->
-                TaskCatalog.select(this, tasks[which].id)
-                dialog.dismiss()
-            }
-            .setNegativeButton("关闭", null)
-            .show()
-    }
 }
