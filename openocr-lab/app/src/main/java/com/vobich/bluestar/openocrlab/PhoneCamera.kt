@@ -190,7 +190,7 @@ class PhoneCamera(
    },ui)
    log("CAPTURE_REQUEST task=$id native=$selected rotation=$rotation")
    ui.postDelayed({
-    if(token==sessionEpoch&&inFlight==id){val latest=pending?:id;pending=null;configure();failed(latest,"原生采集超时")}
+    if(token==sessionEpoch&&inFlight==id){val newer=pending;configure();if(newer==null)failed(id,"原生采集超时")}
    },8000)
   }catch(t:Throwable){inFlight=null;failed(id,"原生采集失败："+t.message);dispatch()}
  }

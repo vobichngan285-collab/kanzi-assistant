@@ -1,0 +1,192 @@
+name: BlueStar OCR phone camera v0.2.1
+on:
+  push:
+    branches: [exp/bluestar-ui-camera-v021-20261129]
+    paths: ['openocr-lab/**','.github/workflows/bluestar-ui-camera-v021.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/exp/bluestar-ui-camera-v021-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: lightbringer/clipper-java
+          ref: 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          path: clipper-upstream
+          persist-credentials: false
+      - name: Vendor pinned Clipper Java source
+        run: |
+          set -euo pipefail
+          test "$(git -C clipper-upstream rev-parse HEAD)" = 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          mkdir -p openocr-lab/app/src/main/java/de/lighti/clipper
+          cp clipper-upstream/Clipper/src/de/lighti/clipper/*.java openocr-lab/app/src/main/java/de/lighti/clipper/
+          cp clipper-upstream/license.txt Clipper-Java-LICENSE.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Verify frozen OCR code, native source and permitted UI changes
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 278788ccb5b9e0df81f4ad82ce311307fabde10a
+          git diff --exit-code FETCH_HEAD -- openocr-lab/gpu
+          git diff --name-only FETCH_HEAD HEAD -- openocr-lab > changed-files.txt
+          git fetch --no-tags --depth=1 origin 5ea64f3a73ee07b11ef4a59a0017a55e65692adf
+          for f in CloudKeyStore.java CloudProviderPolicy.java CloudProviderStore.java CloudModelOptions.java CloudThinkingPolicy.java ProviderKeyReusePolicy.java ArkOcrPolicy.java CloudVisionClient.java LayoutParsingClient.java TaskCatalog.java OcrModelCatalog.java OcrResponseGate.java OcrSpeedExperiment.java ReadingRules.java SearchRoutePolicy.java VisionModelCatalog.java TaskOrder.java SpeechChunker.java OcrLineChunks.java; do git show 5ea64f3a73ee07b11ef4a59a0017a55e65692adf:cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe/"$f" | cmp - "openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/$f"; done
+          python - <<'PY'
+          from pathlib import Path
+          allowed = {
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/MainActivity.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/HomeActivity.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/QuickCaptureActivity.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/SettingsActivity.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudSettingsActivity.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudKeyStore.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudProviderPolicy.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudProviderStore.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudModelOptions.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudThinkingPolicy.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/ProviderKeyReusePolicy.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/ArkOcrPolicy.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudVisionClient.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/LayoutParsingClient.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/TaskCatalog.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/OcrModelCatalog.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/OcrResponseGate.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/OcrSpeedExperiment.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/ReadingRules.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/SearchRoutePolicy.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/VisionModelCatalog.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/TaskOrder.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/SpeechChunker.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/OcrLineChunks.java',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/OcrCloudPanel.kt',
+              'openocr-lab/app/src/main/AndroidManifest.xml',
+              'openocr-lab/app/build.gradle.kts',
+              'openocr-lab/README.md',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/OcrPreferences.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/LatestTask.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/PhoneCamera.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/OcrVoiceSettingsActivity.kt',
+              'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/SpeechFilter.java',
+              'openocr-lab/app/src/test/java/com/vobich/bluestar/openocrlab/LatestTaskTest.kt',
+          }
+          actual = set(Path('changed-files.txt').read_text().splitlines())
+          assert actual <= allowed, actual - allowed
+          PY
+      - name: Extract original released APK binaries and all model assets without rebuilding
+        run: |
+          set -euo pipefail
+          BASE=https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-openocr-meanfix-v0111-20261128
+          curl -fL --retry 3 "$BASE/BlueStar_OpenOCR_Cooperative_0.1.11.apk" -o baseline.apk
+          echo '3f02b3e1e37720422c1ed448d02a3dbe4b9f22bb5c4e732f9390248f45963bcb  baseline.apk' | sha256sum -c -
+          for f in OpenOCR-LICENSE.txt MNN-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json; do curl -fL --retry 3 "$BASE/$f" -o "$f"; done
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          root=Path('openocr-lab/app/src/main')
+          with ZipFile('baseline.apk') as z:
+              for n in z.namelist():
+                  if n.startswith('assets/') and not n.startswith('assets/dexopt/') and not n.endswith('/'):
+                      p=root/n
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      p.write_bytes(z.read(n))
+              for so in ('libMNN.so','libocr_mnn_jni.so','libc++_shared.so'):
+                  n='lib/arm64-v8a/'+so
+                  p=root/'jniLibs'/'arm64-v8a'/so
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read(n))
+          PY
+          echo '576805263c70e6832af51ba6c63bb6813ba381103a2baafdceadb219bded4300  openocr-lab/app/src/main/assets/rep-compact.mnn' | sha256sum -c -
+      - name: Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+      - name: Build independent APK (no native compilation)
+        working-directory: openocr-lab
+        run: gradle --no-daemon --max-workers=2 :app:testReleaseUnitTest :app:assembleRelease
+      - name: Verify signature, exact native libraries and all original assets
+        run: |
+          set -euo pipefail
+          APK=openocr-lab/app/build/outputs/apk/release/app-release.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.openocrlab.cloudpanel0115' versionCode='18' versionName='0.2.1'" badging.txt
+          grep -F android.permission.INTERNET badging.txt
+          grep -F android.permission.CAMERA badging.txt
+          "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest-tree.txt
+          grep -F ':gpu_worker' manifest-tree.txt
+          grep -F 'libOpenCL.so' manifest-tree.txt
+          mkdir -p release
+          python - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          import hashlib,json
+          def hashes(z):
+              return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/') and ((n.startswith('assets/') and not n.startswith('assets/dexopt/')) or n.startswith('lib/'))}
+          with ZipFile('baseline.apk') as a, ZipFile('openocr-lab/app/build/outputs/apk/release/app-release.apk') as b:
+              old,new=hashes(a),hashes(b)
+              assert old.keys()==new.keys(), (old.keys()-new.keys(),new.keys()-old.keys())
+              mismatches={n:(old[n],new[n]) for n in old if old[n]!=new[n]}
+              assert not mismatches,mismatches
+              for lib in ('libMNN.so','libocr_mnn_jni.so','libc++_shared.so','libonnxruntime.so','libopencv_java4.so'):
+                  assert 'lib/arm64-v8a/'+lib in old,lib
+              Path('release/frozen-binary-verification.json').write_text(json.dumps({'baseline_apk_sha256':'3f02b3e1e37720422c1ed448d02a3dbe4b9f22bb5c4e732f9390248f45963bcb','all_native_libraries_and_assets_identical':True,'excluded_generated_metadata':'assets/dexopt/ (Android ART profiles, regenerated for new DEX)','sha256_by_entry':old},indent=2)+'\n')
+              print('ALL_NATIVE_LIBRARIES_AND_ASSETS_BYTE_IDENTICAL',len(old))
+          PY
+          cp "$APK" release/BlueStar_OCR_0.2.1.apk
+          cp openocr-lab/README.md OpenOCR-LICENSE.txt MNN-LICENSE.txt Clipper-Java-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json release/
+          curl -fL --retry 3 'https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-ui-shell-v020-20261129/BlueStar_UI_Shell_0.2.0.apk' -o previous.apk
+          "$BT/apksigner" verify --verbose --print-certs previous.apk > previous-signature.txt
+          "$BT/apksigner" verify --verbose --print-certs "$APK" > current-signature.txt
+          grep -E '^Signer #[0-9]+ certificate SHA-256 digest:' previous-signature.txt | sort > previous-cert.txt
+          grep -E '^Signer #[0-9]+ certificate SHA-256 digest:' current-signature.txt | sort > current-cert.txt
+          test -s previous-cert.txt && test -s current-cert.txt
+          "$BT/aapt" dump badging previous.apk | grep -F "package: name='com.vobich.bluestar.openocrlab.cloudpanel0115' versionCode='17' versionName='0.2.0'"
+          if cmp -s previous-cert.txt current-cert.txt; then
+            RESULT=SIGNER_MATCH
+            echo '签名证书 SHA-256 与 v0.2.0 一致；实际覆盖安装仍需真机验证。' >> release/README.md
+          else
+            RESULT=SIGNER_MISMATCH
+            echo '警告：签名证书与 v0.2.0 不一致，不能直接覆盖安装。不要为测试而卸载旧版，除非已备份设置与 API Key。' >> release/README.md
+          fi
+          { echo "$RESULT"; echo 'v0.2.0:'; cat previous-cert.txt; echo 'v0.2.1:'; cat current-cert.txt; } | tee release/signature-comparison.txt
+          (cd release && sha256sum *.apk frozen-binary-verification.json signature-comparison.txt > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluestar-ocr-camera-v021
+          path: release/
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bluestar-ocr-camera-v021
+          path: release
+      - name: Publish verified independent experiment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          TAG=bluestar-ui-camera-v021-20261129
+          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星 OCR v0.2.1" --notes-file release/README.md --prerelease --draft; fi
+          gh release view "$TAG" --json targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha'
+          for i in 1 2 3; do gh release upload "$TAG" release/* && break; test "$i" != 3; sleep 5; done
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json isDraft,targetCommitish,assets | tee published-release.json
+          jq -e --arg sha "$GITHUB_SHA" '.isDraft == false and .targetCommitish == $sha and any(.assets[]; .name == "BlueStar_OCR_0.2.1.apk" and .size > 0)' published-release.json
