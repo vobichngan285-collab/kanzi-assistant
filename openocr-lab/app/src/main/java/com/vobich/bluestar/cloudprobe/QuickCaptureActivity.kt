@@ -102,7 +102,7 @@ class QuickCaptureActivity : Activity() {
         previewParams.topMargin = dp(22)
         root.addView(previews, previewParams)
         previews.addView(previewTile("▯", "手机预览", blue) {
-            Toast.makeText(this, "预览功能将在后续版本接入", Toast.LENGTH_SHORT).show()
+            startActivity(android.content.Intent(this, com.vobich.bluestar.openocrlab.MainActivity::class.java).putExtra("phone_camera",true))
         }, LinearLayout.LayoutParams(0, -1, 1f))
         previews.addView(View(this), LinearLayout.LayoutParams(dp(16), 1))
         previews.addView(previewTile("▣", "相机预览", green) {

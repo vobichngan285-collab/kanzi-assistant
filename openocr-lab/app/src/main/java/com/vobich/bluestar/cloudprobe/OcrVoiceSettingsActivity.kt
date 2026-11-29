@@ -44,7 +44,7 @@ class OcrVoiceSettingsActivity:Activity(){
  }
  private fun toggle(title:String,key:String,default:Boolean){
   val p=OcrPreferences.speech(this);val value=p.getBoolean(key,default)
-  row(title+" · "+if(value)"开启" else "关闭"){p.edit().putBoolean(key,!value).apply();render()}
+  row(title+" · "+if(value)"开启" else "关闭"){p.edit().putBoolean(key,!value).apply();if(key=="follow_tts_engine_rate")initTts();render()}
  }
  private fun initTts(){
   val epoch=++speechEpoch

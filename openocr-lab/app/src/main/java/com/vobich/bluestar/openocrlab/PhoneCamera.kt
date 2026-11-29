@@ -185,7 +185,7 @@ class PhoneCamera(
    }
    s.capture(req.build(),object:CameraCaptureSession.CaptureCallback(){
     override fun onCaptureFailed(session:CameraCaptureSession,request:CaptureRequest,failure:CaptureFailure){
-     if(token==sessionEpoch&&inFlight==id){inFlight=null;failed(id,"原生采集失败："+failure.reason);dispatch()}
+     if(token==sessionEpoch&&inFlight==id){val latest=pending;inFlight=null;configure();if(latest==null)failed(id,"原生采集失败："+failure.reason)}
     }
    },ui)
    log("CAPTURE_REQUEST task=$id native=$selected rotation=$rotation")
