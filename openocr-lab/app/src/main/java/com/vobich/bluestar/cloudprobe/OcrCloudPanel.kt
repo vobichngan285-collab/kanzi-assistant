@@ -146,7 +146,7 @@ object OcrCloudPanel {
         private val cancel = CloudVisionClient.Cancellation()
         fun cancel() { cancel.cancel() }
 
-        fun run(c: Context, text: String, onPart: (String) -> Unit): Result {
+        fun run(c: Context, text: String, onRequest: (String) -> Unit = {}, onPart: (String) -> Unit): Result {
             require(text.isNotBlank()) { "没有可上传的本地文字" }
             val id = active(c)
             require(id.isNotEmpty()) { "请先填写所选服务商的 API Key" }
@@ -154,7 +154,9 @@ object OcrCloudPanel {
             val instruction = prefs(c).getString("task", TASK).orEmpty().ifBlank { TASK }
             cancel.configureArk("off", null)
             try {
-                val result = CloudVisionClient.organizeOcr(instruction + "\n\n" + text, cfg, null, cancel) { part ->
+                val prompt = instruction + "\n\n" + text
+                onRequest(prompt)
+                val result = CloudVisionClient.organizeOcr(prompt, cfg, null, cancel) { part ->
                     onPart(part)
                 }
                 return Result(result.text, result.model, result.requestBytes, result.promptTokens,

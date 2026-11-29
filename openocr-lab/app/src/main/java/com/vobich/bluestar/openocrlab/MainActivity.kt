@@ -83,11 +83,18 @@ class MainActivity:Activity(){
  private var albumUri:android.net.Uri?=null
  private var shutter:MediaActionSound?=null
  private data class CameraTask(val id:Long,val auto:Boolean,val bypass:Boolean,val origin:Long)
- private data class Input(val task:CameraTask,val decode:()->Bitmap)
+ private data class Input(val task:CameraTask,val capture:EvidenceSource?=null,val decode:()->Bitmap)
  private var currentTask:CameraTask?=null
  private var latestInput:Input?=null
+ private var sourceCapture:EvidenceSource?=null
+ private var currentEvidence:EvidenceRun?=null
+ private var speechEvidence:EvidenceRun?=null
+ private var lastLayout=""
+ private var cloudSpeech:CloudSpeech?=null
+ private data class CloudSpeech(val serial:Int,val origin:Long,val evidence:EvidenceRun?,val queue:java.util.ArrayDeque<String> = java.util.ArrayDeque(),val pending:MutableSet<String> = mutableSetOf(),var next:Int=0,var finished:Boolean=false,var failed:Boolean=false)
  private fun now()=SystemClock.elapsedRealtime()
- private fun cameraLog(s:String){runCatching{history.append("CAMERA "+s)}}
+ private fun recordHistory(s:String){if(OcrEvidence.mode(this)!=0||s.contains("FAIL")||s.contains("ERROR")||s.contains("success=0")||s.contains("cloud_ok=0"))history.append(s)}
+ private fun cameraLog(s:String){runCatching{recordHistory("CAMERA "+s)};currentEvidence?.event("CAMERA "+s)}
  private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
  private fun renderCamera(){
   val blue=Color.rgb(8,27,50);val panel=Color.rgb(42,80,115);val white=Color.rgb(243,248,255)
@@ -120,7 +127,7 @@ class MainActivity:Activity(){
   root.addView(controls);setContentView(root)
   phone=PhoneCamera(this,texture,{id,frame->
    val task=currentTask
-   if(task!=null&&task.id==id&&gate.accepts(id))offer(Input(task){frame.bitmap()})
+   if(task!=null&&task.id==id&&gate.accepts(id))offer(Input(task,if(OcrEvidence.mode(this)==2)EvidenceSource.camera(frame)else null){frame.bitmap()})
   },{id,error->
    if(gate.active&&(id==null||gate.accepts(id))){
     cameraLog("CAPTURE_ERROR task=$id $error")
@@ -139,6 +146,7 @@ class MainActivity:Activity(){
  }
  private fun invalidateCamera(){
   cameraLog("CANCEL task="+gate.generation)
+  currentEvidence?.event("TASK_INVALIDATED");currentEvidence=null
   latestInput=null;currentTask=null;autoSpeech=null;phone?.cancelPending()
   cloudRequest?.cancel();cloudRequest=null;stopSpeech()
  }
@@ -196,14 +204,14 @@ class MainActivity:Activity(){
      cameraText.text=error;Toast.makeText(this,error,Toast.LENGTH_LONG).show()
      if(input.task.auto)scheduleAuto(OcrPreferences.interval(this));pump();return@runOnUiThread
     }
-    source=bm;sampleId="camera-"+input.task.id
+    source=bm;sourceCapture=input.capture;sampleId="camera-"+input.task.id
     cameraLog("OCR_INPUT task="+input.task.id+" upright="+bm.width+"x"+bm.height+" elapsed_ms="+(now()-input.task.origin))
     applyOcrSettings();busy(false);test(input.task)
    }
   }
  }
- private fun cameraFinished(task:CameraTask,original:String?,error:String?=null){
-  source?.recycle();source=null;inferenceActive=false;busy(false)
+ private fun cameraFinished(task:CameraTask,original:String?,error:String?=null,layout:String?=null){
+  source?.recycle();source=null;sourceCapture=null;inferenceActive=false;busy(false)
   if(isDestroyed)return
   if(!gate.accepts(task.id)){cameraLog("OCR_DISCARD task="+task.id);pump();return}
   if(error!=null){
@@ -213,7 +221,7 @@ class MainActivity:Activity(){
   }
   val text=original.orEmpty()
   cameraText.text=text
-  lastText=text
+  lastText=text;lastLayout=layout?:text
   if(text.isNotBlank())OcrPreferences.prefs(this).edit().putString("last_original",text).apply()
   if(text.isBlank()){discardOcrSpeechStream();if(task.auto)scheduleAuto(OcrPreferences.interval(this));return}
   if(task.auto){
@@ -221,7 +229,7 @@ class MainActivity:Activity(){
    if(duplicate){cameraLog("AUTO_DUPLICATE task="+task.id);discardOcrSpeechStream();scheduleAuto(OcrPreferences.interval(this));return}
    previousAutoText=text;autoSpeech=task.id
    if(!finishOcrSpeechStream(task,text))speak(text,task.origin)
-  }else if(OcrCloudPanel.enabled(this)){discardOcrSpeechStream();startCloud(text,task.origin,currentRun)}
+  }else if(OcrCloudPanel.enabled(this)){discardOcrSpeechStream();startCloud(lastLayout,task.origin,currentRun)}
   else if(!finishOcrSpeechStream(task,text))speak(text,task.origin)
  }
  private fun speechFinished(){
@@ -240,7 +248,7 @@ class MainActivity:Activity(){
  private fun processAlbum(){
   val uri=albumUri?:return;albumUri=null
   invalidateCamera();val task=CameraTask(gate.next(),false,true,now());currentTask=task
-  offer(Input(task){ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver,uri)){d,_,_->d.allocator=ImageDecoder.ALLOCATOR_SOFTWARE}})
+  offer(Input(task,if(OcrEvidence.mode(this)==2)EvidenceSource.album(this,uri,null)else null){ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver,uri)){d,_,_->d.allocator=ImageDecoder.ALLOCATOR_SOFTWARE}})
  }
  override fun onResume(){
   super.onResume()
@@ -317,6 +325,7 @@ class MainActivity:Activity(){
    val code=engine.speak(chunk,if(!ocrStreamFirstQueued)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,id)
    if(code!=TextToSpeech.SUCCESS){ocrStreamInFlight=(ocrStreamInFlight-1).coerceAtLeast(0);failOcrSpeechStream(code);return}
    ocrStreamFirstQueued=true
+   speechEvidence?.tts(id,chunk)
    cameraLog("TTS_STREAM_ENQUEUE task=$ocrStreamTaskId utterance=$index chars=${chunk.length} inflight=$ocrStreamInFlight")
   }
   maybeFinishOcrSpeechStream()
@@ -397,8 +406,8 @@ class MainActivity:Activity(){
   note("GPU_INIT reused=$existing prepare_ms=${now()-t} generation=$gpuGeneration gpu_tuning=$tuning "+(if(existing)"resident_session=1 initial_load_detail="+gpu!!.loadDetail else gpu!!.loadDetail))
   return existing
  }
- private fun voiceNote(s:String){voiceStatus.text=s;output.append("\nTTS "+s+"\n");if(speechRun.isNotEmpty())runCatching{history.append("TTS run="+speechRun+" "+s+" callback_only=1")}.onFailure{status.text="诊断写入失败："+it.message}}
- private fun stopSpeech(){serial++;clearOcrSpeechState();pending=null;tts?.stop();voiceStatus.text="朗读已停止"}
+ private fun voiceNote(s:String){voiceStatus.text=s;output.append("\nTTS "+s+"\n");speechEvidence?.event("TTS "+s);if(speechRun.isNotEmpty())runCatching{recordHistory("TTS run="+speechRun+" "+s+" callback_only=1")}.onFailure{status.text="诊断写入失败："+it.message}}
+ private fun stopSpeech(){speechEvidence?.event("TTS_STOP serial="+serial);cloudSpeech=null;serial++;clearOcrSpeechState();pending=null;tts?.stop();voiceStatus.text="朗读已停止"}
  private fun initSpeech(){
   tts=TextToSpeech(this,{result->runOnUiThread{
    if(isDestroyed)return@runOnUiThread
@@ -407,25 +416,30 @@ class MainActivity:Activity(){
     if(!OcrPreferences.followRate(this))tts?.setSpeechRate(OcrPreferences.rate(this))
     tts?.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
      override fun onStart(id:String){val at=now();runOnUiThread{
+      if(!isDestroyed&&id.startsWith(serial.toString()+":"))speechEvidence?.event("TTS_ON_START id=$id elapsed_ms="+(at-speechOrigin))
       if(!isDestroyed&&id==serial.toString()+":0")voiceNote("首段开始回调："+(at-speechOrigin)+" ms；入队至回调："+(at-queuedAt)+" ms")
      }}
      override fun onDone(id:String){val at=now();runOnUiThread{
       if(isDestroyed)return@runOnUiThread
+      if(id.startsWith(serial.toString()+":"))speechEvidence?.event("TTS_ON_DONE id=$id elapsed_ms="+(at-speechOrigin))
+      val cloud=cloudSpeech
+      if(cloud!=null&&cloud.serial==serial&&cloud.pending.remove(id)){pumpCloudSpeech(cloud);return@runOnUiThread}
       if(ocrStreamSerial==serial&&id.startsWith(serial.toString()+":")){onOcrStreamUtteranceDone(id)}
       else if(cloudRequest==null&&id==serial.toString()+":"+lastIndex){voiceNote("朗读完成回调："+(at-speechOrigin)+" ms");speechFinished()}
      }}
      override fun onError(id:String){onError(id,TextToSpeech.ERROR)}
      override fun onError(id:String,errorCode:Int){runOnUiThread{
       if(!isDestroyed&&id.startsWith(serial.toString()+":")){
-       if(ocrStreamSerial==serial)failOcrSpeechStream(errorCode)
+       if(cloudSpeech?.serial==serial){cloudSpeech?.let{failCloudSpeech(it,errorCode)}}
+       else if(ocrStreamSerial==serial)failOcrSpeechStream(errorCode)
        else{stopSpeech();voiceNote("系统 TTS 错误："+errorCode);speechError()}
       }
      }}
     })
     voiceStatus.text="系统 TTS 已就绪"
     val p=pending;pending=null;if(p!=null)speak(p.first,p.second)
-    pumpOcrSpeechQueue()
-   }else{pending=null;if(ocrStreamSerial==serial){ocrStreamFailed=true;voiceNote("系统 TTS 初始化失败，请检查手机文字转语音设置")}else{voiceNote("系统 TTS 初始化失败，请检查手机文字转语音设置");speechError()}}
+    pumpOcrSpeechQueue();cloudSpeech?.let{pumpCloudSpeech(it)}
+   }else{cloudSpeech?.let{failCloudSpeech(it,TextToSpeech.ERROR)};pending=null;if(ocrStreamSerial==serial){ocrStreamFailed=true;voiceNote("系统 TTS 初始化失败，请检查手机文字转语音设置")}else{voiceNote("系统 TTS 初始化失败，请检查手机文字转语音设置");speechError()}}
   }},OcrPreferences.engine(this).ifBlank{null})
  }
  private fun speak(text:String,origin:Long){
@@ -442,6 +456,7 @@ class MainActivity:Activity(){
   for((i,chunk) in chunks.withIndex()){
    val code=engine.speak(chunk,if(i==0)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,serial.toString()+":"+i)
    if(code!=TextToSpeech.SUCCESS){stopSpeech();voiceNote("系统 TTS 入队失败："+code);speechError();break}
+   speechEvidence?.tts(serial.toString()+":"+i,chunk)
   }
  }
  override fun onDestroy(){if(cameraMode){gate.pause();phone?.close();shutter?.release();latestInput=null;ui.removeCallbacksAndMessages(null)};clearOcrSpeechState();cloudRequest?.cancel();cloudRequest=null;cloudWorker.shutdownNow();serial++;pending=null;tts?.stop();tts?.shutdown();tts=null;worker.execute{runCatching{db?.close()};runCatching{reader?.close()};runCatching{gpu?.close()};source?.recycle();source=null};worker.shutdown();super.onDestroy()}
@@ -451,7 +466,19 @@ class MainActivity:Activity(){
   history=ExperimentHistory(this)
   if(Build.VERSION.SDK_INT>=30)box.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(t:String)=TextView(this).apply{text=t;textSize=18f;box.addView(this)}
-  label("蓝星 OCR v0.2.2 · 运行诊断")
+  label("蓝星 OCR v0.2.4 · 运行诊断")
+  val diagnosticChoices=arrayOf("关闭（仅异常）","基础诊断（默认）","完整图像取证")
+  Button(this).apply{text="诊断模式："+diagnosticChoices[OcrEvidence.mode(this@MainActivity)];box.addView(this);setOnClickListener{
+   if(!busyNow)android.app.AlertDialog.Builder(this@MainActivity).setTitle("诊断模式").setSingleChoiceItems(diagnosticChoices,OcrEvidence.mode(this@MainActivity)){dialog,i->
+    OcrPreferences.prefs(this@MainActivity).edit().putInt("diagnostic_mode",i).apply();text="诊断模式："+diagnosticChoices[i];dialog.dismiss()
+   }.setNegativeButton("取消",null).show()
+  }}
+  Button(this).apply{text="导出完整取证包（ZIP）";box.addView(this);setOnClickListener{
+   if(!busyNow)startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/zip";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_OCR_Diagnostics.zip")},24)
+  }}
+  Button(this).apply{text="清理本地取证图片及分任务文件";box.addView(this);setOnClickListener{
+   if(!busyNow)android.app.AlertDialog.Builder(this@MainActivity).setMessage("确认删除全部完整取证文件？请先导出。累计文本日志仍保留。").setNegativeButton("取消",null).setPositiveButton("删除"){_,_->OcrEvidence.clear(this@MainActivity){ok->runOnUiThread{Toast.makeText(this@MainActivity,if(ok)"已清理取证文件"else "清理失败",Toast.LENGTH_SHORT).show()}}}.show()
+  }}
   choose=Button(this).apply{text="选择相册原图";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},9)}}
   preview=ImageView(this).apply{adjustViewBounds=true;maxHeight=650;box.addView(this)}
   dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);box.addView(this)}
@@ -466,7 +493,7 @@ class MainActivity:Activity(){
   voiceStatus=label("系统 TTS 初始化中")
   replay=Button(this).apply{text="重新朗读原文";isEnabled=false;box.addView(this);setOnClickListener{if(cloudRequest==null){speechRun=currentRun+"/replay";speak(lastText,now())}}}
   stopVoice=Button(this).apply{text="停止朗读 / 取消云端";box.addView(this);setOnClickListener{val wasCloud=cloudRequest!=null;cloudRequest?.cancel();cloudRequest=null;stopSpeech();if(wasCloud){status.text="云端已取消 · 本地原文已保留";busy(false)}}}
-  cloudAgain=Button(this).apply{text="仅整理上次本地原文（不重新识别）";isEnabled=false;box.addView(this);setOnClickListener{if(!busyNow&&lastText.isNotBlank()){busy(true);startCloud(lastText,now(),currentRun+"/cloud-replay")}}}
+  cloudAgain=Button(this).apply{text="仅整理上次本地原文（不重新识别）";isEnabled=false;box.addView(this);setOnClickListener{if(!busyNow&&lastText.isNotBlank()){busy(true);startCloud(lastLayout.ifBlank{lastText},now(),currentRun+"/cloud-replay")}}}
   cloudResult=label("");cloudResult.setTextIsSelectable(true)
   Button(this).apply{text="复制全部照片实验日志";box.addView(this);setOnClickListener{
    try{val all=history.allForClipboard()
@@ -485,43 +512,69 @@ class MainActivity:Activity(){
   raw=label("");raw.setTextIsSelectable(true)
   output=TextView(this)
   applyOcrSettings()
-  lastText=OcrPreferences.prefs(this).getString("last_original","").orEmpty();raw.text=lastText;replay.isEnabled=lastText.isNotBlank()
+  lastText=OcrPreferences.prefs(this).getString("last_original","").orEmpty();lastLayout=OcrPreferences.prefs(this).getString("last_layout",lastText).orEmpty();raw.text=lastText;replay.isEnabled=lastText.isNotBlank()
   if(cameraMode)renderCamera()
   initSpeech()
+ }
+ private fun pumpCloudSpeech(state:CloudSpeech){
+  if(cloudSpeech!==state||state.serial!=serial||state.failed)return
+  if(ttsFailed){failCloudSpeech(state,TextToSpeech.ERROR);return}
+  if(!ttsReady)return
+  val engine=tts?:return
+  while(state.pending.size<3&&state.queue.isNotEmpty()){
+   val chunk=state.queue.removeFirst();val i=state.next++;val id=serial.toString()+":"+i
+   if(i==0){speechOrigin=state.origin;queuedAt=now();voiceNote("云端首段入队："+(queuedAt-state.origin)+" ms")}
+   state.pending.add(id)
+   val code=engine.speak(chunk,if(i==0)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,id)
+   if(code!=TextToSpeech.SUCCESS){state.pending.remove(id);failCloudSpeech(state,code);return}
+   state.evidence?.tts(id,chunk)
+  }
+  if(state.finished&&state.queue.isEmpty()&&state.pending.isEmpty()){
+   cloudSpeech=null;voiceNote("云端流式朗读自然完成："+(now()-state.origin)+" ms")
+  }
+ }
+ private fun failCloudSpeech(state:CloudSpeech,code:Int){
+  if(cloudSpeech!==state||state.failed)return
+  state.failed=true;state.queue.clear();state.pending.clear();tts?.stop()
+  state.evidence?.event("CLOUD_TTS_FAILED code="+code);voiceNote("云端朗读失败："+code)
  }
  private fun startCloud(text:String,origin:Long,runId:String){
   if(text.isBlank()){busy(false);return}
   stopSpeech();lastIndex=-1;speechRun=runId;cloudResult.text="";status.text="本地识别完成 · 云端整理中"
+  val evidence=currentEvidence?.takeIf{it.id==runId};speechEvidence=evidence
+  val state=CloudSpeech(serial,origin,evidence);cloudSpeech=state
   val req=OcrCloudPanel.Request();cloudRequest=req
-  val dispatch=now();val spoken=StringBuilder();var streamed=0;var speechFailed=false
-  val streamSpeech=ttsReady
+  val dispatch=now();val spoken=StringBuilder()
+  evidence?.event("CLOUD_DISPATCH image_sent=0 coordinate_metadata_sent=0")
   cloudWorker.execute{
    try{
-    val result=req.run(applicationContext,text){part->runOnUiThread{
+    val result=req.run(applicationContext,text,onRequest={prompt->evidence?.put("06_cloud_request.txt",prompt)}){part->runOnUiThread{
      if(isDestroyed||cloudRequest!==req)return@runOnUiThread
+     if(spoken.isNotEmpty())spoken.append("\n")
      spoken.append(part);cloudResult.text=spoken.toString();if(cameraMode)cameraText.text=spoken.toString()
-     if(streamSpeech&&!speechFailed){
-      val engine=tts
-      if(engine!=null)for(chunk in SpeechChunks.split(filterSpeech(part),TextToSpeech.getMaxSpeechInputLength())){
-       if(streamed==0){speechOrigin=origin;queuedAt=now();voiceNote("云端首段入队："+(queuedAt-origin)+" ms")}
-       val code=engine.speak(chunk,if(streamed==0)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,serial.toString()+":"+streamed)
-       if(code!=TextToSpeech.SUCCESS){speechFailed=true;stopSpeech();break}
-       streamed++
-      }
+     evidence?.append("cloud_speakable_parts.txt",part)
+     if(cloudSpeech===state&&!state.failed){
+      for(chunk in SpeechChunks.split(filterSpeech(part),TextToSpeech.getMaxSpeechInputLength()))if(chunk.isNotBlank())state.queue.addLast(chunk)
+      pumpCloudSpeech(state)
      }
     }}
+    evidence?.put("07_cloud_response.txt",result.text)
     runOnUiThread{
      if(isDestroyed||cloudRequest!==req)return@runOnUiThread
      cloudRequest=null;cloudResult.text=result.text;if(cameraMode)cameraText.text=result.text
-     if(streamed==0&&!speechFailed)speak(result.text,origin)
-     if(streamed>0)lastIndex=streamed-1
-     val log="CLOUD run=$runId model="+result.model+" request_bytes="+result.bytes+" prompt_tokens="+result.inputTokens+" completion_tokens="+result.outputTokens+" network_ms="+result.networkMs+" first_text_ms="+result.firstTextMs+" first_speakable_ms="+result.firstSpeakableMs+" click_to_complete_ms="+(now()-origin)+" dispatch_after_ocr_ms="+(dispatch-origin)+" cloud_ok=1"
-     runCatching{history.append(log)};output.append("\n"+log+"\n");status.text=if(speechFailed)"云端整理完成 · TTS入队失败，本地原文保留" else "云端整理完成 · 本地原文已保留";busy(false)
+     if(cloudSpeech===state&&!state.failed){
+      if(state.next==0&&state.queue.isEmpty())for(chunk in SpeechChunks.split(filterSpeech(result.text),TextToSpeech.getMaxSpeechInputLength()))if(chunk.isNotBlank())state.queue.addLast(chunk)
+      state.finished=true;pumpCloudSpeech(state)
+     }
+     val log="CLOUD run=$runId model="+result.model+" request_bytes="+result.bytes+" image_sent=0 prompt_tokens="+result.inputTokens+" completion_tokens="+result.outputTokens+" network_ms="+result.networkMs+" first_text_ms="+result.firstTextMs+" first_speakable_ms="+result.firstSpeakableMs+" click_to_complete_ms="+(now()-origin)+" dispatch_after_ocr_ms="+(dispatch-origin)+" cloud_ok=1"
+     evidence?.event(log);runCatching{recordHistory(log)};output.append("\n"+log+"\n");status.text=if(state.failed)"云端整理完成 · TTS入队失败，本地原文保留" else "云端整理完成 · 本地原文已保留";busy(false)
     }
    }catch(t:Exception){runOnUiThread{
-    if(isDestroyed||cloudRequest!==req)return@runOnUiThread
-    cloudRequest=null;stopSpeech();val log="CLOUD run=$runId cloud_ok=0";runCatching{history.append(log)}
+    if(isDestroyed||cloudRequest!==req){evidence?.event("CLOUD_CANCELLED");return@runOnUiThread}
+    cloudRequest=null;val hadSpeech=state.next>0;stopSpeech();val log="CLOUD run=$runId cloud_ok=0";evidence?.event(log);runCatching{recordHistory(log)}
     status.text="云端整理失败："+(t.message?:"请求失败")+"；本地原文已保留";busy(false)
+    if(cameraMode){cameraText.text=lastText;Toast.makeText(this,"云端整理失败，本地原文已保留",Toast.LENGTH_LONG).show()}
+    if(!hadSpeech&&lastText.isNotBlank()){speechEvidence=evidence;speak(lastText,origin)}
    }}
   }
  }
@@ -530,6 +583,7 @@ class MainActivity:Activity(){
   runCatching{(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("OpenOCR",s))}.onSuccess{Toast.makeText(this,"已复制",Toast.LENGTH_SHORT).show()}.onFailure{status.text="复制失败："+it.message}
  }
  override fun onActivityResult(req:Int,res:Int,data:Intent?){super.onActivityResult(req,res,data)
+  if(req==24&&res==RESULT_OK){val uri=data?.data?:return;try{val out=contentResolver.openOutputStream(uri)?:error("无法打开导出文件");status.text="正在导出取证包";OcrEvidence.export(this,history,out){error->runOnUiThread{if(!isDestroyed)status.text=if(error==null)"完整取证包已导出"else "取证导出失败：$error"}}}catch(t:Throwable){status.text="导出失败："+t.message};return}
   if(req==19){if(res==RESULT_OK){albumUri=data?.data;if(gate.active)processAlbum()};return}
   if(req==11&&res==RESULT_OK){val uri=data?.data?:return;worker.execute{try{val out=contentResolver.openOutputStream(uri)?:error("无法打开导出文件");out.use{history.copyTo(it)};runOnUiThread{status.text="已导出完整历史日志"}}catch(t:Throwable){runOnUiThread{status.text="导出失败："+t.message}}};return}
   if(req!=9||res!=RESULT_OK)return;val uri=data?.data?:return
@@ -541,14 +595,14 @@ class MainActivity:Activity(){
     // The original bm remains the sole OCR input, unchanged.
     val previewScale=min(1f,1200f/max(bm.width,bm.height))
     val previewImage=Bitmap.createScaledBitmap(bm,max(1,(bm.width*previewScale).toInt()),max(1,(bm.height*previewScale).toInt()),true)
-    runOnUiThread{if(isDestroyed){if(previewImage!==bm)previewImage.recycle();bm.recycle();return@runOnUiThread};preview.setImageBitmap(previewImage);source?.recycle();source=bm;sampleId=hash;lastText="";raw.text="";cloudResult.text="";output.text="";replay.isEnabled=false;status.text="原图 "+bm.width+"×"+bm.height+" · "+hash.take(12)+" · 累计日志 "+history.size()+" bytes";busy(false)}
+    runOnUiThread{if(isDestroyed){if(previewImage!==bm)previewImage.recycle();bm.recycle();return@runOnUiThread};preview.setImageBitmap(previewImage);source?.recycle();source=bm;sourceCapture=EvidenceSource.album(this@MainActivity,uri,hash);sampleId=hash;lastText="";lastLayout="";raw.text="";cloudResult.text="";output.text="";replay.isEnabled=false;status.text="原图 "+bm.width+"×"+bm.height+" · "+hash.take(12)+" · 累计日志 "+history.size()+" bytes";busy(false)}
    }catch(t:Throwable){runOnUiThread{status.text=t.toString();busy(false)}}
   }
  }
  private fun busy(v:Boolean){busyNow=v;cloudSettings.isEnabled=!v;cloudSwitch.isEnabled=!v;cloudAgain.isEnabled=!v&&lastText.isNotBlank();choose.isEnabled=!v;run.isEnabled=!v;mode.isEnabled=!v;threads.isEnabled=!v;dbSize.isEnabled=!v;backend.isEnabled=!v;tuningChoice.isEnabled=!v}
  private fun test(task:CameraTask?=null){
   if(busyNow)return
-  val clicked=task?.origin?:now();val bm=source?:return
+  val clicked=task?.origin?:now();val bm=source?:return;val capture=sourceCapture
   val official=mode.selectedItemPosition==0
   val name=if(official)"官方原框" else "智能主阅读区（原版）"
   val nt=listOf(4,2,6)[threads.selectedItemPosition]
@@ -561,22 +615,29 @@ class MainActivity:Activity(){
   val runId=UUID.randomUUID().toString();currentRun=runId;speechRun=""
   val sample=sampleId
   val header="BEGIN run=$runId sample_sha256=$sample backend=$backendName mode=$name source=${bm.width}x${bm.height} db=$longSide cpu_threads=$nt device=${Build.MODEL} sdk=${Build.VERSION.SDK_INT} time_ms=${System.currentTimeMillis()} db_cache=forced_miss gpu_tuning=${if(needsGpu)tuning.name else "NA"} thermal_start="+(if(Build.VERSION.SDK_INT>=29)(getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus else -1)
-  try{history.append(header.replaceFirst("BEGIN","START"))}catch(t:Throwable){status.text="无法保存诊断："+t.message;if(task!=null)cameraFinished(task,null,status.text.toString());return}
-  stopSpeech();lastText="";raw.text="";cloudResult.text="";replay.isEnabled=false;testStart=clicked
+  try{recordHistory(header.replaceFirst("BEGIN","START"))}catch(t:Throwable){status.text="无法保存诊断："+t.message;if(task!=null)cameraFinished(task,null,status.text.toString());return}
+  stopSpeech();lastText="";lastLayout="";raw.text="";cloudResult.text="";replay.isEnabled=false;testStart=clicked
+  val evidence=OcrEvidence.begin(this,runId,org.json.JSONObject().put("run",runId).put("task_id",task?.id?:org.json.JSONObject.NULL).put("device",Build.MODEL).put("sdk",Build.VERSION.SDK_INT).put("source_width",bm.width).put("source_height",bm.height).put("expected_db_long_side",longSide).put("backend",backendName).put("cpu_threads",nt).put("precision",tuning.name).put("mode",name).put("origin_elapsed_ms",clicked).put("pss_start_kb",Debug.getPss()).put("sample_id",sample))
+  currentEvidence=evidence;speechEvidence=evidence;speechRun=runId
+  evidence?.event("OCR_START")
   val streamOcr=task!=null&&(task.auto||!OcrCloudPanel.enabled(this))
   if(streamOcr)beginOcrSpeechStream(task!!,clicked)
   busy(true);output.text="";status.text="OpenOCR RepViT-DB 定位中"
   worker.execute{
    val details=StringBuilder(header).append("\n")
    fun note(s:String){details.append(s).append("\n")}
+   var evidenceBoxes=emptyList<FloatArray>();var evidenceTaken=false
+   fun takeEvidence(){if(!evidenceTaken){evidenceTaken=true;runCatching{OcrEvidence.images(applicationContext,evidence,capture,bm,evidenceBoxes)}.onFailure{evidence?.event("IMAGE_CAPTURE_FAILED "+it.javaClass.simpleName)}}}
    try{
     val start=now()
     if(db==null||dbThreads!=nt){db?.close();db=null;db=DbLocator(this,nt);dbThreads=nt}
     db!!.clearProbability()
     val init=now();val found=db!!.locate(bm,longSide,official);val detected=now()
     val diagnostic=db!!.lastDiagnostic
+    if(evidence!=null)evidenceBoxes=found.map{it.points.copyOf()}
+    note("PSS_AFTER_DB kb="+Debug.getPss())
     note(diagnostic+"\n"+found.mapIndexed{i,q->"raw=$i det=${q.score} quad=${q.points.contentToString()}"}.joinToString("\n"))
-    if(found.isEmpty()&&task!=null){note("EMPTY task="+task.id+"\nEND run=$runId success=1");history.append(details.toString());runOnUiThread{if(!isDestroyed)cameraFinished(task,"")};return@execute}
+    if(found.isEmpty()&&task!=null){note("EMPTY task="+task.id+"\nEND run=$runId success=1");takeEvidence();evidence?.put("04_ocr_raw.txt","");evidence?.put("05_local_layout.txt","");evidence?.put("09_diagnostics.txt",details.toString());recordHistory(details.toString());runOnUiThread{if(!isDestroyed)cameraFinished(task,"")};return@execute}
     require(found.isNotEmpty()){"未检测到文字"}
     val focusStart=now()
     val plan=if(official)null else FocusPlanner.plan(found.map{q->q.rect.let{FocusPlanner.R(it.left,it.top,it.right,it.bottom,q.score)}},bm.width,bm.height)
@@ -679,6 +740,13 @@ class MainActivity:Activity(){
     }finally{rgba.release();bgr.release()}
     val rec=now()-begin;val total=detected-init+pMs+rec+focusMs
     val original=rawLines.joinToString("\n");val done=now()
+    val layoutAt=now()
+    val layoutCells=rows.flatten().mapIndexedNotNull{i,b->val a=compared[i];if(!keepFlags[i]||a.text.isBlank())null else b.rect.let{LocalTextLayout.Cell(a.text,it.left,it.top,it.right,it.bottom)}}
+    val layout=LocalTextLayout.organize(layoutCells,bm.width)
+    note("LOCAL_LAYOUT policy="+layout.policy+" cells="+layout.cells+" ms="+(now()-layoutAt)+" chars="+layout.text.length+" pss_after_rec_kb="+Debug.getPss())
+    evidence?.put("04_ocr_raw.txt",original);evidence?.put("05_local_layout.txt",layout.text)
+    evidence?.put("recognized_cells.json",org.json.JSONArray().apply{rows.flatten().forEachIndexed{i,b->put(org.json.JSONObject().put("index",i).put("text",compared[i].text).put("keep",keepFlags[i]).put("confidence",compared[i].confidence.toDouble()).put("min_confidence",compared[i].minConfidence.toDouble()).put("quad",org.json.JSONArray(b.points.toList())))}}.toString(2))
+    takeEvidence()
     val key="$sample/$name/$longSide/$nt"
     val geometry=rows.flatten().map{it.points.contentToString()}
     fun compare(ref:Reference?,label:String){
@@ -706,10 +774,10 @@ class MainActivity:Activity(){
     note("\n$name detect_ms=${detected-init} first_row_ms=$first rec_ms=$rec total_ms=$total crops=$count suspect=$uncertain blank=$blank official_dropped=$dropped pss_kb=${Debug.getPss()}\n"+lines.joinToString("\n")+"\n"+notes.joinToString("\n")+"\n OCR 点击至原文就绪：${done-clicked} ms\n")
     note("SUMMARY run=$runId sample_sha256=$sample backend=$backendName gpu_tuning=${if(needsGpu)tuning.name else "NA"} complete_ms=${done-clicked} rec_ms=$rec detect_ms=${detected-init} crops=$count first_row_scope="+(if(selected==0)"baseline" else "not_measured_see_batch_finish")+" thermal_status="+(if(Build.VERSION.SDK_INT>=29)(getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus else -1))
     note("RAW_TEXT_BEGIN\n"+original+"\nRAW_TEXT_END\nEND run=$runId success=1")
-    history.append(details.toString())
+    recordHistory(details.toString());evidence?.put("09_diagnostics.txt",details.toString());evidence?.event("OCR_COMPLETE elapsed_ms="+(done-clicked))
     runOnUiThread{if(!isDestroyed){
-     if(task!=null){speechRun=runId;cameraFinished(task,original);return@runOnUiThread}
-     output.text=details.toString();raw.text=original;lastText=original;OcrPreferences.prefs(this).edit().putString("last_original",original).apply();replay.isEnabled=original.isNotBlank();speechRun=runId;if(OcrCloudPanel.enabled(this)&&original.isNotBlank()){startCloud(original,clicked,runId)}else{speak(original,clicked);status.text="识别完成 · 历史日志 "+history.size()+" bytes";busy(false)}
+     if(task!=null){if(gate.accepts(task.id)){speechRun=runId;speechEvidence=evidence;OcrPreferences.prefs(this).edit().putString("last_layout",layout.text).apply()};cameraFinished(task,original,layout=layout.text);return@runOnUiThread}
+     output.text=details.toString();raw.text=original;lastText=original;lastLayout=layout.text;OcrPreferences.prefs(this).edit().putString("last_original",original).putString("last_layout",layout.text).apply();replay.isEnabled=original.isNotBlank();speechRun=runId;if(OcrCloudPanel.enabled(this)&&original.isNotBlank()){startCloud(layout.text,clicked,runId)}else{speak(original,clicked);status.text="识别完成 · 历史日志 "+history.size()+" bytes";busy(false)}
     }}
    }catch(t:Throwable){
     if(needsGpu){
@@ -717,7 +785,8 @@ class MainActivity:Activity(){
      note("GPU_SESSION_CLOSE reason=failed_run");runCatching{gpu?.close()};gpu=null
     }
     note("FAIL run=$runId backend=$backendName error="+t.stackTraceToString()+"\nEND run=$runId success=0")
-    val saved=runCatching{history.append(details.toString())}
+    takeEvidence();evidence?.put("09_diagnostics.txt",details.toString());evidence?.event("OCR_FAILED "+t.javaClass.simpleName)
+    val saved=runCatching{recordHistory(details.toString())}
     runOnUiThread{if(!isDestroyed){if(task!=null){cameraFinished(task,null,"识别失败："+t.message);return@runOnUiThread};output.text=details.toString();status.text="失败："+t.message+(if(saved.isFailure)"；历史日志写入失败" else "；已保留日志");busy(false)}}
    }
   }

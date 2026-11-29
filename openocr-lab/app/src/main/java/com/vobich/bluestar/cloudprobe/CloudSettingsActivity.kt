@@ -76,7 +76,9 @@ class CloudSettingsActivity : Activity() {
         }
         scroll.addView(content)
 
-        heading("视觉模型")
+        heading("OCR文字整理")
+        switchRow("手动识别后云端整理", OcrCloudPanel.enabled(this)) { OcrCloudPanel.setEnabled(this, it) }
+        heading("文字模型")
         modelRow("千问 3.7 Flash", OcrCloudPanel.MODEL_QWEN_37)
         modelRow("千问 3.8 Flash", OcrCloudPanel.MODEL_QWEN_38)
         modelRow("豆包 Seed 2.1 Lite", OcrCloudPanel.MODEL_DOUBAO_LITE)

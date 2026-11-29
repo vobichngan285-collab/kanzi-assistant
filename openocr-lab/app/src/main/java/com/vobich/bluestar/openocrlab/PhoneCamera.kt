@@ -28,7 +28,7 @@ class PhoneCamera(
  private val failed:(Long?,String)->Unit,
  private val log:(String)->Unit
 ):TextureView.SurfaceTextureListener {
- data class Frame(val width:Int,val height:Int,val rotation:Int,val jpeg:Boolean,val bytes:ByteArray,val acquiredAt:Long){
+ data class Frame(val width:Int,val height:Int,val rotation:Int,val jpeg:Boolean,val bytes:ByteArray,val acquiredAt:Long,val requestedWidth:Int=width,val requestedHeight:Int=height,val sensorTimestamp:Long=0){
   fun bitmap():Bitmap{
    val raw=if(jpeg){
     BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inScaled=false;inPreferredConfig=Bitmap.Config.ARGB_8888})
@@ -210,7 +210,7 @@ class PhoneCamera(
    val jpeg=image.format==ImageFormat.JPEG
    val bytes=if(jpeg){val b=image.planes[0].buffer;ByteArray(b.remaining()).also{b.get(it)}}else pack(image)
    log("CAPTURE_FRAME task=$id native=${w}x$h rotation=$rotation copy_ms="+(SystemClock.elapsedRealtime()-at))
-   deliver(id,Frame(w,h,rotation,jpeg,bytes,at))
+   deliver(id,Frame(w,h,rotation,jpeg,bytes,at,selected?.width?:w,selected?.height?:h,image.timestamp))
   }catch(t:Throwable){failed(id,"图像读取失败："+t.message)}
   finally{image.close();dispatch()}
  }
