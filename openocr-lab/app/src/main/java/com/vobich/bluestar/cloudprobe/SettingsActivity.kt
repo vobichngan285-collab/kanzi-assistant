@@ -74,7 +74,7 @@ class SettingsActivity : Activity() {
         row(list, "语音与朗读") { startActivity(Intent(this,OcrVoiceSettingsActivity::class.java).putExtra("voice",true)) }
         row(list, "云端 AI") { startActivity(Intent(this, CloudSettingsActivity::class.java)) }
         row(list, "上次识别结果") { AlertDialog.Builder(this).setTitle("上次识别结果").setMessage(com.vobich.bluestar.openocrlab.OcrPreferences.prefs(this).getString("last_original","暂无识别结果")).setPositiveButton("关闭",null).show() }
-        row(list, "运行诊断") { startActivity(Intent(this,com.vobich.bluestar.openocrlab.MainActivity::class.java)) }
+        row(list, "诊断日志") { startActivity(Intent(this,com.vobich.bluestar.openocrlab.DiagnosticsActivity::class.java)) }
     }
 
     private fun row(parent: LinearLayout, title: String, click: () -> Unit) {
