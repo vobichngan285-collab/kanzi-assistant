@@ -76,6 +76,10 @@ class CloudSettingsActivity : Activity() {
         }
         scroll.addView(content)
 
+        switchRow("启用云端 AI", OcrCloudPanel.enabled(this)) {
+            OcrCloudPanel.setEnabled(this, it)
+        }
+
         heading("视觉模型")
         modelRow("千问 3.7 Flash", OcrCloudPanel.MODEL_QWEN_37)
         modelRow("千问 3.8 Flash", OcrCloudPanel.MODEL_QWEN_38)
@@ -108,11 +112,6 @@ class CloudSettingsActivity : Activity() {
         heading("模型选项")
         switchRow("流式传输", OcrCloudPanel.streamingEnabled(this)) {
             OcrCloudPanel.setStreamingEnabled(this, it)
-        }
-        if (OcrCloudPanel.thinkingAvailable(this)) {
-            switchRow("思考模式", OcrCloudPanel.thinkingEnabled(this)) {
-                OcrCloudPanel.setThinkingEnabled(this, it)
-            }
         }
     }
 
