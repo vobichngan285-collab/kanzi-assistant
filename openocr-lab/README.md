@@ -7,3 +7,7 @@ CPU 对照在设备外使用 cpu_replay.py 及原 v0.2.9 APK 对相同张量运�
 
 ## v0.2.11 Session isolation experiment
 Base: v0.2.10 `39c572b85eb27f8a57d949663d758a9a44f05bc4`. Ordinary output, double lanes, native binaries, model assets and precision unchanged. On the first existing anomaly trigger: replay the same target tensor in fresh same-precision sessions using a copied production cache or an empty cache; test three A-B-A shape cycles in the empty-cache session (B is synthetic repacking, not the previous real tensor); log raw CTC IDs and exact-input CPU reference text. Original GPU output is preserved. Diagnostics are not performance benchmarks. No import of the prior diagnostic ZIP is implemented; the next live anomaly supplies the target. No repair is claimed.
+
+
+## v0.2.12 historical tensor replay
+Independent Settings entry and :gpu_replay process, no normal camera/Reader/GpuWorker changes. Import v0.2.10 or later complete ZIP; select archived multi-row all-blank output first, then invalid or missing output, otherwise a labeled control. Validate SHA-256 and NCHW float32, CPU ORT exact input reference, fresh GPU, five identical runs, up to 20 preceding real GPU tensors by archived monotonic timestamps, ten actual different-shape cycles if available, then same-cache and empty-cache fresh interpreter. Uses NONE_LOW and CPU six threads. Isolated cache, no cloud, sequential CPU/GPU (not normal dual lane reproduction). Log is persistent and exportable after process failure. No guarantee of reproducing the original process state or concurrent CPU load; no repair claimed.
