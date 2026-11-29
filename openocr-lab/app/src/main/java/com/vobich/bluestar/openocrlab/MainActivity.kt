@@ -272,7 +272,6 @@ class MainActivity:Activity(){
   ocrStreamInFlight=0;ocrStreamIndex=0;ocrStreamFirstQueued=false;ocrStreamStartedAt=0L
  }
  private fun beginOcrSpeechStream(task:CameraTask,origin:Long){
-  stopSpeech()
   ocrStreamSerial=serial;ocrStreamTaskId=task.id;ocrStreamAuto=task.auto
   ocrSpeechGate=OcrSpeechGate(task.auto,previousAutoText,task.bypass)
   ocrStreamStartedAt=now();speechOrigin=origin
@@ -349,6 +348,12 @@ class MainActivity:Activity(){
  private fun discardOcrSpeechStream(){
   if(ocrStreamSerial!=null){cameraLog("TTS_STREAM_DISCARD task=$ocrStreamTaskId");clearOcrSpeechState()}
  }
+ private fun failOcrSpeechStream(code:Int){
+  val auto=ocrStreamAuto;val taskId=ocrStreamTaskId
+  ocrStreamFailed=true;ocrStreamQueue.clear();ocrStreamBuffer.setLength(0);ocrStreamFinished=true
+  tts?.stop();cameraLog("TTS_STREAM_ERROR task=$taskId code=$code");voiceNote("OCR流式朗读失败：$code")
+  if(auto&&autoSpeech!=null){clearOcrSpeechState();speechError()}
+ }
  private fun gpuExitInfo(client:GpuClient?,note:(String)->Unit){
   val pid=Regex("worker_pid=(\\d+)").find(client?.loadDetail.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
   if(Build.VERSION.SDK_INT>=30&&pid!=null){
@@ -411,7 +416,7 @@ class MainActivity:Activity(){
      override fun onError(id:String){onError(id,TextToSpeech.ERROR)}
      override fun onError(id:String,errorCode:Int){runOnUiThread{
       if(!isDestroyed&&id.startsWith(serial.toString()+":")){
-       if(ocrStreamSerial==serial){ocrStreamFailed=true;ocrStreamQueue.clear();ocrStreamBuffer.setLength(0);tts?.stop();voiceNote("OCR流式朗读失败："+errorCode);if(ocrStreamAuto&&autoSpeech!=null){clearOcrSpeechState();speechError()}}
+       if(ocrStreamSerial==serial)failOcrSpeechStream(errorCode)
        else{stopSpeech();voiceNote("系统 TTS 错误："+errorCode);speechError()}
       }
      }}
@@ -639,7 +644,7 @@ class MainActivity:Activity(){
        if(client==null||!GpuRecoveryPolicy.allow(selectedMode,t.beforeSend,before,client.completedInferences))throw t
        note("GPU_PRE_DISPATCH_RECOVERY attempt=1 discarded_partial_results=1 reason="+t.message)
        ensureGpu(nt,tuning,::note,forceNew=true)
-       engine.cooperate(bm,bgr,rows.flatten(),official,gpu,selectedMode,::note)
+       engine.cooperate(bm,bgr,rows.flatten(),official,gpu,selectedMode,::note,onAnswer={index,answer->publishStreamAnswer(index,answer)})
       }
      }
      var cooperativeIndex=0;var recognizedIndex=0
