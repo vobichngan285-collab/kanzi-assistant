@@ -47,7 +47,7 @@ internal class CrashEvidence(private val context:Context){
   }.sortedBy{it.seq}
   return "GPU_STAGE_JOURNAL file="+f.name+" committed="+rows.size+" association=pid_latest_start_before_exit\n"+rows.joinToString("\n"){it.text}+"\n"
  }
- fun collect(pid:Int?,note:(String)->Unit)=synchronized(lock){
+ fun collect(pid:Int?,note:(String)->Unit){synchronized(lock){
   if(Build.VERSION.SDK_INT<30){if(pid!=null)note("GPU_EXIT_INFO unsupported_sdk");return}
   try{
    val am=context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -84,7 +84,7 @@ internal class CrashEvidence(private val context:Context){
     summary.writeText(result);note(result)
    }
   }catch(t:Exception){note("GPU_EXIT_EVIDENCE error="+t.toString())}
- }
+ }}
  fun appendTo(z:ZipOutputStream){
   synchronized(lock){
    // Retry tombstones that were not available immediately after Binder death.

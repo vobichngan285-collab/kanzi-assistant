@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/exp/bluestar-ui-camera-v021-20261129'
+    if: github.ref == 'refs/heads/exp/bluestar-camera-native-trace-v027-20261129'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
