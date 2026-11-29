@@ -325,7 +325,7 @@ class MainActivity:Activity(){
   val active=ocrStreamSerial?:return
   if(active!=serial||!id.startsWith(active.toString()+":"))return
   ocrStreamInFlight=(ocrStreamInFlight-1).coerceAtLeast(0)
-  if(id==active.toString()+":0")voiceNote("OCR首段开始朗读："+(now()-ocrStreamStartedAt)+" ms")
+  if(id==active.toString()+":0")voiceNote("OCR首段朗读完成："+(now()-ocrStreamStartedAt)+" ms")
   pumpOcrSpeechQueue()
  }
  private fun maybeFinishOcrSpeechStream(){
@@ -339,7 +339,7 @@ class MainActivity:Activity(){
  private fun finishOcrSpeechStream(task:CameraTask,text:String):Boolean{
   if(ocrStreamTaskId!=task.id||ocrStreamSerial!=serial)return false
   if(ocrStreamFailed){val auto=ocrStreamAuto;clearOcrSpeechState();if(auto)speechError();return true}
-  val tail=ocrSpeechGate?.finish(text).orEmpty()
+  val tail=ocrSpeechGate?.finish(text,false).orEmpty()
   for(part in tail)queueOcrSpeechText(part)
   ocrStreamFinished=true
   flushOcrSpeechBuffer();pumpOcrSpeechQueue();maybeFinishOcrSpeechStream()
@@ -349,6 +349,7 @@ class MainActivity:Activity(){
   if(ocrStreamSerial!=null){cameraLog("TTS_STREAM_DISCARD task=$ocrStreamTaskId");clearOcrSpeechState()}
  }
  private fun failOcrSpeechStream(code:Int){
+  if(ocrStreamFailed)return
   val auto=ocrStreamAuto;val taskId=ocrStreamTaskId
   ocrStreamFailed=true;ocrStreamQueue.clear();ocrStreamBuffer.setLength(0);ocrStreamFinished=true
   tts?.stop();cameraLog("TTS_STREAM_ERROR task=$taskId code=$code");voiceNote("OCR流式朗读失败：$code")

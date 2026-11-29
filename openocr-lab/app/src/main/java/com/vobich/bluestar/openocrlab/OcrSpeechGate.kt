@@ -19,9 +19,9 @@ internal class OcrSpeechGate(auto:Boolean,previous:String,bypass:Boolean){
   }
   return emptyList()
  }
- fun finish(finalText:String):List<String>{
-  if(released||finalText.isBlank())return emptyList()
+ fun finish(finalText:String,duplicate:Boolean):List<String>{
+  if(released)return emptyList()
   released=true;held.setLength(0)
-  return listOf(finalText)
+  return if(duplicate||finalText.isBlank())emptyList()else listOf(finalText)
  }
 }
