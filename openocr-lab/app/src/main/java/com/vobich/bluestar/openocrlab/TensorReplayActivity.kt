@@ -27,6 +27,8 @@ class TensorReplayActivity:Activity(){
  private lateinit var start:Button
  private lateinit var cancel:Button
  private lateinit var export:Button
+ private lateinit var experiment:Spinner
+ private val modes=listOf("1 独立故障张量 B","2 仅改变批次数量","3 仅改变宽度","4 原始 A→B，16算子检查","5 原始 A→B，逐算子检查")
  private val report get()=File(filesDir,"historical-tensor-replay.txt")
  private val queueTrace get()=File(filesDir,"historical-tensor-queue.txt")
  private data class Batch(val key:String,val shape:LongArray,val sha:String,val ids:IntArray,val stamp:Long)
@@ -35,17 +37,18 @@ class TensorReplayActivity:Activity(){
   super.onCreate(state)
   val bg=Color.rgb(8,27,50);val white=Color.rgb(243,248,255)
   val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;fitsSystemWindows=true;setPadding(24,24,24,24);setBackgroundColor(bg)}
-  val title=TextView(this).apply{text="历史张量重放实验 v0.2.14";textSize=23f;setTextColor(white)};root.addView(title)
+  val title=TextView(this).apply{text="历史张量重放实验 v0.2.15";textSize=23f;setTextColor(white)};root.addView(title)
   fun button(label:String,action:()->Unit)=Button(this).apply{text=label;isAllCaps=false;setOnClickListener{action()};root.addView(this)}
+  experiment=Spinner(this).apply{adapter=ArrayAdapter(this@TensorReplayActivity,android.R.layout.simple_spinner_dropdown_item,modes);setSelection(getPreferences(MODE_PRIVATE).getInt("mode",0).coerceIn(0,modes.lastIndex));root.addView(this)}
   start=button("选择历史诊断 ZIP 并开始"){
    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},41)
   }
   cancel=button("停止实验"){cancelled.set(true);status.text="将在当前推理返回后停止"}
   export=button("导出重放结果 TXT"){
-   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Tensor_Replay_0.2.14.txt")},42)
+   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Tensor_Replay_0.2.15.txt")},42)
   }
   cancel.isEnabled=false;export.isEnabled=report.isFile
-  status=TextView(this).apply{textSize=16f;setTextColor(white);text=if(report.isFile)"已有重放记录，可直接导出。再次运行会覆盖旧记录。" else "选择 v0.2.10 完整诊断 ZIP。优先寻找历史全空白或无效 GPU 输出。实验不修改正常识别。"}
+  status=TextView(this).apply{textSize=16f;setTextColor(white);text=if(report.isFile)"已有重放记录，可直接导出。再次运行将追加记录。" else "选择 v0.2.10 完整诊断 ZIP。优先寻找历史全空白或无效 GPU 输出。实验不修改正常识别。"}
   root.addView(ScrollView(this).apply{addView(status)},LinearLayout.LayoutParams(-1,0,1f))
   setContentView(root)
  }
@@ -55,25 +58,28 @@ class TensorReplayActivity:Activity(){
   val uri=data?.data?:return
   if(req==42){try{contentResolver.openOutputStream(uri)?.use{out->report.inputStream().use{it.copyTo(out)};if(queueTrace.isFile){out.write("\nQUEUE_TRACE_BEGIN\n".toByteArray());queueTrace.inputStream().use{it.copyTo(out)};out.write("\nQUEUE_TRACE_END\n".toByteArray())}}?:error("无法打开导出文件");Toast.makeText(this,"已导出",Toast.LENGTH_SHORT).show()}catch(t:Exception){status.text=t.toString()};return}
   if(req!=41||!running.compareAndSet(false,true))return
-  cancelled.set(false);start.isEnabled=false;cancel.isEnabled=true;export.isEnabled=false;status.text="正在读取 ZIP"
+  val mode=experiment.selectedItemPosition.coerceIn(0,modes.lastIndex)
+  getPreferences(MODE_PRIVATE).edit().putInt("mode",mode).apply()
+  cancelled.set(false);start.isEnabled=false;experiment.isEnabled=false;cancel.isEnabled=true;export.isEnabled=false;status.text="正在读取 ZIP"
   worker.execute{
    val dir=File(cacheDir,"replay-"+SystemClock.elapsedRealtimeNanos()).apply{mkdirs()}
    var fatalIO=false
    try{
-    if(queueTrace.exists())check(queueTrace.delete()){"cannot clear old queue trace"}
-    report.writeText("REPLAY_BEGIN version=0.2.14 precision=NONE_LOW cpu_threads=6 isolated_process=1 sequential_cpu_gpu=1 pre_read_finish=1 transfer_guard=1\n")
+    val marker="mode="+mode+" label="+modes[mode]+" pid="+android.os.Process.myPid()+" start_ns="+SystemClock.elapsedRealtimeNanos()
+    report.appendText("\nREPLAY_BEGIN version=0.2.15 precision=NONE_LOW cpu_threads=6 isolated_process=1 sequential_cpu_gpu=1 pre_read_finish=1 transfer_guard=1 "+marker+"\n")
+    queueTrace.appendText("\nTRIAL_QUEUE_BEGIN "+marker+"\n")
     val zip=File(dir,"archive.zip")
     contentResolver.openInputStream(uri)?.use{src->zip.outputStream().use{dst->
      val b=ByteArray(65536);var total=0L
      while(true){check(!cancelled.get()){"cancelled"};val n=src.read(b);if(n<0)break;total+=n;require(total<=1100L*1024*1024){"ZIP exceeds 1100 MiB"};dst.write(b,0,n)}
     }}?:error("无法读取 ZIP")
-    replay(zip,dir)
+    replay(zip,dir,mode)
     line("REPLAY_END completed=1")
    }catch(t:Throwable){fatalIO=t.toString().contains("GPU_FATAL_IO");line("REPLAY_END completed=0 error="+t);if(fatalIO)line("REPLAY_FATAL_IO controlled_process_exit=1 output_rejected=1 poisoned_session_not_destroyed=1")}
    finally{
     dir.deleteRecursively();running.set(false)
     if(fatalIO)android.os.Process.killProcess(android.os.Process.myPid())
-    else runOnUiThread{if(!isDestroyed){start.isEnabled=true;cancel.isEnabled=false;export.isEnabled=report.isFile;status.append("\n实验结束，请导出 TXT。")}}
+    else runOnUiThread{if(!isDestroyed){start.isEnabled=true;experiment.isEnabled=true;cancel.isEnabled=false;export.isEnabled=report.isFile;status.append("\n本组结束，请切换下一组或导出 TXT。")}}
    }
   }
  }
@@ -132,13 +138,7 @@ class TensorReplayActivity:Activity(){
   val matches=if(a.rows==b.rows&&a.steps==b.steps)a.ids.indices.count{a.ids[it]==b.ids[it]}else -1
   return "ids_equal="+equal+" matched_steps="+matches+"/"+b.ids.size+" text_equal="+(texts(a,chars)==texts(b,chars))
  }
- private fun gpu(e:NativeMnn,z:ZipFile,b:Batch):Compact{
-  check(!cancelled.get()){"cancelled"}
-  val raw=try{e.infer(load(z,b),b.shape)}catch(t:Exception){line("GPU_REPLAY_FAILURE key="+b.key+" shape="+b.shape.contentToString()+" "+t);throw t};val s=e.shape()
-  require(s.size==3&&s[0].toLong()==b.shape[0]&&s[2]==2)
-  return compact(raw,s[0],s[1])
- }
- private fun replay(zip:File,dir:File){
+ private fun replay(zip:File,dir:File,mode:Int){
   ZipFile(zip).use{z->
    val batches=mutableListOf<Batch>()
    val entries=z.entries()
@@ -179,11 +179,11 @@ class TensorReplayActivity:Activity(){
    val model=assets.open("rep.onnx").use{it.readBytes()}
    val opts=OrtSession.SessionOptions()
    val cpu=try{opts.setIntraOpNumThreads(6);env.createSession(model,opts)}finally{opts.close()}
-   fun cpuReference(session:OrtSession,batch:Batch):Compact =
-    OnnxTensor.createTensor(env,load(z,batch),batch.shape).use{input->
+   fun cpuReference(session:OrtSession,inputData:FloatBuffer,shape:LongArray):Compact =
+    OnnxTensor.createTensor(env,inputData,shape).use{input->
      session.run(mapOf(session.inputNames.single() to input)).use{result->
       val t=result[0] as OnnxTensor;val s=t.info.shape
-      require(s.size==3&&s[0]==batch.shape[0]&&s[2]==chars.size.toLong())
+      require(s.size==3&&s[0]==shape[0]&&s[2]==chars.size.toLong())
       val f=t.floatBuffer.apply{rewind()};val rows=s[0].toInt();val steps=s[1].toInt()
       var blanks=0
       val ids=IntArray(rows*steps){
@@ -194,40 +194,50 @@ class TensorReplayActivity:Activity(){
       Compact(ids,steps,rows,0,blanks)
      }
     }
-   val prefixRef=mutableMapOf<String,Compact>()
-   val ref=cpu.use{session->
-    val result=cpuReference(session,b)
-    for(p in batches.filter{it.stamp<b.stamp}.takeLast(20).take(2)){
-     val c=cpuReference(session,p);prefixRef[p.key]=c;line("CPU_PREFIX_REFERENCE "+p.key+" "+desc(c,chars))
-    }
-    result
+   // Exact A/B from the captured reproducible sequence. No other archive may silently substitute.
+   val prior=batches.filter{it.stamp<b.stamp}.takeLast(20)
+   val failure=prior.firstOrNull()?:error("missing first archived prefix")
+   require(b.sha=="426211590e48b47a883789c508a73566fa87a043f32933218748b7cda8e55629"&&b.shape.contentEquals(longArrayOf(6,3,48,329))){"use original Diagnostics (10).zip"}
+   require(failure.key=="runs/2fb86170-3c71-4f4d-aaca-556ff56a5883/gpu_batch_0_212078068878399"&&failure.shape.contentEquals(longArrayOf(1,3,48,320))){"missing exact failing prefix B"}
+   val aData=load(z,b);val bData=load(z,failure)
+   // Keep B's pixels; pad 9 right columns with normalized zero for batch-only, or replicate its row for width-only.
+   val targetShape=when(mode){1->longArrayOf(1,3,48,329);2->longArrayOf(6,3,48,320);else->failure.shape.copyOf()}
+   val targetData=if(mode==1||mode==2){
+    val dst=ByteBuffer.allocateDirect(targetShape.fold(4L){a,v->a*v}.toInt()).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    val w=targetShape[3].toInt()
+    for(r in 0 until targetShape[0].toInt())for(c in 0 until 3)for(y in 0 until 48)for(x in 0 until w)
+     dst.put(((r*3+c)*48+y)*w+x,if(x<320)bData.get((c*48+y)*320+x)else 0f)
+    dst.rewind();dst
+   }else bData
+   val refs=cpu.use{session->
+    val a=cpuReference(session,aData.duplicate().apply{rewind()},b.shape)
+    val target=cpuReference(session,targetData.duplicate().apply{rewind()},targetShape)
+    a to target
    }
-   line("CPU_REFERENCE "+desc(ref,chars))
-   if(old!=null)line("CPU_VS_ARCHIVED "+compare(old,ref,chars))
+   line("CPU_REFERENCE_A "+desc(refs.first,chars))
+   line("CPU_REFERENCE_TEST "+desc(refs.second,chars))
+   line("TRIAL_PLAN mode="+mode+" A_shape="+b.shape.contentToString()+" test_shape="+targetShape.contentToString()+" B_key="+failure.key+" B_sha="+failure.sha+" synthetic="+(if(mode==1||mode==2)1 else 0)+" repack="+when(mode){1->"B_zero_pad_right_9";2->"B_replicate_6";else->"none"})
    val m=File(dir,"rep.mnn");assets.open("rep-compact.mnn").use{src->m.outputStream().use{src.copyTo(it)}}
    val cache=File(dir,"replay.cache")
    val journal=File(filesDir,"replay-stage-"+android.os.Process.myPid()+"-"+SystemClock.elapsedRealtimeNanos()+".bin")
-   val prior=batches.filter{it.stamp<b.stamp}.takeLast(20)
-   val alternate=prior.lastOrNull{!it.shape.contentEquals(b.shape)}?:batches.firstOrNull{it.key!=b.key&&!it.shape.contentEquals(b.shape)}
-   line("REPLAY_SEQUENCE preceding_gpu_batches="+prior.size+" same_run="+prior.count{it.key.substringBeforeLast('/')==b.key.substringBeforeLast('/')}+" alternate="+(alternate?.key?:"none")+" ordering=recorded_monotonic_timestamp")
-   fun open()=NativeMnn(m.absolutePath,3,6,cache.absolutePath,GpuTuning.NONE_LOW,journal.absolutePath)
-   // Fresh baseline, repeated identical input, then archived prefix and actual shape transitions.
-   open().use{e->
-    line("FRESH_OPEN "+e.details())
-    val first=gpu(e,z,b);line("FRESH_TARGET "+desc(first,chars)+" "+compare(first,ref,chars)+" "+e.details())
-    repeat(5){i->val c=gpu(e,z,b);line("CYCLE_SAME "+(i+1)+" "+desc(c,chars)+" "+compare(c,ref,chars)+" "+e.details())}
-    for(p in prior){line("PREFIX_BEGIN "+p.key+" shape="+p.shape.contentToString());val c=gpu(e,z,p);line("PREFIX_END "+p.key+" "+desc(c,chars)+" "+(prefixRef[p.key]?.let{compare(c,it,chars)}?:"cpu_reference=not_measured")+" "+e.details())}
-    val after=gpu(e,z,b);line("CYCLE_AFTER_PREFIX "+desc(after,chars)+" "+compare(after,ref,chars)+" "+e.details())
-    if(alternate!=null)repeat(10){i->
-     line("CYCLE_ABA_BEGIN "+(i+1)+" alternate="+alternate.key+" shape="+alternate.shape.contentToString())
-     gpu(e,z,alternate)
-     val c=gpu(e,z,b);line("CYCLE_ABA "+(i+1)+" "+desc(c,chars)+" "+compare(c,ref,chars)+" "+e.details())
-    }else line("CYCLE_ABA_SKIPPED no_archived_different_shape")
+   val every=when(mode){3->16;4->1;else->0}
+   fun run(e:NativeMnn,label:String,data:FloatBuffer,shape:LongArray,ref:Compact){
+    check(!cancelled.get()){"cancelled"}
+    line("TRIAL_INFER_BEGIN label="+label+" shape="+shape.contentToString()+" segments="+(if(label=="TEST")every else 0))
+    e.replaySegments(if(label=="TEST")every else 0)
+    val raw=try{e.infer(data.duplicate().apply{rewind()},shape)}catch(t:Exception){line("TRIAL_GPU_FAILURE label="+label+" "+t);throw t}
+    val s=e.shape();require(s.size==3&&s[0].toLong()==shape[0]&&s[2]==2)
+    val c=compact(raw,s[0],s[1])
+    line("TRIAL_INFER_END label="+label+" "+desc(c,chars)+" "+compare(c,ref,chars)+" "+e.details())
+    e.replaySegments(0)
    }
-   // New interpreter with same isolated persistent cache, then empty cache.
-   open().use{e->val c=gpu(e,z,b);line("FRESH_SAME_CACHE "+desc(c,chars)+" "+compare(c,ref,chars)+" "+e.details())}
-   require(!cache.exists()||cache.delete())
-   open().use{e->val c=gpu(e,z,b);line("FRESH_EMPTY_CACHE "+desc(c,chars)+" "+compare(c,ref,chars)+" "+e.details())}
+   NativeMnn(m.absolutePath,3,6,cache.absolutePath,GpuTuning.NONE_LOW,journal.absolutePath).use{e->
+    line("FRESH_OPEN "+e.details())
+    if(mode!=0)repeat(6){i->run(e,"A_"+(i+1),aData,b.shape,refs.first)}
+    run(e,"TEST",targetData,targetShape,refs.second)
+   }
+   line("TRIAL_COMPLETE mode="+mode+" segments="+every)
+
   }
  }
  override fun onDestroy(){cancelled.set(true);worker.shutdown();super.onDestroy()}

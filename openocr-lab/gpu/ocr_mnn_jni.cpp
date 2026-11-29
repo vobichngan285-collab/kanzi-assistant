@@ -28,7 +28,14 @@ static StageRecord* journal=nullptr;
 static uint32_t journalSeq=0,journalBatch=0,journalDims[4]={};
 extern "C" void ocr_queue_set_path(const char*);
 extern "C" void ocr_queue_read_sync(int);
+extern "C" void ocr_segment_begin(int);
+extern "C" int ocr_segment_status();
+extern "C" int ocr_segment_checkpoint(const char*,int);
+extern "C" void ocr_segment_end();
+static thread_local int requestedSegments=0;
+struct SegmentScope {explicit SegmentScope(int n){ocr_segment_begin(n);}~SegmentScope(){ocr_segment_end();}};
 static thread_local bool replaySync=false;
+extern "C" JNIEXPORT void JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_setReplaySegments(JNIEnv*,jobject,jint n){requestedSegments=(replaySync&&n>0&&n<=64)?n:0;}
 struct ScopedReadSync { explicit ScopedReadSync(bool enable){ocr_queue_read_sync(enable?1:0);} ~ScopedReadSync(){ocr_queue_read_sync(0);} };
 extern "C" void ocr_queue_trace(const char*,const char*,const void*,const void*,long long,int);
 static void stage(uint32_t code){
@@ -85,6 +92,11 @@ struct State{
  ~State(){if(net){if(session)net->releaseSession(session);MNN::Interpreter::destroy(net);}}
 };
 static void check(bool b,const char* s){if(!b)throw std::runtime_error(s);}
+static void guardSegment(State* s,const char* phase){
+ int rc=ocr_segment_status();if(!rc)return;
+ s->poisoned=true;stage(32);
+ throw std::runtime_error(std::string("GPU_FATAL_IO segment_phase=")+phase+" segment_rc="+std::to_string(rc)+" output_rejected=1 session_poisoned=1");
+}
 static void guardIO(State* s,const char* phase){
  if(s->requested!=3)return;
  const std::string io=ocr_io_get();
@@ -220,17 +232,20 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_Nat
   stage(14);MNN::Tensor host(in,MNN::Tensor::CAFFE);
   check(host.host<float>()&&host.elementSize()==count,"input host shape");
   std::memcpy(host.host<float>(),data,count*sizeof(float));
+  SegmentScope segment(replaySync&&s->requested==3?requestedSegments:0);
   stage(15);bool uploaded=in->copyFromHostTensor(&host);guardIO(s,"upload");check(uploaded,"input copy failed");stage(16);
+  ocr_segment_checkpoint("after_upload",1);guardSegment(s,"after_upload");
   double upload=ms(t);t=Clock::now();
   ocr_trace_reset();
   stage(17);auto code=s->net->runSession(s->session);stage(18);
-  double execute=ms(t);guardIO(s,"run_session");check(code==MNN::NO_ERROR,"runSession failed");
+  double execute=ms(t);guardSegment(s,"pipeline");guardIO(s,"run_session");check(code==MNN::NO_ERROR,"runSession failed");
+  ocr_segment_checkpoint("after_run_before_output_conversion",1);guardSegment(s,"after_run");
   std::string trace=ocr_trace_get();
   t=Clock::now();
   auto* out=s->net->getSessionOutput(s->session,s->tuning>=2?"compact":nullptr);check(out,"missing output");
   stage(19);MNN::Tensor result(out,MNN::Tensor::CAFFE);
   ScopedReadSync readSync(replaySync&&s->requested==3);
-  stage(20);bool copied=out->copyToHostTensor(&result);guardIO(s,"compact_readback");check(copied,"output copy failed");stage(21);
+  stage(20);bool copied=out->copyToHostTensor(&result);guardIO(s,"compact_readback");guardSegment(s,"compact_readback");check(copied,"output copy failed");stage(21);
   s->output=result.shape();
   check(s->output.size()==3&&s->output[0]==shape[0]&&s->output[2]==2,"bad output rank/batch");
   auto length=result.elementSize();check(length>0&&length<=128*1024,"output too large");
@@ -246,6 +261,7 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_Nat
    for(int i=0;i<ids.elementSize();i++){int32_t id=ids.host<int32_t>()[i];if(id<0||id>=6625){std::ostringstream err;err<<"invalid int32 character index step="<<i<<" actual="<<id<<" compact_float_index="<<exact[2*i]<<" compact_score="<<exact[2*i+1];throw std::runtime_error(err.str());}exact[2*i]=static_cast<float>(id);}
    e->SetFloatArrayRegion(values,0,length,exact.data());
   }else e->SetFloatArrayRegion(values,0,length,result.host<float>());
+  ocr_segment_end();
   ocr_queue_read_sync(0); // output reads only; do not synchronize cache bookkeeping
   double download=ms(t);
   t=Clock::now();int cacheRc=-1;
