@@ -143,12 +143,20 @@ class Reader(context:Context, asset:String,threads:Int=4):AutoCloseable {
    }
   }
  }
- internal fun cooperate(source:Bitmap,bgr:Mat,boxes:List<TextLocator.Box>,official:Boolean,gpu:GpuClient?,mode:CoopMode,note:(String)->Unit):List<Answer>{
+ internal fun cooperate(source:Bitmap,bgr:Mat,boxes:List<TextLocator.Box>,official:Boolean,gpu:GpuClient?,mode:CoopMode,note:(String)->Unit,onPrefix:((List<Answer>)->Unit)?=null):List<Answer>{
   if(boxes.isEmpty())return emptyList()
   val mixed=mode.mixed
   require(mode.cpuOnly||gpu!=null)
   val began=System.nanoTime()
   val lock=Any();val results=arrayOfNulls<Answer>(boxes.size)
+  var published=0
+  // Only contiguous results can leave the two lanes. Called under the existing lock.
+  fun publish(){
+   val consumer=onPrefix?:return
+   var end=published
+   while(end<results.size&&results[end]!=null)end++
+   if(end>published){val part=(published until end).map{results[it]!!};published=end;consumer(part)}
+  }
   val groups=boxes.indices.toList().chunked(if(official)officialBatchSize else 1)
   // Compute one GPU width per page without changing the original crop or CPU batch.
   val widths=if(mode.fixedWidth)boxes.mapNotNull{box->
@@ -243,6 +251,7 @@ class Reader(context:Context, asset:String,threads:Int=4):AutoCloseable {
        finished.add("BATCH ordinal="+j.ordinal+" lane="+name+" ids="+j.ids+" shape="+j.shape.contentToString()+" prep_ms="+j.prepMs+" start_ms="+ms(at-began)+" finish_ms="+ms(end-began)+" host_ms="+ms(end-at)+" "+details)
       }
      }
+     synchronized(lock){if(!aborted.get())publish()}
      job=take()
     }
    }catch(t:Throwable){aborted.set(true);throw t}
