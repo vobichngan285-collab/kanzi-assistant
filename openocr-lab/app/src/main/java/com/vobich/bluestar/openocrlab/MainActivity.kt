@@ -60,17 +60,21 @@ class MainActivity:Activity(){
  private lateinit var modeButton:Button
  private lateinit var previewButton:Button
  private var previewOn=true
+ private var fastRead=false
+ private lateinit var fastButton:Button
+ private val fastGate=FastReadGate()
+ private var fastForce=false
  private var permissionAsked=false
  private var inferenceActive=false
  private var previousAutoText=""
  private var autoSpeech:Long?=null
  private var albumUri:android.net.Uri?=null
  private var captureFeedback:CaptureFeedback?=null
- private data class CameraTask(val id:Long,val auto:Boolean,val bypass:Boolean,val origin:Long)
+ private data class CameraTask(val id:Long,val auto:Boolean,val bypass:Boolean,val origin:Long,val fast:Boolean=false)
  private data class Input(val task:CameraTask,val decode:()->Bitmap)
  private var currentTask:CameraTask?=null
  private var latestInput:Input?=null
- private data class LocalStream(val serial:Int,val origin:Long,val queue:java.util.ArrayDeque<String> = java.util.ArrayDeque(),val pending:MutableSet<String> = mutableSetOf(),var next:Int=0,var finished:Boolean=false,var failed:Boolean=false,val autoTask:Long?=null,var autoFirstStart:Long=-1L,var autoLastDone:Long=-1L,var autoChars:Int=0)
+ private data class LocalStream(val serial:Int,val origin:Long,val queue:java.util.ArrayDeque<String> = java.util.ArrayDeque(),val pending:MutableSet<String> = mutableSetOf(),var next:Int=0,var finished:Boolean=false,var failed:Boolean=false,val autoTask:Long?=null,var autoFirstStart:Long=-1L,var autoLastDone:Long=-1L,var autoChars:Int=0,val fastSpeech:Boolean=false)
  private var localStream:LocalStream?=null
  private fun now()=SystemClock.elapsedRealtime()
  private fun cameraLog(s:String){runCatching{history.append("CAMERA "+s)}}
@@ -92,6 +96,11 @@ class MainActivity:Activity(){
   middle.addView(texture,FrameLayout.LayoutParams(-1,-1))
   cameraText=TextView(this).apply{setBackgroundColor(Color.BLACK);setTextColor(Color.WHITE);textSize=27f;setPadding(dp(16),dp(16),dp(16),dp(16));gravity=Gravity.TOP;visibility=View.GONE;setOnClickListener{clickCamera()}}
   middle.addView(cameraText,FrameLayout.LayoutParams(-1,-1))
+  fastButton=button("快读 关"){changeMode(true,!fastRead)}.apply{
+   textSize=21f;setAutoSizeTextTypeUniformWithConfiguration(18,22,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+   contentDescription="快速阅读，关闭"
+  }
+  middle.addView(fastButton,FrameLayout.LayoutParams(dp(116),dp(54),Gravity.TOP or Gravity.LEFT).apply{leftMargin=dp(16);topMargin=dp(18)})
   texture.setOnClickListener{clickCamera()};middle.setOnClickListener{clickCamera()}
   root.addView(middle,LinearLayout.LayoutParams(-1,0,1f))
   val controls=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;isBaselineAligned=false;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(6),dp(8),dp(6));background=android.graphics.drawable.GradientDrawable().apply{setColor(blue);cornerRadius=dp(25).toFloat()}}
@@ -113,7 +122,7 @@ class MainActivity:Activity(){
     cameraText.text=error;Toast.makeText(this,error,Toast.LENGTH_LONG).show()
     if(id!=null&&gate.automatic)scheduleAuto(OcrPreferences.interval(this))
    }
-  },::cameraLog)
+  },::cameraLog,::onFastFrame)
   captureFeedback=CaptureFeedback(this)
  }
  private fun applyOcrSettings(){
@@ -127,19 +136,46 @@ class MainActivity:Activity(){
   cameraLog("CANCEL task="+gate.generation)
   latestInput=null;currentTask=null;autoSpeech=null;phone?.cancelPending()
   cloudRequest?.cancel();cloudRequest=null;stopSpeech()
+  fastGate.reset();fastForce=false
  }
- private fun changeMode(auto:Boolean){
+ private fun changeMode(auto:Boolean,quick:Boolean=false){
   if(!gate.active)return
   invalidateCamera();gate.mode(auto);previousAutoText=""
+  fastRead=auto&&quick
+  updateFastButton()
   modeButton.text=if(auto)"自动" else "手动"
-  phone?.mode(auto)
-  if(auto)requestCamera(false)
+  phone?.mode(auto,fastRead)
+  if(auto&&!fastRead)requestCamera(false)
+ }
+ private fun updateFastButton(){
+  fastButton.text=if(fastRead)"快读 开" else "快读 关"
+  fastButton.contentDescription=if(fastRead)"快速阅读，开启" else "快速阅读，关闭"
+  fastButton.background=android.graphics.drawable.GradientDrawable().apply{
+   setColor(if(fastRead)Color.rgb(23,107,172) else Color.rgb(42,80,115));cornerRadius=dp(18).toFloat()
+  }
+ }
+ private fun onFastFrame(image:android.media.Image):Long?{
+  if(!fastRead||!gate.active||!gate.automatic||inferenceActive)return null
+  val at=now()
+  val y=image.planes[0]
+  val buf=y.buffer
+  val base=buf.position()
+  val choice=OcrPreferences.index(this,"fast_clarity",2,5)
+  if(!fastGate.accept(image.width,image.height,at,choice,fastForce){x,row->
+   buf.get(base+row*y.rowStride+x*y.pixelStride).toInt() and 255
+  })return null
+  val id=gate.next()
+  val task=CameraTask(id,true,fastForce,at,true)
+  fastForce=false;currentTask=task
+  cameraLog("FAST_TASK task=$id level="+(choice+1))
+  return id
  }
  private fun clickCamera(){
   if(!gate.active)return
   if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
    requestPermissions(arrayOf(Manifest.permission.CAMERA),21);return
   }
+  if(fastRead&&gate.automatic){fastForce=true;return}
   if(!gate.automatic){
    captureFeedback?.signalCapture()
   }
@@ -153,7 +189,7 @@ class MainActivity:Activity(){
   phone?.start(gate.automatic);phone?.request(id)
  }
  private fun scheduleAuto(delay:Long){
-  if(!cameraMode||!gate.active||!gate.automatic)return
+  if(!cameraMode||!gate.active||!gate.automatic||fastRead)return
   val id=gate.generation
   ui.postDelayed({if(gate.accepts(id)&&gate.automatic)requestCamera(false)},delay)
  }
@@ -190,6 +226,7 @@ class MainActivity:Activity(){
   source?.recycle();source=null;inferenceActive=false;busy(false)
   if(isDestroyed)return
   if(!gate.accepts(task.id)){cameraLog("OCR_DISCARD task="+task.id);pump();return}
+  if(task.fast){finishFast(task,original,error);return}
   if(error!=null){
    if(localStream!=null)stopSpeech()
    cameraText.text=error;Toast.makeText(this,error,Toast.LENGTH_LONG).show()
@@ -206,17 +243,28 @@ class MainActivity:Activity(){
   }else if(OcrCloudPanel.enabled(this))startCloud(text,task.origin,currentRun)
   else if(!streamed)speak(text,task.origin)
  }
+ private fun finishFast(task:CameraTask,original:String?,error:String?){
+  if(!fastRead||!gate.automatic)return
+  if(error!=null){cameraLog("FAST_OCR_ERROR task="+task.id+" "+error);return}
+  val text=original.orEmpty()
+  if(text.isBlank()||filterSpeech(text).isBlank())return
+  cameraText.text=text;lastText=text
+  OcrPreferences.prefs(this).edit().putString("last_original",text).apply()
+  if(!task.bypass&&FastTextRepeat.same(previousAutoText,text)){cameraLog("FAST_DUPLICATE task="+task.id);return}
+  previousAutoText=text;autoSpeech=task.id;speechRun=currentRun
+  startAutoSpeech(task,text)
+ }
  private fun startAutoSpeech(task:CameraTask,text:String){
   val chunks=AutoSpeechParts.split(filterSpeech(text),TextToSpeech.getMaxSpeechInputLength())
   if(chunks.isEmpty()){speechFinished();return}
   stopSpeech()
-  val state=LocalStream(serial,task.origin,autoTask=task.id,autoChars=chunks.sumOf{it.count{c->c.isLetterOrDigit()}})
+  val state=LocalStream(serial,task.origin,autoTask=task.id,autoChars=chunks.sumOf{it.count{c->c.isLetterOrDigit()}},fastSpeech=task.fast)
   state.queue.addAll(chunks);state.finished=true;localStream=state;lastIndex=-1
   voiceNote("自动分段朗读：段数="+chunks.size+" 字符="+state.autoChars)
   pumpLocal(state)
  }
  private fun failAutoSpeech(state:LocalStream){
-  if(state.autoTask!=null&&gate.accepts(state.autoTask)&&gate.automatic){
+  if(state.autoTask!=null&&gate.automatic&&gate.active&&(if(state.fastSpeech)fastRead else gate.accepts(state.autoTask))){
    voiceNote("自动朗读异常，已停止自动扫描")
    changeMode(false)
    Toast.makeText(this,"语音引擎朗读异常，请检查语音设置后重新开启自动模式",Toast.LENGTH_LONG).show()
@@ -224,6 +272,7 @@ class MainActivity:Activity(){
  }
  private fun speechFinished(){
   val id=autoSpeech?:return
+  if(fastRead&&gate.automatic){autoSpeech=null;return}
   if(gate.accepts(id)&&gate.automatic){autoSpeech=null;scheduleAuto(0)}
  }
  private fun speechError(){
@@ -232,7 +281,7 @@ class MainActivity:Activity(){
   if(gate.accepts(id)&&gate.automatic)scheduleAuto(OcrPreferences.interval(this))
  }
  private fun openAlbum(){
-  invalidateCamera();gate.mode(false);modeButton.text="手动";phone?.mode(false)
+  invalidateCamera();gate.mode(false);fastRead=false;updateFastButton();modeButton.text="手动";phone?.mode(false)
   startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},19)
  }
  private fun processAlbum(){
@@ -342,7 +391,7 @@ class MainActivity:Activity(){
  }
  private fun pumpLocal(state:LocalStream){
   if(localStream!==state||state.serial!=serial||state.failed)return
-  if(state.autoTask!=null&&(!gate.accepts(state.autoTask)||!gate.automatic))return
+  if(state.autoTask!=null&&(!gate.active||!gate.automatic||(if(state.fastSpeech)!fastRead else !gate.accepts(state.autoTask))))return
   if(ttsFailed){failLocal(state,TextToSpeech.ERROR);return}
   if(!ttsReady)return
   val engine=tts?:return
@@ -385,7 +434,7 @@ class MainActivity:Activity(){
   history=ExperimentHistory(this)
   if(Build.VERSION.SDK_INT>=30)box.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(t:String)=TextView(this).apply{text=t;textSize=18f;box.addView(this)}
-  label("蓝星 OCR v0.2.23 · 运行诊断")
+  label("蓝星 OCR v0.2.24 · 运行诊断")
   choose=Button(this).apply{text="选择相册原图";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},9)}}
   preview=ImageView(this).apply{adjustViewBounds=true;maxHeight=650;box.addView(this)}
   dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);box.addView(this)}
@@ -491,11 +540,11 @@ class MainActivity:Activity(){
   val backendName=listOf("ORT_CPU","CPU_GPU","GPU_ONLY","ORT_CPU_FIXED","GPU_EXACT","GPU_TAIL_FIXED","CPU_GPU_EXACT","GPU_TAIL_FIRST")[selected]
   val coopMode=when(selected){1->CoopMode.MIXED_FIXED;2->CoopMode.GPU_FIXED;3->CoopMode.CPU_FIXED;4->CoopMode.GPU_EXACT;5->CoopMode.GPU_TAIL_FIXED;6->CoopMode.MIXED_EXACT;7->CoopMode.GPU_TAIL_FIRST;else->null}
   val needsGpu=coopMode!=null&&!coopMode.cpuOnly
-  val runId=UUID.randomUUID().toString();currentRun=runId;speechRun=""
+  val runId=UUID.randomUUID().toString();currentRun=runId;if(task?.fast!=true)speechRun=""
   val sample=sampleId
   val header="BEGIN run=$runId sample_sha256=$sample backend=$backendName mode=$name source=${bm.width}x${bm.height} db=$longSide cpu_threads=$nt device=${Build.MODEL} sdk=${Build.VERSION.SDK_INT} time_ms=${System.currentTimeMillis()} db_cache=forced_miss gpu_tuning=${if(needsGpu)tuning.name else "NA"} thermal_start="+(if(Build.VERSION.SDK_INT>=29)(getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus else -1)
   try{history.append(header.replaceFirst("BEGIN","START"))}catch(t:Throwable){status.text="无法保存诊断："+t.message;if(task!=null)cameraFinished(task,null,status.text.toString());return}
-  stopSpeech();lastText="";raw.text="";cloudResult.text="";replay.isEnabled=false;testStart=clicked
+  if(task?.fast!=true)stopSpeech();lastText="";raw.text="";cloudResult.text="";replay.isEnabled=false;testStart=clicked
   val wantsCloud=(task==null||!task.auto)&&OcrCloudPanel.enabled(this)
   val stream=if(!wantsCloud&&task?.auto!=true)LocalStream(serial,clicked).also{localStream=it;lastIndex=-1;speechRun=runId}else null
   fun finishLocal(){if(stream!=null&&localStream===stream){stream.finished=true;pumpLocal(stream)}}
@@ -648,7 +697,7 @@ class MainActivity:Activity(){
     note("RAW_TEXT_BEGIN\n"+original+"\nRAW_TEXT_END\nEND run=$runId success=1")
     history.append(details.toString())
     runOnUiThread{if(!isDestroyed){
-     if(task!=null){if(gate.accepts(task.id)){speechRun=runId;finishLocal()};cameraFinished(task,original,streamed=stream!=null);return@runOnUiThread}
+     if(task!=null){if(gate.accepts(task.id)&&!task.fast){speechRun=runId;finishLocal()};cameraFinished(task,original,streamed=stream!=null);return@runOnUiThread}
      output.text=details.toString();raw.text=original;lastText=original;OcrPreferences.prefs(this).edit().putString("last_original",original).apply();replay.isEnabled=original.isNotBlank();speechRun=runId;if(OcrCloudPanel.enabled(this)&&original.isNotBlank()){startCloud(original,clicked,runId)}else{if(stream!=null)finishLocal()else speak(original,clicked);status.text="识别完成 · 历史日志 "+history.size()+" bytes";busy(false)}
     }}
    }catch(t:Throwable){
