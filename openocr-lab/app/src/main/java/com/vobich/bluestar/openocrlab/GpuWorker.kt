@@ -83,6 +83,7 @@ class GpuWorker:Service(){
         var diagnostic=""
         val nativeAt=SystemClock.elapsedRealtime()
         val out=try{e.infer(input,shape)}catch(t:Exception){
+         if(t.toString().contains("GPU_FATAL_IO"))throw t
          if(!diagnosed){diagnosed=true;diagnostic=diagnose(e,bytes,shape,prior,t.toString())}
          throw IllegalStateException(t.toString()+"\n"+diagnostic,t)
         }
@@ -140,6 +141,10 @@ class GpuWorker:Service(){
    }catch(t:Throwable){b.putString("error",t.toString())}
    reply.data=b
    runCatching{m.replyTo.send(reply)}
+   if(b.getString("error").orEmpty().contains("GPU_FATAL_IO")){
+    // Reject invalid results and retire the isolated process; never retry/close its poisoned native runtime.
+    android.os.Process.killProcess(android.os.Process.myPid())
+   }
    true
   }
  }

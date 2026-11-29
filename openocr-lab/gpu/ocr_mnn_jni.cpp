@@ -27,6 +27,9 @@ static_assert(sizeof(StageRecord)==64,"stage record ABI");
 static StageRecord* journal=nullptr;
 static uint32_t journalSeq=0,journalBatch=0,journalDims[4]={};
 extern "C" void ocr_queue_set_path(const char*);
+extern "C" void ocr_queue_read_sync(int);
+static thread_local bool replaySync=false;
+struct ScopedReadSync { explicit ScopedReadSync(bool enable){ocr_queue_read_sync(enable?1:0);} ~ScopedReadSync(){ocr_queue_read_sync(0);} };
 extern "C" void ocr_queue_trace(const char*,const char*,const void*,const void*,long long,int);
 static void stage(uint32_t code){
  ocr_queue_trace("jni_stage","mark",nullptr,nullptr,journalBatch,int(code));
@@ -44,7 +47,8 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_vobich_bluestar_openocrlab_Native
  const char* p=e->GetStringUTFChars(path,nullptr);if(!p)return JNI_FALSE;
  std::string journalPath(p);
  auto replay=journalPath.rfind("/replay-stage-");
- if(replay!=std::string::npos){
+ replaySync=replay!=std::string::npos;
+ if(replaySync){
   std::string queuePath=journalPath.substr(0,replay)+"/historical-tensor-queue.txt";
   ocr_queue_set_path(queuePath.c_str());
  }
@@ -74,12 +78,21 @@ struct State{
  int requested=0;
  int tuning=0;
  bool fp16=false;
+ bool poisoned=false;
  std::string indexName;
  std::string info, probe;
  MNN::BackendConfig cfg;
  ~State(){if(net){if(session)net->releaseSession(session);MNN::Interpreter::destroy(net);}}
 };
 static void check(bool b,const char* s){if(!b)throw std::runtime_error(s);}
+static void guardIO(State* s,const char* phase){
+ if(s->requested!=3)return;
+ const std::string io=ocr_io_get();
+ if(io.find("cl_io_errors=0 ")!=std::string::npos)return;
+ s->poisoned=true;
+ stage(32);
+ throw std::runtime_error(std::string("GPU_FATAL_IO phase=")+phase+" "+io+" output_rejected=1 session_poisoned=1");
+}
 // Read-only capability probe through the same process' vendor library namespace.
  // OpenCL C ABI: cl_int=int32, cl_uint=uint32, cl_device_type=cl_ulong.
  // No context/queue/kernel creation; MNN still owns the execution runtime.
@@ -186,7 +199,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn
 }
 extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_run(JNIEnv* e,jobject,jlong handle,jobject input,jlongArray dims){
  try{
-  auto s=state(handle);ocr_io_reset();ocr_kernel_reset();check(e->GetArrayLength(dims)==4,"expected rank4");
+  auto s=state(handle);check(!s->poisoned,"GPU_FATAL_IO poisoned session");ocr_io_reset();ocr_kernel_reset();check(e->GetArrayLength(dims)==4,"expected rank4");
   jlong raw[4];e->GetLongArrayRegion(dims,0,4,raw);
   std::vector<int> shape;size_t count=1;
   for(auto x:raw){check(x>0&&x<=4096,"invalid input dimension");shape.push_back((int)x);count*=x;}
@@ -197,7 +210,7 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_Nat
   auto* in=s->net->getSessionInput(s->session,nullptr);check(in,"missing input");
   auto t=Clock::now();bool resized=shape!=s->shape;
   if(resized){
-   stage(11);s->net->resizeTensor(in,shape);stage(12);s->net->resizeSession(s->session);stage(13);
+   stage(11);s->net->resizeTensor(in,shape);stage(12);s->net->resizeSession(s->session);stage(13);guardIO(s,"resize");
    int status=-1;check(s->net->getSessionInfo(s->session,MNN::Interpreter::RESIZE_STATUS,&status)&&status==0,"resize failed");
    s->shape=shape;in=s->net->getSessionInput(s->session,nullptr);
   }
@@ -207,16 +220,17 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_Nat
   stage(14);MNN::Tensor host(in,MNN::Tensor::CAFFE);
   check(host.host<float>()&&host.elementSize()==count,"input host shape");
   std::memcpy(host.host<float>(),data,count*sizeof(float));
-  stage(15);check(in->copyFromHostTensor(&host),"input copy failed");stage(16);
+  stage(15);bool uploaded=in->copyFromHostTensor(&host);guardIO(s,"upload");check(uploaded,"input copy failed");stage(16);
   double upload=ms(t);t=Clock::now();
   ocr_trace_reset();
   stage(17);auto code=s->net->runSession(s->session);stage(18);
-  double execute=ms(t);check(code==MNN::NO_ERROR,"runSession failed");
+  double execute=ms(t);guardIO(s,"run_session");check(code==MNN::NO_ERROR,"runSession failed");
   std::string trace=ocr_trace_get();
   t=Clock::now();
   auto* out=s->net->getSessionOutput(s->session,s->tuning>=2?"compact":nullptr);check(out,"missing output");
   stage(19);MNN::Tensor result(out,MNN::Tensor::CAFFE);
-  stage(20);check(out->copyToHostTensor(&result),"output copy failed");stage(21);
+  ScopedReadSync readSync(replaySync&&s->requested==3);
+  stage(20);bool copied=out->copyToHostTensor(&result);guardIO(s,"compact_readback");check(copied,"output copy failed");stage(21);
   s->output=result.shape();
   check(s->output.size()==3&&s->output[0]==shape[0]&&s->output[2]==2,"bad output rank/batch");
   auto length=result.elementSize();check(length>0&&length<=128*1024,"output too large");
@@ -227,7 +241,7 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_Nat
    auto idShape=idx->shape();
    check((idShape.size()==2||(idShape.size()==3&&idShape[2]==1))&&idShape[0]==s->output[0]&&idShape[1]==s->output[1],"integer compact index shape mismatch");
    MNN::Tensor ids(idx,MNN::Tensor::CAFFE);
-   stage(23);check(idx->copyToHostTensor(&ids)&&ids.elementSize()*2==length&&ids.host<int32_t>(),"integer compact index copy failed");stage(24);
+   stage(23);bool indexCopied=idx->copyToHostTensor(&ids);guardIO(s,"index_readback");check(indexCopied&&ids.elementSize()*2==length&&ids.host<int32_t>(),"integer compact index copy failed");stage(24);
    std::vector<float> exact(result.host<float>(),result.host<float>()+length);
    for(int i=0;i<ids.elementSize();i++){int32_t id=ids.host<int32_t>()[i];if(id<0||id>=6625){std::ostringstream err;err<<"invalid int32 character index step="<<i<<" actual="<<id<<" compact_float_index="<<exact[2*i]<<" compact_score="<<exact[2*i+1];throw std::runtime_error(err.str());}exact[2*i]=static_cast<float>(id);}
    e->SetFloatArrayRegion(values,0,length,exact.data());
@@ -253,7 +267,11 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_vobich_bluestar_openocrlab_NativeM
 extern "C" JNIEXPORT jintArray JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_outputShape(JNIEnv* e,jobject,jlong h){
  try{auto& v=state(h)->output;auto r=e->NewIntArray(v.size());if(r)e->SetIntArrayRegion(r,0,v.size(),v.data());return r;}catch(const std::exception& x){fail(e,x.what());return nullptr;}
 }
-extern "C" JNIEXPORT void JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_close(JNIEnv*,jobject,jlong h){stage(30);delete reinterpret_cast<State*>(h);stage(31);}
+extern "C" JNIEXPORT void JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_close(JNIEnv*,jobject,jlong h){
+ auto s=reinterpret_cast<State*>(h);
+ if(s&&s->poisoned){stage(33);return;} // isolated worker/replay process must exit; never destroy a poisoned runtime
+ stage(30);delete s;stage(31);
+}
 
  // Synchronous diagnostic replay, deliberately not used for normal performance.
  // Host-copy sentinel distinguishes unwritten buffers from observed NaN/Inf.

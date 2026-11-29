@@ -35,14 +35,14 @@ class TensorReplayActivity:Activity(){
   super.onCreate(state)
   val bg=Color.rgb(8,27,50);val white=Color.rgb(243,248,255)
   val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;fitsSystemWindows=true;setPadding(24,24,24,24);setBackgroundColor(bg)}
-  val title=TextView(this).apply{text="历史张量重放实验 v0.2.13";textSize=23f;setTextColor(white)};root.addView(title)
+  val title=TextView(this).apply{text="历史张量重放实验 v0.2.14";textSize=23f;setTextColor(white)};root.addView(title)
   fun button(label:String,action:()->Unit)=Button(this).apply{text=label;isAllCaps=false;setOnClickListener{action()};root.addView(this)}
   start=button("选择历史诊断 ZIP 并开始"){
    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},41)
   }
   cancel=button("停止实验"){cancelled.set(true);status.text="将在当前推理返回后停止"}
   export=button("导出重放结果 TXT"){
-   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Tensor_Replay_0.2.13.txt")},42)
+   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Tensor_Replay_0.2.14.txt")},42)
   }
   cancel.isEnabled=false;export.isEnabled=report.isFile
   status=TextView(this).apply{textSize=16f;setTextColor(white);text=if(report.isFile)"已有重放记录，可直接导出。再次运行会覆盖旧记录。" else "选择 v0.2.10 完整诊断 ZIP。优先寻找历史全空白或无效 GPU 输出。实验不修改正常识别。"}
@@ -58,9 +58,10 @@ class TensorReplayActivity:Activity(){
   cancelled.set(false);start.isEnabled=false;cancel.isEnabled=true;export.isEnabled=false;status.text="正在读取 ZIP"
   worker.execute{
    val dir=File(cacheDir,"replay-"+SystemClock.elapsedRealtimeNanos()).apply{mkdirs()}
+   var fatalIO=false
    try{
     if(queueTrace.exists())check(queueTrace.delete()){"cannot clear old queue trace"}
-    report.writeText("REPLAY_BEGIN version=0.2.13 precision=NONE_LOW cpu_threads=6 isolated_process=1 sequential_cpu_gpu=1\n")
+    report.writeText("REPLAY_BEGIN version=0.2.14 precision=NONE_LOW cpu_threads=6 isolated_process=1 sequential_cpu_gpu=1 pre_read_finish=1 transfer_guard=1\n")
     val zip=File(dir,"archive.zip")
     contentResolver.openInputStream(uri)?.use{src->zip.outputStream().use{dst->
      val b=ByteArray(65536);var total=0L
@@ -68,8 +69,12 @@ class TensorReplayActivity:Activity(){
     }}?:error("无法读取 ZIP")
     replay(zip,dir)
     line("REPLAY_END completed=1")
-   }catch(t:Throwable){line("REPLAY_END completed=0 error="+t)}
-   finally{dir.deleteRecursively();running.set(false);runOnUiThread{if(!isDestroyed){start.isEnabled=true;cancel.isEnabled=false;export.isEnabled=report.isFile;status.append("\n实验结束，请导出 TXT。")}}}
+   }catch(t:Throwable){fatalIO=t.toString().contains("GPU_FATAL_IO");line("REPLAY_END completed=0 error="+t);if(fatalIO)line("REPLAY_FATAL_IO controlled_process_exit=1 output_rejected=1 poisoned_session_not_destroyed=1")}
+   finally{
+    dir.deleteRecursively();running.set(false)
+    if(fatalIO)android.os.Process.killProcess(android.os.Process.myPid())
+    else runOnUiThread{if(!isDestroyed){start.isEnabled=true;cancel.isEnabled=false;export.isEnabled=report.isFile;status.append("\n实验结束，请导出 TXT。")}}
+   }
   }
  }
  private fun line(s:String){
@@ -129,7 +134,7 @@ class TensorReplayActivity:Activity(){
  }
  private fun gpu(e:NativeMnn,z:ZipFile,b:Batch):Compact{
   check(!cancelled.get()){"cancelled"}
-  val raw=e.infer(load(z,b),b.shape);val s=e.shape()
+  val raw=try{e.infer(load(z,b),b.shape)}catch(t:Exception){line("GPU_REPLAY_FAILURE key="+b.key+" shape="+b.shape.contentToString()+" "+t);throw t};val s=e.shape()
   require(s.size==3&&s[0].toLong()==b.shape[0]&&s[2]==2)
   return compact(raw,s[0],s[1])
  }
@@ -174,11 +179,11 @@ class TensorReplayActivity:Activity(){
    val model=assets.open("rep.onnx").use{it.readBytes()}
    val opts=OrtSession.SessionOptions()
    val cpu=try{opts.setIntraOpNumThreads(6);env.createSession(model,opts)}finally{opts.close()}
-   val ref=cpu.use{session->
-    OnnxTensor.createTensor(env,load(z,b),b.shape).use{input->
+   fun cpuReference(session:OrtSession,batch:Batch):Compact =
+    OnnxTensor.createTensor(env,load(z,batch),batch.shape).use{input->
      session.run(mapOf(session.inputNames.single() to input)).use{result->
       val t=result[0] as OnnxTensor;val s=t.info.shape
-      require(s.size==3&&s[0]==b.shape[0]&&s[2]==chars.size.toLong())
+      require(s.size==3&&s[0]==batch.shape[0]&&s[2]==chars.size.toLong())
       val f=t.floatBuffer.apply{rewind()};val rows=s[0].toInt();val steps=s[1].toInt()
       var blanks=0
       val ids=IntArray(rows*steps){
@@ -189,6 +194,13 @@ class TensorReplayActivity:Activity(){
       Compact(ids,steps,rows,0,blanks)
      }
     }
+   val prefixRef=mutableMapOf<String,Compact>()
+   val ref=cpu.use{session->
+    val result=cpuReference(session,b)
+    for(p in batches.filter{it.stamp<b.stamp}.takeLast(20).take(2)){
+     val c=cpuReference(session,p);prefixRef[p.key]=c;line("CPU_PREFIX_REFERENCE "+p.key+" "+desc(c,chars))
+    }
+    result
    }
    line("CPU_REFERENCE "+desc(ref,chars))
    if(old!=null)line("CPU_VS_ARCHIVED "+compare(old,ref,chars))
@@ -204,7 +216,7 @@ class TensorReplayActivity:Activity(){
     line("FRESH_OPEN "+e.details())
     val first=gpu(e,z,b);line("FRESH_TARGET "+desc(first,chars)+" "+compare(first,ref,chars)+" "+e.details())
     repeat(5){i->val c=gpu(e,z,b);line("CYCLE_SAME "+(i+1)+" "+desc(c,chars)+" "+compare(c,ref,chars)+" "+e.details())}
-    for(p in prior){line("PREFIX_BEGIN "+p.key+" shape="+p.shape.contentToString());val c=gpu(e,z,p);line("PREFIX_END "+p.key+" "+desc(c,chars)+" "+e.details())}
+    for(p in prior){line("PREFIX_BEGIN "+p.key+" shape="+p.shape.contentToString());val c=gpu(e,z,p);line("PREFIX_END "+p.key+" "+desc(c,chars)+" "+(prefixRef[p.key]?.let{compare(c,it,chars)}?:"cpu_reference=not_measured")+" "+e.details())}
     val after=gpu(e,z,b);line("CYCLE_AFTER_PREFIX "+desc(after,chars)+" "+compare(after,ref,chars)+" "+e.details())
     if(alternate!=null)repeat(10){i->
      line("CYCLE_ABA_BEGIN "+(i+1)+" alternate="+alternate.key+" shape="+alternate.shape.contentToString())
