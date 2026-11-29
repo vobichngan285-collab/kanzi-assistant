@@ -1,29 +1,45 @@
 package com.vobich.bluestar.openocrlab
 
-/** Archived RealtimeSpeechGuard overlap strategy, with the current numeric-change protection. */
+import java.text.Normalizer
+import java.util.Locale
+
+/** Fast reading only. Multiset bigram overlap relative to the shorter text.
+ * OCR noise, dropped rows and punctuation do not restart long passages.
+ * For short labels, preserve actual changes in numbers/prices.
+ */
 internal object FastTextRepeat {
- private val numbers=Regex("[\\p{Sc}]?\\d+(?:[.,．，]\\d+)*%?")
+ const val DEFAULT_PERCENT=65
+ private val numbers=Regex("[\\p{Sc}]?[+-]?\\d+(?:[.,]\\d+)*%?")
  private val hanDigits="零〇一二三四五六七八九十百千万亿两"
+ data class Decision(val repeat:Boolean,val percent:Int,val reason:String)
+ private fun canonical(s:String)=Normalizer.normalize(s,Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+ private fun norm(s:String)=s.filter{it.isLetterOrDigit()}
  private fun num(s:String)=numbers.findAll(s).map{it.value}.toList()
- private fun norm(s:String)=s.lowercase(java.util.Locale.ROOT).filterNot{it.isWhitespace()}
- fun same(a:String,b:String):Boolean{
-  val x=norm(a);val y=norm(b)
-  if(x.isEmpty()||y.isEmpty())return false
-  if(x==y)return true
-  if(num(x)!=num(y)||x.filter{it in hanDigits}!=y.filter{it in hanDigits})return false
-  if(AutoTextRepeat.same(x,y))return true
+ fun same(a:String,b:String,threshold:Int=DEFAULT_PERCENT)=decide(a,b,threshold).repeat
+ fun decide(a:String,b:String,threshold:Int=DEFAULT_PERCENT):Decision{
+  val aa=canonical(a);val bb=canonical(b)
+  val x=norm(aa);val y=norm(bb)
+  if(x.isEmpty()||y.isEmpty())return Decision(false,0,"empty")
   val shorter=minOf(x.length,y.length)
-  if(shorter<3)return false
-  if(x.contains(y)||y.contains(x))return true
-  if(shorter<5)return false
-  val shingles=HashMap<String,Int>()
-  for(i in 0..x.length-3){val s=x.substring(i,i+3);shingles[s]=(shingles[s]?:0)+1}
+  val longer=maxOf(x.length,y.length)
+  // Scope numeric override to short labels, not hundreds of characters of OCR.
+  // A missing/noisy number in a long passage must not force a full restart.
+  if(longer<=60&&(num(aa)!=num(bb)||aa.filter{it in hanDigits}!=bb.filter{it in hanDigits}))
+   return Decision(false,0,"short_numeric_change")
+  if(x==y)return Decision(true,100,"exact")
+  // Do not conflate different short words, room numbers or signs.
+  if(shorter<3)return Decision(false,0,"short_different")
+  if(x.contains(y)||y.contains(x))return Decision(true,100,"contained")
+  val counts=HashMap<String,Int>()
+  for(i in 0 until x.length-1){
+   val key=x.substring(i,i+2);counts[key]=(counts[key]?:0)+1
+  }
   var shared=0
-  for(i in 0..y.length-3){val s=y.substring(i,i+3);val n=shingles[s]?:0;if(n>0){shared++;shingles[s]=n-1}}
-  val total=shorter-2
-  if(shared>=3&&shared>=kotlin.math.ceil(total*.60).toInt())return true
-  if(shorter<24||shared<10||shared<kotlin.math.ceil(total*.43).toInt())return false
-  val anchors=(0..x.length-8).mapTo(HashSet()){x.substring(it,it+8)}
-  return (0..y.length-8).any{y.substring(it,it+8) in anchors}
+  for(i in 0 until y.length-1){
+   val key=y.substring(i,i+2);val n=counts[key]?:0
+   if(n>0){shared++;counts[key]=n-1}
+  }
+  val score=shared*100L/(shorter-1)
+  return Decision(score>=threshold.coerceIn(30,100),score.toInt(),"overlap")
  }
 }
