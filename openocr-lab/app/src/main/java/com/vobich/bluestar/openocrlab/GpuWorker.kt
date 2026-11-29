@@ -22,6 +22,8 @@ internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tu
  private external fun outputShape(handle:Long):IntArray
  private external fun close(handle:Long)
  private external fun configureJournal(path:String):Boolean
+ private external fun resizeReplayOnly(handle:Long,shape:LongArray):Double
+ fun replayResizeOnly(shape:LongArray)=resizeReplayOnly(handle,shape)
  private external fun setReplaySegments(n:Int)
  fun replaySegments(n:Int){setReplaySegments(n)}
  val journalReady=journalPath?.let{configureJournal(it)}?:false

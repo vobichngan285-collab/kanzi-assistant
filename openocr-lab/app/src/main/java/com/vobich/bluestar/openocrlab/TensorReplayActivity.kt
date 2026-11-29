@@ -28,7 +28,7 @@ class TensorReplayActivity:Activity(){
  private lateinit var cancel:Button
  private lateinit var export:Button
  private lateinit var experiment:Spinner
- private val modes=listOf("1 独立故障张量 B","2 仅改变批次数量","3 仅改变宽度","4 原始 A→B，16算子检查","5 原始 A→B，逐算子检查")
+ private val modes=listOf("1 直接切换（故障对照）","2 先批量后宽度（仅调整）","3 先宽度后批量（仅调整）","4 先批量后宽度（中间推理）","5 先宽度后批量（中间推理）")
  private val report get()=File(filesDir,"historical-tensor-replay.txt")
  private val queueTrace get()=File(filesDir,"historical-tensor-queue.txt")
  private data class Batch(val key:String,val shape:LongArray,val sha:String,val ids:IntArray,val stamp:Long)
@@ -37,18 +37,29 @@ class TensorReplayActivity:Activity(){
   super.onCreate(state)
   val bg=Color.rgb(8,27,50);val white=Color.rgb(243,248,255)
   val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;fitsSystemWindows=true;setPadding(24,24,24,24);setBackgroundColor(bg)}
-  val title=TextView(this).apply{text="历史张量重放实验 v0.2.15";textSize=23f;setTextColor(white)};root.addView(title)
+  val title=TextView(this).apply{text="历史张量重放实验 v0.2.16";textSize=23f;setTextColor(white)};root.addView(title)
   fun button(label:String,action:()->Unit)=Button(this).apply{text=label;isAllCaps=false;setOnClickListener{action()};root.addView(this)}
-  experiment=Spinner(this).apply{adapter=ArrayAdapter(this@TensorReplayActivity,android.R.layout.simple_spinner_dropdown_item,modes);setSelection(getPreferences(MODE_PRIVATE).getInt("mode",0).coerceIn(0,modes.lastIndex));root.addView(this)}
+  root.addView(TextView(this).apply{text="选择实验组（点击下拉菜单）";textSize=16f;setTextColor(white)})
+  experiment=Spinner(this).apply{
+   adapter=object:ArrayAdapter<String>(this@TensorReplayActivity,android.R.layout.simple_spinner_item,modes){
+    override fun getView(position:Int,convertView:android.view.View?,parent:android.view.ViewGroup):android.view.View =
+     (super.getView(position,convertView,parent) as TextView).apply{setTextColor(white);textSize=16f;setPadding(12,20,12,20)}
+    override fun getDropDownView(position:Int,convertView:android.view.View?,parent:android.view.ViewGroup):android.view.View =
+     (super.getDropDownView(position,convertView,parent) as TextView).apply{setTextColor(Color.BLACK);setBackgroundColor(Color.WHITE);textSize=16f;setPadding(16,24,16,24)}
+   }.apply{setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)}
+   backgroundTintList=android.content.res.ColorStateList.valueOf(white)
+   setSelection(getPreferences(MODE_PRIVATE).getInt("mode",0).coerceIn(0,modes.lastIndex))
+   root.addView(this)
+  }
   start=button("选择历史诊断 ZIP 并开始"){
    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},41)
   }
   cancel=button("停止实验"){cancelled.set(true);status.text="将在当前推理返回后停止"}
   export=button("导出重放结果 TXT"){
-   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Tensor_Replay_0.2.15.txt")},42)
+   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Tensor_Replay_0.2.16.txt")},42)
   }
   cancel.isEnabled=false;export.isEnabled=report.isFile
-  status=TextView(this).apply{textSize=16f;setTextColor(white);text=if(report.isFile)"已有重放记录，可直接导出。再次运行将追加记录。" else "选择 v0.2.10 完整诊断 ZIP。优先寻找历史全空白或无效 GPU 输出。实验不修改正常识别。"}
+  status=TextView(this).apply{textSize=16f;setTextColor(white);text=if(report.isFile)"已有重放记录，可直接导出。再次运行将追加记录。" else "选择原始 Diagnostics (10).zip，依次运行五组。每组使用独立 Session，日志追加保存。实验不修改正常识别。"}
   root.addView(ScrollView(this).apply{addView(status)},LinearLayout.LayoutParams(-1,0,1f))
   setContentView(root)
  }
@@ -66,7 +77,7 @@ class TensorReplayActivity:Activity(){
    var fatalIO=false
    try{
     val marker="mode="+mode+" label="+modes[mode]+" pid="+android.os.Process.myPid()+" start_ns="+SystemClock.elapsedRealtimeNanos()
-    report.appendText("\nREPLAY_BEGIN version=0.2.15 precision=NONE_LOW cpu_threads=6 isolated_process=1 sequential_cpu_gpu=1 pre_read_finish=1 transfer_guard=1 "+marker+"\n")
+    report.appendText("\nREPLAY_BEGIN version=0.2.16 precision=NONE_LOW cpu_threads=6 isolated_process=1 sequential_cpu_gpu=1 pre_read_finish=1 transfer_guard=1 split_resize_experiment=1 segments=0 "+marker+"\n")
     queueTrace.appendText("\nTRIAL_QUEUE_BEGIN "+marker+"\n")
     val zip=File(dir,"archive.zip")
     contentResolver.openInputStream(uri)?.use{src->zip.outputStream().use{dst->
@@ -200,43 +211,80 @@ class TensorReplayActivity:Activity(){
    require(b.sha=="426211590e48b47a883789c508a73566fa87a043f32933218748b7cda8e55629"&&b.shape.contentEquals(longArrayOf(6,3,48,329))){"use original Diagnostics (10).zip"}
    require(failure.key=="runs/2fb86170-3c71-4f4d-aaca-556ff56a5883/gpu_batch_0_212078068878399"&&failure.shape.contentEquals(longArrayOf(1,3,48,320))){"missing exact failing prefix B"}
    val aData=load(z,b);val bData=load(z,failure)
-   // Keep B's pixels; pad 9 right columns with normalized zero for batch-only, or replicate its row for width-only.
-   val targetShape=when(mode){1->longArrayOf(1,3,48,329);2->longArrayOf(6,3,48,320);else->failure.shape.copyOf()}
-   val targetData=if(mode==1||mode==2){
-    val dst=ByteBuffer.allocateDirect(targetShape.fold(4L){a,v->a*v}.toInt()).order(ByteOrder.nativeOrder()).asFloatBuffer()
-    val w=targetShape[3].toInt()
-    for(r in 0 until targetShape[0].toInt())for(c in 0 until 3)for(y in 0 until 48)for(x in 0 until w)
-     dst.put(((r*3+c)*48+y)*w+x,if(x<320)bData.get((c*48+y)*320+x)else 0f)
-    dst.rewind();dst
-   }else bData
+   val batchFirst=mode==1||mode==3
+   val intermediateInference=mode>=3
+   val midShape=if(batchFirst)longArrayOf(1,3,48,329)else longArrayOf(6,3,48,320)
+   // Same exact archived A and B endpoints in all trials. Synthetic data is used only in full-intermediate controls.
+   fun repack(data:FloatBuffer,srcShape:LongArray,dstShape:LongArray):FloatBuffer{
+    val dst=ByteBuffer.allocateDirect(dstShape.fold(4L){a,v->a*v}.toInt()).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    val sw=srcShape[3].toInt();val dw=dstShape[3].toInt();val rows=srcShape[0].toInt()
+    for(r in 0 until dstShape[0].toInt())for(c in 0 until 3)for(y in 0 until 48)for(x in 0 until dw)
+     dst.put(((r*3+c)*48+y)*dw+x,if(x<sw)data.get((((r%rows)*3+c)*48+y)*sw+x)else 0f)
+    dst.rewind();return dst
+   }
+   val midB=if(intermediateInference)repack(bData,failure.shape,midShape)else null
+   val midA=if(intermediateInference)repack(aData,b.shape,midShape)else null
    val refs=cpu.use{session->
     val a=cpuReference(session,aData.duplicate().apply{rewind()},b.shape)
-    val target=cpuReference(session,targetData.duplicate().apply{rewind()},targetShape)
-    a to target
+    val target=cpuReference(session,bData.duplicate().apply{rewind()},failure.shape)
+    val mb=midB?.let{cpuReference(session,it.duplicate().apply{rewind()},midShape)}
+    val ma=midA?.let{cpuReference(session,it.duplicate().apply{rewind()},midShape)}
+    listOf(a,target,mb,ma)
    }
-   line("CPU_REFERENCE_A "+desc(refs.first,chars))
-   line("CPU_REFERENCE_TEST "+desc(refs.second,chars))
-   line("TRIAL_PLAN mode="+mode+" A_shape="+b.shape.contentToString()+" test_shape="+targetShape.contentToString()+" B_key="+failure.key+" B_sha="+failure.sha+" synthetic="+(if(mode==1||mode==2)1 else 0)+" repack="+when(mode){1->"B_zero_pad_right_9";2->"B_replicate_6";else->"none"})
+   val refA=checkNotNull(refs[0]);val refB=checkNotNull(refs[1])
+   line("CPU_REFERENCE_A "+desc(refA,chars))
+   line("CPU_REFERENCE_B "+desc(refB,chars))
+   refs[2]?.let{line("CPU_REFERENCE_MID_B "+desc(it,chars))}
+   refs[3]?.let{line("CPU_REFERENCE_MID_A "+desc(it,chars))}
+   line("TRIAL_PLAN mode="+mode+" A_shape="+b.shape.contentToString()+" B_shape="+failure.shape.contentToString()+" B_key="+failure.key+" B_sha="+failure.sha+" intermediate="+(if(mode==0)"none" else midShape.contentToString())+" intermediate_inference="+(if(intermediateInference)1 else 0)+" max_cycles="+(if(mode==0)1 else 5)+" segments=0")
    val m=File(dir,"rep.mnn");assets.open("rep-compact.mnn").use{src->m.outputStream().use{src.copyTo(it)}}
    val cache=File(dir,"replay.cache")
    val journal=File(filesDir,"replay-stage-"+android.os.Process.myPid()+"-"+SystemClock.elapsedRealtimeNanos()+".bin")
-   val every=when(mode){3->16;4->1;else->0}
-   fun run(e:NativeMnn,label:String,data:FloatBuffer,shape:LongArray,ref:Compact){
+   fun run(e:NativeMnn,label:String,data:FloatBuffer,shape:LongArray,ref:Compact):Boolean{
     check(!cancelled.get()){"cancelled"}
-    line("TRIAL_INFER_BEGIN label="+label+" shape="+shape.contentToString()+" segments="+(if(label=="TEST")every else 0))
-    e.replaySegments(if(label=="TEST")every else 0)
+    line("TRIAL_INFER_BEGIN label="+label+" shape="+shape.contentToString()+" segments=0")
+    e.replaySegments(0)
+    val at=SystemClock.elapsedRealtimeNanos()
     val raw=try{e.infer(data.duplicate().apply{rewind()},shape)}catch(t:Exception){line("TRIAL_GPU_FAILURE label="+label+" "+t);throw t}
+    val elapsed=(SystemClock.elapsedRealtimeNanos()-at)/1000000.0
     val s=e.shape();require(s.size==3&&s[0].toLong()==shape[0]&&s[2]==2)
     val c=compact(raw,s[0],s[1])
-    line("TRIAL_INFER_END label="+label+" "+desc(c,chars)+" "+compare(c,ref,chars)+" "+e.details())
-    e.replaySegments(0)
+    line("TRIAL_INFER_END label="+label+" infer_wall_ms="+elapsed+" "+desc(c,chars)+" "+compare(c,ref,chars)+" "+e.details())
+    return c.invalid==0&&c.rows==ref.rows&&c.steps==ref.steps&&c.ids.contentEquals(ref.ids)
+   }
+   var numericalPass=true
+   var completed=0
+   fun transition(e:NativeMnn,cycle:Int,forward:Boolean):Boolean{
+    val label=if(forward)"A_TO_B" else "B_TO_A"
+    line("TRANSITION_BEGIN cycle="+cycle+" direction="+label)
+    val at=SystemClock.elapsedRealtimeNanos()
+    var midOk=true
+    if(mode!=0){
+     line("MID_BEGIN cycle="+cycle+" direction="+label+" shape="+midShape.contentToString()+" infer="+intermediateInference)
+     if(intermediateInference){
+      midOk=run(e,"MID_"+label+"_"+cycle,checkNotNull(if(forward)midB else midA),midShape,checkNotNull(refs[if(forward)2 else 3]))
+     }else{
+      val elapsed=e.replayResizeOnly(midShape)
+      line("MID_RESIZE_END cycle="+cycle+" direction="+label+" resize_only_ms="+elapsed+" no_inference=1 no_cache_update=1")
+     }
+    }
+    val ok=if(forward)run(e,"B_"+cycle,bData,failure.shape,refB)else run(e,"A_RETURN_"+cycle,aData,b.shape,refA)
+    val elapsed=(SystemClock.elapsedRealtimeNanos()-at)/1000000.0
+    line("TRANSITION_END cycle="+cycle+" direction="+label+" total_wall_ms="+elapsed+" mid_cpu_ids_equal="+midOk+" endpoint_cpu_ids_equal="+ok)
+    return midOk&&ok
    }
    NativeMnn(m.absolutePath,3,6,cache.absolutePath,GpuTuning.NONE_LOW,journal.absolutePath).use{e->
     line("FRESH_OPEN "+e.details())
-    if(mode!=0)repeat(6){i->run(e,"A_"+(i+1),aData,b.shape,refs.first)}
-    run(e,"TEST",targetData,targetShape,refs.second)
+    repeat(6){i->if(!run(e,"A_WARMUP_"+(i+1),aData,b.shape,refA))numericalPass=false}
+    if(numericalPass){
+     for(cycle in 1..(if(mode==0)1 else 5)){
+      if(!transition(e,cycle,true)){numericalPass=false;break}
+      completed=cycle
+      if(mode!=0&&!transition(e,cycle,false)){numericalPass=false;break}
+     }
+    }
    }
-   line("TRIAL_COMPLETE mode="+mode+" segments="+every)
+   line("TRIAL_COMPLETE mode="+mode+" forward_cycles="+completed+" numerical_pass="+numericalPass+" requested_cycles="+(if(mode==0)1 else 5))
 
   }
  }

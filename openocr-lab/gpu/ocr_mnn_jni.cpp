@@ -209,6 +209,34 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn
   stage(4);return reinterpret_cast<jlong>(s.release());
  }catch(const std::exception& x){fail(e,x.what());return 0;}
 }
+// Replay-only intermediate shape adjustment. No host copy, no inference, no cache update.
+extern "C" JNIEXPORT jdouble JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_resizeReplayOnly(JNIEnv* e,jobject,jlong handle,jlongArray dims){
+ State* s=nullptr;
+ try{
+  s=state(handle);check(replaySync&&s->requested==3&&!s->poisoned,"resizeReplayOnly requires a healthy replay GPU session");
+  check(e->GetArrayLength(dims)==4,"resizeOnly rank");
+  jlong raw[4];e->GetLongArrayRegion(dims,0,4,raw);
+  std::vector<int> shape;size_t count=1;
+  for(auto x:raw){check(x>0&&x<=4096,"resizeOnly invalid dimension");shape.push_back((int)x);count*=x;}
+  check(shape[0]<=6&&shape[1]==3&&shape[2]==48&&count<=4*1024*1024,"resizeOnly shape");
+  check(s->shape.size()==4,"resizeOnly requires previous successful inference");
+  if(shape==s->shape)return 0.0;
+  ocr_io_reset();ocr_kernel_reset();
+  auto* in=s->net->getSessionInput(s->session,nullptr);check(in,"resizeOnly missing input");
+  for(int i=0;i<4;i++)journalDims[i]=uint32_t(shape[i]);
+  stage(34);auto t=Clock::now();
+  s->net->resizeTensor(in,shape);stage(35);
+  s->net->resizeSession(s->session);guardIO(s,"intermediate_resize");
+  int status=-1;check(s->net->getSessionInfo(s->session,MNN::Interpreter::RESIZE_STATUS,&status)&&status==0,"intermediate resize failed");
+  in=s->net->getSessionInput(s->session,nullptr);check(in&&in->shape()==shape,"intermediate input shape mismatch");
+  requireRequestedGpu(s,"intermediate_resize");
+  s->shape=shape;stage(36);return ms(t);
+ }catch(const std::exception& x){
+  if(s&&replaySync&&s->requested==3){s->poisoned=true;stage(32);}
+  if(!e->ExceptionCheck())fail(e,(std::string("GPU_FATAL_IO intermediate_resize ")+x.what()+" "+ocr_io_get()).c_str());
+  return -1.0;
+ }
+}
 extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_run(JNIEnv* e,jobject,jlong handle,jobject input,jlongArray dims){
  try{
   auto s=state(handle);check(!s->poisoned,"GPU_FATAL_IO poisoned session");ocr_io_reset();ocr_kernel_reset();check(e->GetArrayLength(dims)==4,"expected rank4");
