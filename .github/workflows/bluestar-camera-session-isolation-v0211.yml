@@ -1,14 +1,14 @@
 name: BlueStar OCR v0.2.11 session isolation
 on:
   push:
-    branches: [exp/exp/bluestar-camera-session-isolation-v0211-20261129]
+    branches: [exp/bluestar-camera-session-isolation-v0211-20261129]
     paths: ['openocr-lab/**','.github/workflows/bluestar-camera-session-isolation-v0211.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/exp/exp/bluestar-camera-session-isolation-v0211-20261129'
+    if: github.ref == 'refs/heads/exp/bluestar-camera-session-isolation-v0211-20261129'
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -130,7 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd release && sha256sum -c SHA256SUMS.txt)
-          TAG=exp/bluestar-camera-session-isolation-v0211-20261129
+          TAG=bluestar-camera-session-isolation-v0211-20261129
           if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星 OCR v0.2.11 Session 隔离实验" --notes-file release/README.md --prerelease --draft; fi
           gh release view "$TAG" --json targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha'
           for i in 1 2 3; do gh release upload "$TAG" release/* && break; test "$i" != 3; sleep 5; done
