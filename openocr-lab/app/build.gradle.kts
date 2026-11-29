@@ -9,8 +9,8 @@ android {
   applicationId = "com.vobich.bluestar.openocrlab.cloudpanel0115"
   minSdk = 28
   targetSdk = 35
-  versionCode = 18
-  versionName = "0.2.1"
+  versionCode = 19
+  versionName = "0.2.2"
   ndk { abiFilters += "arm64-v8a" }
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

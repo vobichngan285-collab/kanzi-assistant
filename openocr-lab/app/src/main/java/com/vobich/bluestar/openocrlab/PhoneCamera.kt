@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
+import com.vobich.bluestar.cloudprobe.PhonePreviewGeometry
 import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
 import org.opencv.core.CvType
@@ -142,7 +143,8 @@ class PhoneCamera(
    else choices.maxByOrNull(::area)?:error("无原生JPEG静态拍照规格")
    selected=size
    val previewChoices=map.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
-   val displaySize=previewChoices.filter{it.width<=1920&&it.height<=1920}.maxByOrNull(::area)
+   val displaySize=previewChoices.firstOrNull{it.width==1920&&it.height==1080}
+    ?:previewChoices.filter{it.width<=1920&&it.height<=1920}.maxByOrNull(::area)
     ?:previewChoices.minByOrNull(::area)?:error("无预览规格")
    previewSize=displaySize;st.setDefaultBufferSize(displaySize.width,displaySize.height)
    transform()
@@ -232,18 +234,16 @@ class PhoneCamera(
  }
  private fun transform(){
   val s=previewSize?:return
-  val w=texture.width.toFloat();val h=texture.height.toFloat()
+  val w=texture.width;val h=texture.height
   if(w<=0||h<=0)return
-  val matrix=Matrix()
-  val source=RectF(0f,0f,s.width.toFloat(),s.height.toFloat())
-  val rotated=RectF(source)
-  matrix.setRotate(rotation.toFloat(),source.centerX(),source.centerY());matrix.mapRect(rotated)
-  val scale=maxOf(w/rotated.width(),h/rotated.height())
-  matrix.postTranslate(-rotated.centerX(),-rotated.centerY())
-  matrix.postScale(scale,scale);matrix.postTranslate(w/2,h/2)
-  // TextureView already maps buffer coordinates to its view bounds.
-  val fromView=Matrix().apply{setScale(s.width/w,s.height/h)}
-  matrix.preConcat(fromView);texture.setTransform(matrix)
+  val sensor=info?.get(CameraCharacteristics.SENSOR_ORIENTATION)?:90
+  val display=activity.windowManager.defaultDisplay.rotation*90
+  // Same geometry as the verified production phone preview. Camera2's
+  // TextureView already applies sensor orientation, so do NOT rotate twice.
+  val fit=PhonePreviewGeometry.camera2Preview(w,h,s.width,s.height,sensor,
+    PhonePreviewGeometry.rotation(0,-display),false,false)
+  texture.setTransform(Matrix().apply{setValues(fit.textureMatrix)})
+  log("PREVIEW_GEOMETRY raw="+s+" sensor="+sensor+" display="+display+" view="+w+"x"+h+" fit="+fit.fittedWidth+"x"+fit.fittedHeight)
  }
  override fun onSurfaceTextureAvailable(s:SurfaceTexture,w:Int,h:Int){open()}
  override fun onSurfaceTextureSizeChanged(s:SurfaceTexture,w:Int,h:Int){transform()}

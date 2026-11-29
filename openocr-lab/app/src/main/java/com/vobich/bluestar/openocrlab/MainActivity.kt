@@ -77,16 +77,16 @@ class MainActivity:Activity(){
  private fun cameraLog(s:String){runCatching{history.append("CAMERA "+s)}}
  private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
  private fun renderCamera(){
-  val blue=Color.rgb(8,27,50);val panel=Color.rgb(24,53,83);val white=Color.rgb(243,248,255)
-  window.statusBarColor=blue;window.navigationBarColor=blue
+  val blue=Color.rgb(8,27,50);val panel=Color.rgb(42,80,115);val white=Color.rgb(243,248,255)
+  window.statusBarColor=Color.BLACK;window.navigationBarColor=Color.BLACK
   window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-  val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(blue);setPadding(dp(12),dp(8),dp(12),dp(10))}
-  if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener{v,i->val b=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(dp(12)+b.left,dp(8)+b.top,dp(12)+b.right,dp(10)+b.bottom);i}
-  fun button(s:String,click:()->Unit)=Button(this).apply{text=s;textSize=21f;isAllCaps=false;setTextColor(white);background=android.graphics.drawable.GradientDrawable().apply{setColor(panel);cornerRadius=dp(15).toFloat()};setOnClickListener{click()}}
-  val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
-  bar.addView(button("‹"){finish()},LinearLayout.LayoutParams(dp(52),dp(58)))
-  bar.addView(TextView(this).apply{text="手机预览";textSize=26f;gravity=Gravity.CENTER;setTextColor(white)},LinearLayout.LayoutParams(0,dp(58),1f))
-  bar.addView(View(this),LinearLayout.LayoutParams(dp(52),1))
+  val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.BLACK);setPadding(0,0,0,dp(4))}
+  if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener{v,i->val b=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(b.left,b.top,b.right,dp(4)+b.bottom);i}
+  fun button(s:String,click:()->Unit)=Button(this).apply{text=s;textSize=19f;isAllCaps=false;setTextColor(white);gravity=Gravity.CENTER;setPadding(dp(4),0,dp(4),0);minWidth=0;minHeight=0;minimumWidth=0;minimumHeight=0;setSingleLine(true);setAutoSizeTextTypeUniformWithConfiguration(13,20,1,android.util.TypedValue.COMPLEX_UNIT_SP);background=android.graphics.drawable.GradientDrawable().apply{setColor(panel);cornerRadius=dp(18).toFloat()};setOnClickListener{click()}}
+  val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;isBaselineAligned=false;setPadding(dp(8),0,dp(8),0)}
+  bar.addView(button("‹"){finish()}.apply{contentDescription="返回";setBackgroundColor(Color.BLACK)},LinearLayout.LayoutParams(dp(48),dp(42)))
+  bar.addView(TextView(this).apply{text="手机预览";textSize=20f;gravity=Gravity.CENTER;setTextColor(white)},LinearLayout.LayoutParams(0,dp(42),1f))
+  bar.addView(View(this),LinearLayout.LayoutParams(dp(48),1))
   root.addView(bar)
   val middle=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
   texture=TextureView(this)
@@ -94,9 +94,9 @@ class MainActivity:Activity(){
   cameraText=TextView(this).apply{setBackgroundColor(Color.BLACK);setTextColor(Color.WHITE);textSize=27f;setPadding(dp(16),dp(16),dp(16),dp(16));gravity=Gravity.TOP;visibility=View.GONE;setOnClickListener{clickCamera()}}
   middle.addView(cameraText,FrameLayout.LayoutParams(-1,-1))
   texture.setOnClickListener{clickCamera()};middle.setOnClickListener{clickCamera()}
-  root.addView(middle,LinearLayout.LayoutParams(-1,0,1f).apply{topMargin=dp(8);bottomMargin=dp(8)})
-  val controls=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-  fun add(b:Button){controls.addView(b,LinearLayout.LayoutParams(0,dp(84),1f).apply{marginEnd=dp(4)})}
+  root.addView(middle,LinearLayout.LayoutParams(-1,0,1f))
+  val controls=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;isBaselineAligned=false;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(6),dp(8),dp(6));background=android.graphics.drawable.GradientDrawable().apply{setColor(blue);cornerRadius=dp(25).toFloat()}}
+  fun add(b:Button){controls.addView(b,LinearLayout.LayoutParams(0,dp(78),1f).apply{setMargins(dp(3),0,dp(3),0)})}
   add(button("相册"){openAlbum()})
   modeButton=button("手动"){changeMode(!gate.automatic)};add(modeButton)
   previewButton=button("预览开启"){
@@ -339,7 +339,7 @@ class MainActivity:Activity(){
   history=ExperimentHistory(this)
   if(Build.VERSION.SDK_INT>=30)box.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(t:String)=TextView(this).apply{text=t;textSize=18f;box.addView(this)}
-  label("蓝星 OCR v0.2.1 · 运行诊断")
+  label("蓝星 OCR v0.2.2 · 运行诊断")
   choose=Button(this).apply{text="选择相册原图";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},9)}}
   preview=ImageView(this).apply{adjustViewBounds=true;maxHeight=650;box.addView(this)}
   dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);box.addView(this)}
