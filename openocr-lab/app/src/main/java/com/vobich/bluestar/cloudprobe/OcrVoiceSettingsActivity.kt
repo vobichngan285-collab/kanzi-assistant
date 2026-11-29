@@ -83,7 +83,6 @@ class OcrVoiceSettingsActivity:Activity(){
   toggle("过滤英文","speech_skip_latin",false)
   toggle("过滤数字","speech_skip_digits",false)
   toggle("过滤符号","speech_skip_symbols",false)
-  toggle("对所有任务生效","speech_filter_all_tasks",false)
   row("试听当前语音"){if(ttsReady){if(!OcrPreferences.followRate(this))tts?.setSpeechRate(OcrPreferences.rate(this));tts?.speak("你好，这里是蓝星向导。",TextToSpeech.QUEUE_FLUSH,null,"preview")}else Toast.makeText(this,"语音引擎尚未就绪",Toast.LENGTH_SHORT).show()}
   toggle("提示音","shutter_feedback_sound",true)
   toggle("触觉反馈","shutter_feedback_vibration",true)
