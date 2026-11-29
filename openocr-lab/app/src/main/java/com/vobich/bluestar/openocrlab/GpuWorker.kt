@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 
 // Native GPU lives in a separate process: previous RepSVTR OpenCL crashed.
 // Every handle stays on the same service HandlerThread.
-internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tuning:GpuTuning,journalPath:String?=null):AutoCloseable{
+internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tuning:GpuTuning,journalPath:String?=null,resourceTrial:Int=0):AutoCloseable{
  companion object { init{System.loadLibrary("ocr_mnn_jni")} }
  private external fun open(path:String,backend:Int,threads:Int,cachePath:String,tuning:Int):Long
  private external fun run(handle:Long,input:FloatBuffer,shape:LongArray):FloatArray
@@ -22,11 +22,13 @@ internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tu
  private external fun outputShape(handle:Long):IntArray
  private external fun close(handle:Long)
  private external fun configureJournal(path:String):Boolean
+ private external fun setResourceTrial(mode:Int)
  private external fun resizeReplayOnly(handle:Long,shape:LongArray):Double
  fun replayResizeOnly(shape:LongArray)=resizeReplayOnly(handle,shape)
  private external fun setReplaySegments(n:Int)
  fun replaySegments(n:Int){setReplaySegments(n)}
  val journalReady=journalPath?.let{configureJournal(it)}?:false
+ init{setResourceTrial(resourceTrial)}
  private val handle=open(path,backend,threads,cachePath,tuning.wire).also{check(it!=0L)}
  fun infer(input:FloatBuffer,shape:LongArray)=run(handle,input,shape)
  fun inspect(input:FloatBuffer,shape:LongArray)=inspectNative(handle,input,shape)
