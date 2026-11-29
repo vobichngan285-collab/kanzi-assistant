@@ -143,7 +143,7 @@ class Reader(context:Context, asset:String,threads:Int=4):AutoCloseable {
    }
   }
  }
- internal fun cooperate(source:Bitmap,bgr:Mat,boxes:List<TextLocator.Box>,official:Boolean,gpu:GpuClient?,mode:CoopMode,note:(String)->Unit,onAnswer:(Int,Answer)->Unit={_,_->}):List<Answer>{
+ internal fun cooperate(source:Bitmap,bgr:Mat,boxes:List<TextLocator.Box>,official:Boolean,gpu:GpuClient?,mode:CoopMode,note:(String)->Unit):List<Answer>{
   if(boxes.isEmpty())return emptyList()
   val mixed=mode.mixed
   require(mode.cpuOnly||gpu!=null)
@@ -173,16 +173,6 @@ class Reader(context:Context, asset:String,threads:Int=4):AutoCloseable {
   val partialTail=official&&groups.last().size<officialBatchSize
   val order=ExactBatchOrder.order(mode,groups.size,partialTail)
   val singleCpu=mode==CoopMode.MIXED_EXACT&&!useCpu
-  var gpuPublishSafe=false
-  var nextPublish=0
-  fun publishReady(){
-   if(mixed&&!mode.cpuOnly&&!singleCpu&&!gpuPublishSafe)return
-   while(nextPublish<results.size){
-    val answer=results[nextPublish]?:break
-    val index=nextPublish++
-    runCatching{onAnswer(index,answer)}
-   }
-  }
   note("BATCH_ORDER ordinals=$order cpu_reserved="+(if(useCpu)order[1] else if(singleCpu)order[0] else -1)+" partial_tail=$partialTail single_cpu=$singleCpu")
   val dispatch=BatchDispatch(groups.size,if(useCpu)2 else 1)
   val aborted=AtomicBoolean(false)
@@ -248,8 +238,6 @@ class Reader(context:Context, asset:String,threads:Int=4):AutoCloseable {
       check(answers.size==j.ids.size)
       synchronized(lock){
        for(i in j.ids.indices){check(results[j.ids[i]]==null);results[j.ids[i]]=answers[i]}
-       if(name=="GPU")gpuPublishSafe=true
-       publishReady()
        starts.add(Triple(name,at,end))
        if(mode==CoopMode.GPU_EXACT||mode==CoopMode.GPU_TAIL_FIXED||mode==CoopMode.GPU_TAIL_FIRST)for(i in j.ids.indices){val a=answers[i];finished.add("DIAG_CELL index="+j.ids[i]+" text="+org.json.JSONObject.quote(a.text)+" mean="+a.confidence+" min="+a.minConfidence+" original_width="+a.width)}
        finished.add("BATCH ordinal="+j.ordinal+" lane="+name+" ids="+j.ids+" shape="+j.shape.contentToString()+" prep_ms="+j.prepMs+" start_ms="+ms(at-began)+" finish_ms="+ms(end-began)+" host_ms="+ms(end-at)+" "+details)

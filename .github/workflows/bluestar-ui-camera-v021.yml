@@ -1,4 +1,4 @@
-name: BlueStar OCR formal cloud and compact diagnostics v0.2.5
+name: BlueStar OCR v0.2.6 restore v0.1.11 execution baseline
 on:
   push:
     branches: [exp/bluestar-ui-camera-v021-20261129]
@@ -38,6 +38,8 @@ jobs:
           set -euo pipefail
           git fetch --no-tags --depth=1 origin 278788ccb5b9e0df81f4ad82ce311307fabde10a
           git diff --exit-code FETCH_HEAD -- openocr-lab/gpu
+          git show FETCH_HEAD:openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/Reader.kt | cmp - openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/Reader.kt
+          git show FETCH_HEAD:openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/MainActivity.kt > baseline-main.kt
           git diff --name-only FETCH_HEAD HEAD -- openocr-lab > changed-files.txt
           git fetch --no-tags --depth=1 origin 5ea64f3a73ee07b11ef4a59a0017a55e65692adf
           for f in CloudKeyStore.java CloudProviderPolicy.java CloudProviderStore.java CloudModelOptions.java CloudThinkingPolicy.java ProviderKeyReusePolicy.java ArkOcrPolicy.java LayoutParsingClient.java TaskCatalog.java OcrModelCatalog.java OcrResponseGate.java OcrSpeedExperiment.java ReadingRules.java SearchRoutePolicy.java VisionModelCatalog.java TaskOrder.java SpeechChunker.java OcrLineChunks.java; do git show 5ea64f3a73ee07b11ef4a59a0017a55e65692adf:cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe/"$f" | cmp - "openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/$f"; done
@@ -51,9 +53,6 @@ jobs:
               'openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/LocalTextLayout.kt',
               'openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/OcrEvidence.kt',
               'openocr-lab/app/src/test/java/com/vobich/bluestar/openocrlab/LocalTextLayoutTest.kt',
-              'openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/Reader.kt',
-              'openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/OcrSpeechGate.kt',
-              'openocr-lab/app/src/test/java/com/vobich/bluestar/openocrlab/OcrSpeechGateTest.kt',
               'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/HomeActivity.kt',
               'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/QuickCaptureActivity.kt',
               'openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/SettingsActivity.kt',
@@ -92,6 +91,22 @@ jobs:
           }
           actual = set(Path('changed-files.txt').read_text().splitlines())
           assert actual <= allowed, actual - allowed
+          baseline=Path('baseline-main.kt').read_text()
+          current=Path('openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/MainActivity.kt').read_text()
+          def span(s,a,b):
+              start=s.index(a)
+              return s[start:s.index(b,start+len(a))]
+          pairs=[
+              (' private fun gpuExitInfo(', ' private fun voiceNote(', ' private fun voiceNote('),
+              ('    val focusStart=now()', '    val scale=min(', '    if(task==null){'),
+              ('    if(needsGpu){\n     val existing=ensureGpu','    val key="$sample/$name/$longSide/$nt"','    val key="$sample/$name/$longSide/$nt"'),
+              ('    val key="$sample/$name/$longSide/$nt"','    history.append(details.toString())','    // v0.1.11 finishes'),
+          ]
+          for start,old_end,new_end in pairs:
+              assert span(baseline,start,old_end)==span(current,start,new_end),start
+          assert not any(x in current for x in ('ocrStream','publishStreamAnswer','onAnswer=','OcrSpeechGate'))
+          assert 'OcrPreferences.index(this,"mode",1,2)' in current
+          print('V0111_READER_BYTE_IDENTICAL_AND_EXECUTION_BLOCKS_IDENTICAL',len(pairs))
           PY
       - name: Extract original released APK binaries and all model assets without rebuilding
         run: |
@@ -132,7 +147,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.openocrlab.cloudpanel0115' versionCode='22' versionName='0.2.5'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.openocrlab.cloudpanel0115' versionCode='23' versionName='0.2.6'" badging.txt
           grep -F android.permission.INTERNET badging.txt
           grep -F android.permission.CAMERA badging.txt
           "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest-tree.txt
@@ -155,23 +170,23 @@ jobs:
               Path('release/frozen-binary-verification.json').write_text(json.dumps({'baseline_apk_sha256':'3f02b3e1e37720422c1ed448d02a3dbe4b9f22bb5c4e732f9390248f45963bcb','all_native_libraries_and_assets_identical':True,'excluded_generated_metadata':'assets/dexopt/ (Android ART profiles, regenerated for new DEX)','sha256_by_entry':old},indent=2)+'\n')
               print('ALL_NATIVE_LIBRARIES_AND_ASSETS_BYTE_IDENTICAL',len(old))
           PY
-          cp "$APK" release/BlueStar_OCR_0.2.5.apk
+          cp "$APK" release/BlueStar_OCR_0.2.6.apk
           cp openocr-lab/README.md OpenOCR-LICENSE.txt MNN-LICENSE.txt Clipper-Java-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json release/
-          curl -fL --retry 3 'https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-ui-evidence-v024-20261129/BlueStar_OCR_0.2.4.apk' -o previous.apk
+          curl -fL --retry 3 'https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-ui-formal-cloud-v025-20261129/BlueStar_OCR_0.2.5.apk' -o previous.apk
           "$BT/apksigner" verify --verbose --print-certs previous.apk > previous-signature.txt
           "$BT/apksigner" verify --verbose --print-certs "$APK" > current-signature.txt
           grep -E '^Signer #[0-9]+ certificate SHA-256 digest:' previous-signature.txt | sort > previous-cert.txt
           grep -E '^Signer #[0-9]+ certificate SHA-256 digest:' current-signature.txt | sort > current-cert.txt
           test -s previous-cert.txt && test -s current-cert.txt
-          "$BT/aapt" dump badging previous.apk | grep -F "package: name='com.vobich.bluestar.openocrlab.cloudpanel0115' versionCode='21' versionName='0.2.4'"
+          "$BT/aapt" dump badging previous.apk | grep -F "package: name='com.vobich.bluestar.openocrlab.cloudpanel0115' versionCode='22' versionName='0.2.5'"
           if cmp -s previous-cert.txt current-cert.txt; then
             RESULT=SIGNER_MATCH
-            echo '签名证书 SHA-256 与 v0.2.4 一致；实际覆盖安装仍需真机验证。' >> release/README.md
+            echo '签名证书 SHA-256 与 v0.2.5 一致；实际覆盖安装仍需真机验证。' >> release/README.md
           else
             RESULT=SIGNER_MISMATCH
-            echo '警告：签名证书与 v0.2.4 不一致，不能直接覆盖安装。不要为测试而卸载旧版，除非已备份设置与 API Key。' >> release/README.md
+            echo '警告：签名证书与 v0.2.5 不一致，不能直接覆盖安装。不要为测试而卸载旧版，除非已备份设置与 API Key。' >> release/README.md
           fi
-          { echo "$RESULT"; echo 'v0.2.4:'; cat previous-cert.txt; echo 'v0.2.5:'; cat current-cert.txt; } | tee release/signature-comparison.txt
+          { echo "$RESULT"; echo 'v0.2.5:'; cat previous-cert.txt; echo 'v0.2.6:'; cat current-cert.txt; } | tee release/signature-comparison.txt
           (cd release && sha256sum *.apk frozen-binary-verification.json signature-comparison.txt > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
@@ -194,10 +209,10 @@ jobs:
         run: |
           set -euo pipefail
           (cd release && sha256sum -c SHA256SUMS.txt)
-          TAG=bluestar-ui-formal-cloud-v025-20261129
-          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星 OCR v0.2.5" --notes-file release/README.md --prerelease --draft; fi
+          TAG=bluestar-ui-baseline-v026-20261129
+          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星 OCR v0.2.6" --notes-file release/README.md --prerelease --draft; fi
           gh release view "$TAG" --json targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha'
           for i in 1 2 3; do gh release upload "$TAG" release/* && break; test "$i" != 3; sleep 5; done
           gh release edit "$TAG" --draft=false --prerelease
           gh release view "$TAG" --json isDraft,targetCommitish,assets | tee published-release.json
-          jq -e --arg sha "$GITHUB_SHA" '.isDraft == false and .targetCommitish == $sha and any(.assets[]; .name == "BlueStar_OCR_0.2.5.apk" and .size > 0)' published-release.json
+          jq -e --arg sha "$GITHUB_SHA" '.isDraft == false and .targetCommitish == $sha and any(.assets[]; .name == "BlueStar_OCR_0.2.6.apk" and .size > 0)' published-release.json
