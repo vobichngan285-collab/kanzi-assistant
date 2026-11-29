@@ -250,7 +250,13 @@ class MainActivity:Activity(){
   if(text.isBlank()||filterSpeech(text).isBlank())return
   cameraText.text=text;lastText=text
   OcrPreferences.prefs(this).edit().putString("last_original",text).apply()
-  if(!task.bypass&&FastTextRepeat.same(previousAutoText,text)){cameraLog("FAST_DUPLICATE task="+task.id);return}
+  val repeatPercent=OcrPreferences.prefs(this).getInt("fast_repeat_percent",FastTextRepeat.DEFAULT_PERCENT).coerceIn(30,100)
+  val decision=FastTextRepeat.decide(previousAutoText,text,repeatPercent)
+  if(!task.bypass&&decision.repeat){
+   cameraLog("FAST_DUPLICATE task="+task.id+" overlap="+decision.percent+" threshold="+repeatPercent+" reason="+decision.reason)
+   return
+  }
+  cameraLog("FAST_NEW_TEXT task="+task.id+" overlap="+decision.percent+" threshold="+repeatPercent+" reason="+decision.reason)
   previousAutoText=text;autoSpeech=task.id;speechRun=currentRun
   startAutoSpeech(task,text)
  }
@@ -434,7 +440,7 @@ class MainActivity:Activity(){
   history=ExperimentHistory(this)
   if(Build.VERSION.SDK_INT>=30)box.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(t:String)=TextView(this).apply{text=t;textSize=18f;box.addView(this)}
-  label("蓝星 OCR v0.2.24 · 运行诊断")
+  label("蓝星 OCR v0.2.25 · 运行诊断")
   choose=Button(this).apply{text="选择相册原图";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},9)}}
   preview=ImageView(this).apply{adjustViewBounds=true;maxHeight=650;box.addView(this)}
   dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);box.addView(this)}
