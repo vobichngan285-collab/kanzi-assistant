@@ -9,3 +9,7 @@
 - 不新增预热、CPU首批优先、CPU容错或模型修改。真机速度、GPU崩溃是否复现及云端结果必须实测。CI 严格比较Reader和原版执行块，校验11项原始模型和原生库，检查签名。
 
 此前的增量朗读与完整取证实验保留于 v0.2.3～v0.2.5 的 Git 历史和独立发布包。
+
+
+## v0.2.7 camera-native-trace (diagnostics only)
+Base f6d9cbf2ddc44ef60a0372cc7ad11ef2f9243b08. Separate application ID allows side-by-side installation; settings/cache start fresh, so match the failed v0.2.6 configuration before testing. All camera, OCR, UI, TTS, cloud, GPU scheduling, session reuse, original synchronous root diagnostics, and image evidence logic retained. Added original v0.1.13 native stage journal, asynchronous native exit collection, export-time retry and raw Android Tombstone .pb files under gpu-native/ in existing diagnostic ZIP. Added worker wall time, original JNI wall time, post-native work and PSS time to existing GPU batch detail. Original v0.2.6 APK provides every model asset and all native libraries except libocr_mnn_jni.so, rebuilt with v0.1.13 stage-only JNI source against the exact original libMNN.so and pinned MNN headers. No native runtime rebuild, no CPU fallback, no session policy change. Diagnostic timestamps/journal may affect timing slightly; no claim of repaired failure. Raw tombstones can include private process data; explicitly export only. Old clean/clear control retains original behavior (native crash artifacts retained separately for investigation).

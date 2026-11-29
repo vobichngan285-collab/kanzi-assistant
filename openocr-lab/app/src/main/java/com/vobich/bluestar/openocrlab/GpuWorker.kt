@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 
 // Native GPU lives in a separate process: previous RepSVTR OpenCL crashed.
 // Every handle stays on the same service HandlerThread.
-internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tuning:GpuTuning):AutoCloseable{
+internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tuning:GpuTuning,journalPath:String?=null):AutoCloseable{
  companion object { init{System.loadLibrary("ocr_mnn_jni")} }
  private external fun open(path:String,backend:Int,threads:Int,cachePath:String,tuning:Int):Long
  private external fun run(handle:Long,input:FloatBuffer,shape:LongArray):FloatArray
@@ -21,6 +21,8 @@ internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tu
  private external fun info(handle:Long):String
  private external fun outputShape(handle:Long):IntArray
  private external fun close(handle:Long)
+ private external fun configureJournal(path:String):Boolean
+ val journalReady=journalPath?.let{configureJournal(it)}?:false
  private val handle=open(path,backend,threads,cachePath,tuning.wire).also{check(it!=0L)}
  fun infer(input:FloatBuffer,shape:LongArray)=run(handle,input,shape)
  fun inspect(input:FloatBuffer,shape:LongArray)=inspectNative(handle,input,shape)
@@ -29,6 +31,8 @@ internal class NativeMnn(path:String,backend:Int,threads:Int,cachePath:String,tu
  override fun close(){close(handle)}
 }
 class GpuWorker:Service(){
+ companion object { private val journalName="stage-"+android.os.Process.myPid()+"-"+System.currentTimeMillis()+".bin" }
+ private lateinit var journalFile:File
  private lateinit var thread:HandlerThread
  private lateinit var handler:Handler
  private var engine:NativeMnn?=null
@@ -39,6 +43,7 @@ class GpuWorker:Service(){
  private var verifiedTarget=false
  override fun onCreate(){
   super.onCreate()
+  journalFile=File(File(filesDir,"gpu-crash-evidence").apply{mkdirs()},journalName)
   thread=HandlerThread("OpenOCR-OpenCL").apply{start()}
   handler=Handler(thread.looper){m->
    val reply=Message.obtain(null,m.what)
@@ -57,10 +62,11 @@ class GpuWorker:Service(){
       val loaded=SystemClock.elapsedRealtime()
       val cache=File(cacheDir,tuning.cacheName)
       val before=cache.length()
-      engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning)
-      b.putString("detail","worker_pid="+android.os.Process.myPid()+" stage_ms="+(loaded-stage)+" load_ms="+(SystemClock.elapsedRealtime()-loaded)+" cache_before_bytes="+before+" "+engine!!.details())
+      engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning,journalFile.absolutePath)
+      b.putString("detail","worker_pid="+android.os.Process.myPid()+" stage_journal="+journalFile.name+" journal_ready="+engine!!.journalReady+" stage_ms="+(loaded-stage)+" load_ms="+(SystemClock.elapsedRealtime()-loaded)+" cache_before_bytes="+before+" "+engine!!.details())
      }
      2->{
+      val workerAt=SystemClock.elapsedRealtime()
       val e=engine?:error("GPU not initialized")
       @Suppress("DEPRECATION") val mem=m.data.getParcelable<SharedMemory>("tensor")?:error("missing shared tensor")
       try{
@@ -72,10 +78,13 @@ class GpuWorker:Service(){
        try{
         val input=bytes.order(ByteOrder.nativeOrder()).asFloatBuffer()
         var diagnostic=""
+        val nativeAt=SystemClock.elapsedRealtime()
         val out=try{e.infer(input,shape)}catch(t:Exception){
          if(!diagnosed){diagnosed=true;diagnostic=diagnose(e,bytes,shape,t.toString())}
          throw IllegalStateException(t.toString()+"\n"+diagnostic,t)
         }
+        val nativeWall=SystemClock.elapsedRealtime()-nativeAt
+        val postNativeAt=SystemClock.elapsedRealtime()
         val dims=e.shape()
         val originalDetail=e.details()
         val invalid=out.size%2!=0||(out.indices step 2).any{i->
@@ -106,7 +115,10 @@ class GpuWorker:Service(){
         check(Regex("(?:^|,)3:[1-9][0-9]*(?:,|$)").containsMatchIn(commands)){"OpenCL did not execute any traced command: "+details}
         if(invalid)throw IllegalStateException("ROOT_ORIGINAL_INVALID "+diagnostic)
         b.putFloatArray("values",out);b.putIntArray("dims",dims);b.putString("detail",details+" cache_bytes="+File(cacheDir,tuning.cacheName).length())
+        val pssAt=SystemClock.elapsedRealtime()
         b.putLong("pss",Debug.getPss())
+        val pssEnd=SystemClock.elapsedRealtime()
+        b.putString("detail",b.getString("detail").orEmpty()+" FORENSIC_TIMING native_wall_ms=$nativeWall post_native_ms="+(pssAt-postNativeAt)+" pss_ms="+(pssEnd-pssAt)+" worker_wall_ms="+(pssEnd-workerAt)+" all_blank=$allBlank")
        }finally{SharedMemory.unmap(bytes)}
       }finally{mem.close()}
      }
@@ -117,8 +129,8 @@ class GpuWorker:Service(){
       val old=engine;engine=null;old?.close()
       val cache=File(cacheDir,tuning.cacheName)
       val before=cache.length()
-      engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning)
-      b.putString("detail","worker_pid="+android.os.Process.myPid()+" session_reset_ms="+(SystemClock.elapsedRealtime()-started)+" cache_before_bytes="+before+" "+engine!!.details())
+      engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning,journalFile.absolutePath)
+      b.putString("detail","worker_pid="+android.os.Process.myPid()+" stage_journal="+journalFile.name+" journal_ready="+engine!!.journalReady+" session_reset_ms="+(SystemClock.elapsedRealtime()-started)+" cache_before_bytes="+before+" "+engine!!.details())
      }
      else->error("unknown GPU message")
     }

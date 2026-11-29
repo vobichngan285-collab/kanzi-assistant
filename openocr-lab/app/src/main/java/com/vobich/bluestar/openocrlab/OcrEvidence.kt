@@ -136,6 +136,7 @@ internal object OcrEvidence{
     z.putNextEntry(ZipEntry("README.txt"));z.write(("Local OCR diagnostic evidence. Original camera JPEG bytes or packed NV21; PNG is the actual upright bitmap snapshot (ARGB_8888). No API keys or HTTP authorization headers. Image evidence can be partial/skipped; inspect image_status.txt. Times are elapsed monotonic milliseconds. Sharpness is a comparative sample, not a calibrated threshold. PSS is sampled, not absolute peak.\n").toByteArray());z.closeEntry()
     z.putNextEntry(ZipEntry("09_diagnostics.txt"));history.copyTo(z);z.closeEntry()
     val counts=stats(c);z.putNextEntry(ZipEntry("evidence_manifest.txt"));z.write(("mode="+mode(c)+"\ncomplete_image_runs="+counts.first+"\npartial_or_pending_runs="+counts.second+"\n"+(if(counts.first==0)"NO_COMPLETE_IMAGE_EVIDENCE: enable full image evidence before capture and retry.\n"else "")).toByteArray());z.closeEntry()
+    CrashEvidence(c.applicationContext).appendTo(z)
     if(root.isDirectory)for(f in root.walkTopDown().filter{it.isFile&&!it.name.endsWith(".tmp")}){
      z.putNextEntry(ZipEntry("runs/"+f.relativeTo(root).invariantSeparatorsPath));f.inputStream().use{it.copyTo(z)};z.closeEntry()
     }

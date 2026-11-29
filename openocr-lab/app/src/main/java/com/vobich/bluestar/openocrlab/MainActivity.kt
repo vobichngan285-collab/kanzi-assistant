@@ -263,6 +263,7 @@ class MainActivity:Activity(){
  }
  private fun gpuExitInfo(client:GpuClient?,note:(String)->Unit){
   val pid=Regex("worker_pid=(\\d+)").find(client?.loadDetail.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+  if(pid!=null)CrashEvidence.captureLater(applicationContext,pid)
   if(Build.VERSION.SDK_INT>=30&&pid!=null){
    runCatching{
     val am=getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
