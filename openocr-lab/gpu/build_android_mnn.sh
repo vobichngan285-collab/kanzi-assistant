@@ -4,6 +4,7 @@ test "$(git -C mnn-src rev-parse HEAD)" = c35f14f3ab5cb65094863b9a0e888370b027a6
 python openocr-lab/gpu/instrument_mnn.py
 python openocr-lab/gpu/fix_reduce_mean.py
 python openocr-lab/gpu/fix_mali_kernel_recycle.py
+python openocr-lab/gpu/trace_opencl_queues.py
 # The pinned MNN Android command-mode Release branch adds -s at link time,
 # destroying DWARF before we can archive it. Remove only that flag; keep
 # Release/O3 and every existing inference option intact.

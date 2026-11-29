@@ -28,20 +28,21 @@ class TensorReplayActivity:Activity(){
  private lateinit var cancel:Button
  private lateinit var export:Button
  private val report get()=File(filesDir,"historical-tensor-replay.txt")
+ private val queueTrace get()=File(filesDir,"historical-tensor-queue.txt")
  private data class Batch(val key:String,val shape:LongArray,val sha:String,val ids:IntArray,val stamp:Long)
  private data class Compact(val ids:IntArray,val steps:Int,val rows:Int,val invalid:Int,val blanks:Int)
  override fun onCreate(state:Bundle?){
   super.onCreate(state)
   val bg=Color.rgb(8,27,50);val white=Color.rgb(243,248,255)
-  val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,24,24,24);setBackgroundColor(bg)}
-  val title=TextView(this).apply{text="历史张量重放实验 v0.2.12";textSize=23f;setTextColor(white)};root.addView(title)
+  val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;fitsSystemWindows=true;setPadding(24,24,24,24);setBackgroundColor(bg)}
+  val title=TextView(this).apply{text="历史张量重放实验 v0.2.13";textSize=23f;setTextColor(white)};root.addView(title)
   fun button(label:String,action:()->Unit)=Button(this).apply{text=label;isAllCaps=false;setOnClickListener{action()};root.addView(this)}
   start=button("选择历史诊断 ZIP 并开始"){
    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},41)
   }
   cancel=button("停止实验"){cancelled.set(true);status.text="将在当前推理返回后停止"}
   export=button("导出重放结果 TXT"){
-   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Tensor_Replay_0.2.12.txt")},42)
+   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Tensor_Replay_0.2.13.txt")},42)
   }
   cancel.isEnabled=false;export.isEnabled=report.isFile
   status=TextView(this).apply{textSize=16f;setTextColor(white);text=if(report.isFile)"已有重放记录，可直接导出。再次运行会覆盖旧记录。" else "选择 v0.2.10 完整诊断 ZIP。优先寻找历史全空白或无效 GPU 输出。实验不修改正常识别。"}
@@ -52,13 +53,14 @@ class TensorReplayActivity:Activity(){
   super.onActivityResult(req,res,data)
   if(res!=RESULT_OK)return
   val uri=data?.data?:return
-  if(req==42){try{contentResolver.openOutputStream(uri)?.use{out->report.inputStream().use{it.copyTo(out)}}?:error("无法打开导出文件");Toast.makeText(this,"已导出",Toast.LENGTH_SHORT).show()}catch(t:Exception){status.text=t.toString()};return}
+  if(req==42){try{contentResolver.openOutputStream(uri)?.use{out->report.inputStream().use{it.copyTo(out)};if(queueTrace.isFile){out.write("\nQUEUE_TRACE_BEGIN\n".toByteArray());queueTrace.inputStream().use{it.copyTo(out)};out.write("\nQUEUE_TRACE_END\n".toByteArray())}}?:error("无法打开导出文件");Toast.makeText(this,"已导出",Toast.LENGTH_SHORT).show()}catch(t:Exception){status.text=t.toString()};return}
   if(req!=41||!running.compareAndSet(false,true))return
   cancelled.set(false);start.isEnabled=false;cancel.isEnabled=true;export.isEnabled=false;status.text="正在读取 ZIP"
   worker.execute{
    val dir=File(cacheDir,"replay-"+SystemClock.elapsedRealtimeNanos()).apply{mkdirs()}
    try{
-    report.writeText("REPLAY_BEGIN version=0.2.12 precision=NONE_LOW cpu_threads=6 isolated_process=1 sequential_cpu_gpu=1\n")
+    if(queueTrace.exists())check(queueTrace.delete()){"cannot clear old queue trace"}
+    report.writeText("REPLAY_BEGIN version=0.2.13 precision=NONE_LOW cpu_threads=6 isolated_process=1 sequential_cpu_gpu=1\n")
     val zip=File(dir,"archive.zip")
     contentResolver.openInputStream(uri)?.use{src->zip.outputStream().use{dst->
      val b=ByteArray(65536);var total=0L

@@ -11,3 +11,7 @@ Base: v0.2.10 `39c572b85eb27f8a57d949663d758a9a44f05bc4`. Ordinary output, doubl
 
 ## v0.2.12 historical tensor replay
 Independent Settings entry and :gpu_replay process, no normal camera/Reader/GpuWorker changes. Import v0.2.10 or later complete ZIP; select archived multi-row all-blank output first, then invalid or missing output, otherwise a labeled control. Validate SHA-256 and NCHW float32, CPU ORT exact input reference, fresh GPU, five identical runs, up to 20 preceding real GPU tensors by archived monotonic timestamps, ten actual different-shape cycles if available, then same-cache and empty-cache fresh interpreter. Uses NONE_LOW and CPU six threads. Isolated cache, no cloud, sequential CPU/GPU (not normal dual lane reproduction). Log is persistent and exportable after process failure. No guarantee of reproducing the original process state or concurrent CPU load; no repair claimed.
+
+
+## v0.2.13 OpenCL queue lifecycle trace
+Pinned MNN and JNI rebuild. Replay-thread-only durable vendor API traces for queue creation, retain/release, finish, buffer reads/writes, kernel enqueue, queue switch and JNI stage. No extra OpenCL calls or numerical changes. Normal OCR does not enable the file trace. Replay TXT export includes queue trace after interruption. Raw q handles and switch wrapper pointers are different identifier types. Trace timing is not benchmark timing, and other threads are not traced. The historical blank and -36 have not been proven to share one root cause.

@@ -26,7 +26,10 @@ struct StageRecord { uint32_t seq,stage,pid,tid,batch,b,c,h,w,lo,hi,reserved[5];
 static_assert(sizeof(StageRecord)==64,"stage record ABI");
 static StageRecord* journal=nullptr;
 static uint32_t journalSeq=0,journalBatch=0,journalDims[4]={};
+extern "C" void ocr_queue_set_path(const char*);
+extern "C" void ocr_queue_trace(const char*,const char*,const void*,const void*,long long,int);
 static void stage(uint32_t code){
+ ocr_queue_trace("jni_stage","mark",nullptr,nullptr,journalBatch,int(code));
  if(!journal)return;
  uint32_t seq=++journalSeq;
  auto& r=journal[(seq-1)%64];
@@ -38,8 +41,14 @@ static void stage(uint32_t code){
  __atomic_store_n(&r.seq,seq,__ATOMIC_RELEASE);
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_configureJournal(JNIEnv* e,jobject,jstring path){
- if(journal)return JNI_TRUE;
  const char* p=e->GetStringUTFChars(path,nullptr);if(!p)return JNI_FALSE;
+ std::string journalPath(p);
+ auto replay=journalPath.rfind("/replay-stage-");
+ if(replay!=std::string::npos){
+  std::string queuePath=journalPath.substr(0,replay)+"/historical-tensor-queue.txt";
+  ocr_queue_set_path(queuePath.c_str());
+ }
+ if(journal){e->ReleaseStringUTFChars(path,p);return JNI_TRUE;}
  int fd=::open(p,O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC,0600);e->ReleaseStringUTFChars(path,p);
  if(fd<0)return JNI_FALSE;
  if(ftruncate(fd,4096)!=0){::close(fd);return JNI_FALSE;}
