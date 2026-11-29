@@ -74,6 +74,10 @@ object OcrCloudPanel {
         )
         val saved = CloudProviderStore.save(c, raw, key)
         prefs(c).edit().putString(profilePref(modelId), saved.id).apply()
+        if (modelId == MODEL_QWEN_37 || modelId == MODEL_QWEN_38) {
+            CloudModelOptions.saveThinking(c, CloudProviderStore.VISION, saved.id, modelId,
+                prefs(c).getBoolean("thinking_" + modelId, false))
+        }
         return saved
     }
 
@@ -122,12 +126,15 @@ object OcrCloudPanel {
         selectedModel(c) == MODEL_QWEN_37 || selectedModel(c) == MODEL_QWEN_38
 
     fun thinkingEnabled(c: Context): Boolean {
-        val p = profile(c, selectedModel(c)) ?: return false
+        val model = selectedModel(c)
+        val p = profile(c, model) ?: return prefs(c).getBoolean("thinking_" + model, false)
         return CloudModelOptions.get(c, CloudProviderStore.VISION, p.id, p.model).thinking
     }
 
     fun setThinkingEnabled(c: Context, enabled: Boolean) {
-        val p = profile(c, selectedModel(c)) ?: return
+        val model = selectedModel(c)
+        prefs(c).edit().putBoolean("thinking_" + model, enabled).apply()
+        val p = profile(c, model) ?: return
         CloudModelOptions.saveThinking(c, CloudProviderStore.VISION, p.id, p.model, enabled)
     }
 
