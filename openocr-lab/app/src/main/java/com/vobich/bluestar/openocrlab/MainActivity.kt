@@ -589,14 +589,14 @@ class MainActivity:Activity(){
      val parallel=coopMode?.let{selectedMode->
       val client=gpu
       val before=client?.completedInferences?:0L
-      try{engine.cooperate(bm,bgr,rows.flatten(),official,client,selectedMode,::note)}
+      try{engine.cooperate(bm,bgr,rows.flatten(),official,client,selectedMode,::note,evidence)}
       catch(t:GpuTransportLost){
        // Only the known race between preflight and the first GPU send.
        // Reader has joined both lanes; no partial result is ever published.
        if(client==null||!GpuRecoveryPolicy.allow(selectedMode,t.beforeSend,before,client.completedInferences))throw t
        note("GPU_PRE_DISPATCH_RECOVERY attempt=1 discarded_partial_results=1 reason="+t.message)
        ensureGpu(nt,tuning,::note,forceNew=true)
-       engine.cooperate(bm,bgr,rows.flatten(),official,gpu,selectedMode,::note)
+       engine.cooperate(bm,bgr,rows.flatten(),official,gpu,selectedMode,::note,evidence)
       }
      }
      var cooperativeIndex=0

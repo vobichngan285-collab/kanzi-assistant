@@ -57,7 +57,7 @@ internal object OcrEvidence{
  private const val MIN_FREE=256L*1024*1024
  private const val MAX_TOTAL=1024L*1024*1024
  fun root(c:Context)=File(c.filesDir,"ocr-evidence")
- fun mode(c:Context)=OcrPreferences.index(c,"diagnostic_mode",1,3)
+ fun mode(c:Context)=OcrPreferences.index(c,"diagnostic_mode",2,3)
  fun stats(c:Context):Pair<Int,Int>{
   val dirs=root(c).listFiles()?.filter{it.isDirectory}.orEmpty()
   val good=dirs.count{File(it,"02_ocr_input.png").isFile&&File(it,"03_detection_boxes.png").isFile&&runCatching{File(it,"image_status.txt").readText().startsWith("COMPLETE")}.getOrDefault(false)}

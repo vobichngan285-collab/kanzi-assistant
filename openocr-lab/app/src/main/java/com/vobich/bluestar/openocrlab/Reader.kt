@@ -143,7 +143,7 @@ class Reader(context:Context, asset:String,threads:Int=4):AutoCloseable {
    }
   }
  }
- internal fun cooperate(source:Bitmap,bgr:Mat,boxes:List<TextLocator.Box>,official:Boolean,gpu:GpuClient?,mode:CoopMode,note:(String)->Unit):List<Answer>{
+ internal fun cooperate(source:Bitmap,bgr:Mat,boxes:List<TextLocator.Box>,official:Boolean,gpu:GpuClient?,mode:CoopMode,note:(String)->Unit,evidence:EvidenceRun?=null):List<Answer>{
   if(boxes.isEmpty())return emptyList()
   val mixed=mode.mixed
   require(mode.cpuOnly||gpu!=null)
@@ -216,14 +216,17 @@ class Reader(context:Context, asset:String,threads:Int=4):AutoCloseable {
        val padMs=ms(System.nanoTime()-padAt)
        details="gpu_shape="+gpuShape.contentToString()+" gpu_pad_ms="+padMs+" real_rows="+j.ids.size+" dummy_rows="+(gpuShape[0]-j.ids.size)
        var actualOutputShape="unavailable"
+       val evidenceBatch=TensorEvidence.input(evidence,j.ordinal,j.ids,gpuShape,padded)
        try{
         val o=gpu!!.infer(padded,gpuShape)
         actualOutputShape=o.shape.contentToString()
+        TensorEvidence.output(evidence,evidenceBatch,o.shape,o.values)
         details=o.detail+" compact_bytes="+o.values.size*4+" "+details
         require(o.shape[0].toLong()==gpuShape[0])
         val realShape=o.shape.copyOf().apply{this[0]=j.ids.size}
         decodeCompact(FixedGpuInput.realPrefix(o.values,o.shape,j.ids.size),realShape,j.shape[3].toInt())
        }catch(t:Throwable){
+        TensorEvidence.failure(evidence,evidenceBatch,t)
         synchronized(lock){finished.add("GPU_BATCH_FAIL ordinal="+j.ordinal+" ids="+j.ids+" original_shape="+j.shape.contentToString()+" output_shape="+actualOutputShape+" "+details+" error="+t.message)}
         throw t
        }
