@@ -70,7 +70,7 @@ class MainActivity:Activity(){
  private data class Input(val task:CameraTask,val decode:()->Bitmap)
  private var currentTask:CameraTask?=null
  private var latestInput:Input?=null
- private data class LocalStream(val serial:Int,val origin:Long,val queue:java.util.ArrayDeque<String> = java.util.ArrayDeque(),val pending:MutableSet<String> = mutableSetOf(),var next:Int=0,var finished:Boolean=false,var failed:Boolean=false)
+ private data class LocalStream(val serial:Int,val origin:Long,val queue:java.util.ArrayDeque<String> = java.util.ArrayDeque(),val pending:MutableSet<String> = mutableSetOf(),var next:Int=0,var finished:Boolean=false,var failed:Boolean=false,val autoTask:Long?=null,var autoFirstStart:Long=-1L,var autoLastDone:Long=-1L,var autoChars:Int=0)
  private var localStream:LocalStream?=null
  private fun now()=SystemClock.elapsedRealtime()
  private fun cameraLog(s:String){runCatching{history.append("CAMERA "+s)}}
@@ -202,9 +202,25 @@ class MainActivity:Activity(){
   if(text.isBlank()){if(task.auto)scheduleAuto(OcrPreferences.interval(this));return}
   if(task.auto){
    if(!task.bypass&&AutoTextRepeat.same(previousAutoText,text)){cameraLog("AUTO_DUPLICATE task="+task.id);scheduleAuto(OcrPreferences.interval(this));return}
-   previousAutoText=text;autoSpeech=task.id;if(filterSpeech(text).isNotBlank())captureFeedback?.signalAutoSpeech();speak(text,task.origin)
+   previousAutoText=text;autoSpeech=task.id;startAutoSpeech(task,text)
   }else if(OcrCloudPanel.enabled(this))startCloud(text,task.origin,currentRun)
   else if(!streamed)speak(text,task.origin)
+ }
+ private fun startAutoSpeech(task:CameraTask,text:String){
+  val chunks=AutoSpeechParts.split(filterSpeech(text),TextToSpeech.getMaxSpeechInputLength())
+  if(chunks.isEmpty()){speechFinished();return}
+  stopSpeech()
+  val state=LocalStream(serial,task.origin,autoTask=task.id,autoChars=chunks.sumOf{it.count{c->c.isLetterOrDigit()}})
+  state.queue.addAll(chunks);state.finished=true;localStream=state;lastIndex=-1
+  voiceNote("自动分段朗读：段数="+chunks.size+" 字符="+state.autoChars)
+  pumpLocal(state)
+ }
+ private fun failAutoSpeech(state:LocalStream){
+  if(state.autoTask!=null&&gate.accepts(state.autoTask)&&gate.automatic){
+   voiceNote("自动朗读异常，已停止自动扫描")
+   changeMode(false)
+   Toast.makeText(this,"语音引擎朗读异常，请检查语音设置后重新开启自动模式",Toast.LENGTH_LONG).show()
+  }
  }
  private fun speechFinished(){
   val id=autoSpeech?:return
@@ -299,11 +315,11 @@ class MainActivity:Activity(){
     if(!OcrPreferences.followRate(this))tts?.setSpeechRate(OcrPreferences.rate(this))
     tts?.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
      override fun onStart(id:String){val at=now();runOnUiThread{
-      if(!isDestroyed&&id==serial.toString()+":0")voiceNote("首段开始回调："+(at-speechOrigin)+" ms；入队至回调："+(at-queuedAt)+" ms")
+      if(!isDestroyed&&id==serial.toString()+":0"){localStream?.takeIf{it.serial==serial&&it.autoTask!=null}?.autoFirstStart=at;voiceNote("首段开始回调："+(at-speechOrigin)+" ms；入队至回调："+(at-queuedAt)+" ms")}
      }}
      override fun onDone(id:String){val at=now();runOnUiThread{
       val local=localStream
-      if(!isDestroyed&&local!=null&&local.serial==serial&&local.pending.remove(id)){pumpLocal(local);return@runOnUiThread}
+      if(!isDestroyed&&local!=null&&local.serial==serial&&local.pending.remove(id)){if(local.autoTask!=null)local.autoLastDone=at;pumpLocal(local);return@runOnUiThread}
       if(!isDestroyed&&cloudRequest==null&&id==serial.toString()+":"+lastIndex){voiceNote("朗读完成回调："+(at-speechOrigin)+" ms");speechFinished()}
      }}
      override fun onError(id:String){onError(id,TextToSpeech.ERROR)}
@@ -317,26 +333,33 @@ class MainActivity:Activity(){
    }else{localStream?.let{failLocal(it,TextToSpeech.ERROR)};pending=null;voiceNote("系统 TTS 初始化失败，请检查手机文字转语音设置");speechError()}
   }},OcrPreferences.engine(this).ifBlank{null})
  }
- // Only local manual OCR uses this stream. Original replay, auto and cloud speech stay unchanged.
+ // Manual OCR streams prefixes; auto uses the same queue after full-text dedup.
  private fun failLocal(state:LocalStream,code:Int){
   if(localStream!==state||state.failed)return
   state.failed=true;state.queue.clear();state.pending.clear();tts?.stop()
   voiceNote("离线流式朗读失败："+code)
+  if(state.autoTask!=null)failAutoSpeech(state)
  }
  private fun pumpLocal(state:LocalStream){
   if(localStream!==state||state.serial!=serial||state.failed)return
+  if(state.autoTask!=null&&(!gate.accepts(state.autoTask)||!gate.automatic))return
   if(ttsFailed){failLocal(state,TextToSpeech.ERROR);return}
   if(!ttsReady)return
   val engine=tts?:return
   while(state.pending.size<3&&state.queue.isNotEmpty()){
    val chunk=state.queue.removeFirst();val i=state.next++;val id=serial.toString()+":"+i
-   if(i==0){speechOrigin=state.origin;queuedAt=now();voiceNote("离线首段入队："+(queuedAt-state.origin)+" ms")}
+   if(i==0){speechOrigin=state.origin;queuedAt=now();voiceNote("离线首段入队："+(queuedAt-state.origin)+" ms");if(state.autoTask!=null)captureFeedback?.signalAutoSpeech()}
    state.pending.add(id)
    val code=engine.speak(chunk,if(i==0)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,id)
    if(code!=TextToSpeech.SUCCESS){state.pending.remove(id);failLocal(state,code);return}
   }
   if(state.finished&&state.queue.isEmpty()&&state.pending.isEmpty()){
+   if(state.autoTask!=null&&state.autoChars>=40&&(state.autoFirstStart<0||state.autoLastDone-state.autoFirstStart<100)){
+    voiceNote("自动朗读完成回调异常：字符="+state.autoChars+" 播放回调跨度="+(state.autoLastDone-state.autoFirstStart)+" ms")
+    failAutoSpeech(state);return
+   }
    localStream=null;voiceNote("离线流式朗读自然完成："+(now()-state.origin)+" ms")
+   if(state.autoTask!=null)speechFinished()
   }
  }
  private fun speak(text:String,origin:Long){
@@ -362,7 +385,7 @@ class MainActivity:Activity(){
   history=ExperimentHistory(this)
   if(Build.VERSION.SDK_INT>=30)box.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(t:String)=TextView(this).apply{text=t;textSize=18f;box.addView(this)}
-  label("蓝星 OCR v0.2.22 · 运行诊断")
+  label("蓝星 OCR v0.2.23 · 运行诊断")
   choose=Button(this).apply{text="选择相册原图";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},9)}}
   preview=ImageView(this).apply{adjustViewBounds=true;maxHeight=650;box.addView(this)}
   dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);box.addView(this)}
