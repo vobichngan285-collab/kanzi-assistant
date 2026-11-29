@@ -6,11 +6,11 @@ android {
  namespace = "com.vobich.bluestar.openocrlab"
  compileSdk = 36
  defaultConfig {
-  applicationId = "com.vobich.bluestar.openocrlab.cameratrace027"
+  applicationId = "com.vobich.bluestar.openocrlab.freshkernel029"
   minSdk = 28
   targetSdk = 35
-  versionCode = 24
-  versionName = "0.2.7"
+  versionCode = 26
+  versionName = "0.2.9"
   ndk { abiFilters += "arm64-v8a" }
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

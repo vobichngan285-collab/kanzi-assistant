@@ -1,0 +1,155 @@
+name: BlueStar OCR v0.2.9 dual queue fresh Kernel experiment
+on:
+  push:
+    branches: [exp/bluestar-camera-fresh-kernel-v029-20261129]
+    paths: ['openocr-lab/**','.github/workflows/bluestar-camera-fresh-kernel-v029.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/exp/bluestar-camera-fresh-kernel-v029-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: lightbringer/clipper-java
+          ref: 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          path: clipper-upstream
+          persist-credentials: false
+      - name: Vendor pinned Clipper Java source
+        run: |
+          set -euo pipefail
+          test "$(git -C clipper-upstream rev-parse HEAD)" = 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          mkdir -p openocr-lab/app/src/main/java/de/lighti/clipper
+          cp clipper-upstream/Clipper/src/de/lighti/clipper/*.java openocr-lab/app/src/main/java/de/lighti/clipper/
+          cp clipper-upstream/license.txt Clipper-Java-LICENSE.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Verify unchanged v0.2.7 app source
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 0c4e9aa1475883a39c8e983e69d75fa4f8d04c5f
+          git diff --name-only FETCH_HEAD HEAD -- openocr-lab > changed-files.txt
+          python - <<'PY'
+          from pathlib import Path
+          allowed={"openocr-lab/gpu/ocr_mnn_jni.cpp","openocr-lab/gpu/build_android_mnn.sh","openocr-lab/gpu/fix_mali_kernel_recycle.py","openocr-lab/app/build.gradle.kts","openocr-lab/README.md"}
+          actual=set(Path('changed-files.txt').read_text().splitlines())
+          assert actual<=allowed,actual-allowed
+          PY
+          git diff --exit-code FETCH_HEAD -- openocr-lab/app/src openocr-lab/gpu/instrument_mnn.py openocr-lab/gpu/fix_reduce_mean.py
+          python -m py_compile openocr-lab/gpu/fix_mali_kernel_recycle.py
+      - name: Extract frozen v0.2.7 model assets
+        run: |
+          set -euo pipefail
+          BASE=https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-camera-native-trace-v027-20261129
+          curl -fL --retry 3 "$BASE/BlueStar_OCR_0.2.7.apk" -o baseline.apk
+          echo '1da22163c7d38590f098b2051e13b4a1c127fb44ad0e7298c8311c857d4caec4  baseline.apk' | sha256sum -c -
+          for f in OpenOCR-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json; do curl -fL --retry 3 "$BASE/$f" -o "$f"; done
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          root=Path('openocr-lab/app/src/main')
+          with ZipFile('baseline.apk') as z:
+              for n in z.namelist():
+                  if n.startswith('assets/') and not n.startswith('assets/dexopt/') and not n.endswith('/'):
+                      p=root/n
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      p.write_bytes(z.read(n))
+          PY
+      - name: Install native build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build clang
+      - uses: actions/checkout@v4
+        with:
+          repository: alibaba/MNN
+          ref: c35f14f3ab5cb65094863b9a0e888370b027a670
+          path: mnn-src
+          persist-credentials: false
+          submodules: recursive
+      - name: Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+      - name: Build pinned MNN and JNI with fresh kernels and original dual queues
+        run: |
+          set -euo pipefail
+          bash openocr-lab/gpu/build_android_mnn.sh
+          unzip -p baseline.apk lib/arm64-v8a/libc++_shared.so > openocr-lab/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+          TOOL="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64"
+          "$TOOL/bin/llvm-nm" -D openocr-lab/app/src/main/jniLibs/arm64-v8a/libMNN.so | grep -E 'ocr_kernel_reset|ocr_kernel_get'
+      - name: Build and run unit tests
+        working-directory: openocr-lab
+        run: gradle --no-daemon --max-workers=2 :app:testReleaseUnitTest :app:assembleRelease
+      - name: Verify only MNN and JNI changed in native and asset archive
+        run: |
+          set -euo pipefail
+          APK=openocr-lab/app/build/outputs/apk/release/app-release.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.openocrlab.freshkernel029' versionCode='26' versionName='0.2.9'" badging.txt
+          grep -F android.permission.INTERNET badging.txt
+          grep -F android.permission.CAMERA badging.txt
+          "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest-tree.txt
+          grep -F ':gpu_worker' manifest-tree.txt
+          mkdir -p release
+          python - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          import hashlib,json
+          def hashes(z):
+              return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/') and ((n.startswith('assets/') and not n.startswith('assets/dexopt/')) or n.startswith('lib/'))}
+          with ZipFile('baseline.apk') as a, ZipFile('openocr-lab/app/build/outputs/apk/release/app-release.apk') as b:
+              old,new=hashes(a),hashes(b)
+              assert old.keys()==new.keys(), (old.keys()-new.keys(),new.keys()-old.keys())
+              diff={n for n in old if old[n]!=new[n]}
+              assert diff=={'lib/arm64-v8a/libocr_mnn_jni.so','lib/arm64-v8a/libMNN.so'},diff
+              Path('release/frozen-binary-verification.json').write_text(json.dumps({'baseline_sha256':'1da22163c7d38590f098b2051e13b4a1c127fb44ad0e7298c8311c857d4caec4','changed':sorted(diff),'original':old,'experiment':new},indent=2))
+              print('V027_ALL_OTHER_NATIVE_AND_MODEL_ASSETS_IDENTICAL',len(old)-2)
+          PY
+          TOOL="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64"
+          for so in libMNN.so libocr_mnn_jni.so; do
+            unzip -p "$APK" "lib/arm64-v8a/$so" > "$so.packaged"
+            "$TOOL/bin/llvm-readelf" --notes "$so.packaged" | grep -F 'Build ID:' | diff - <(grep -F 'Build ID:' "native-symbols/$so.build-id.txt")
+          done
+          tar -czf release/BlueStar_OCR_0.2.9_native_symbols.tar.gz native-symbols
+          cp "$APK" release/BlueStar_OCR_0.2.9.apk
+          cp openocr-lab/README.md OpenOCR-LICENSE.txt MNN-LICENSE.txt Clipper-Java-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json MNN-diagnostics.patch release/
+          (cd release && sha256sum *.apk *.tar.gz *.json > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: camera-fresh-kernel
+          path: release/
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: camera-fresh-kernel
+          path: release
+      - name: Publish verified experiment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          TAG=bluestar-camera-fresh-kernel-v029-20261129
+          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星 OCR v0.2.9 双队列Kernel复用隔离实验" --notes-file release/README.md --prerelease --draft; fi
+          gh release view "$TAG" --json targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha'
+          for i in 1 2 3; do gh release upload "$TAG" release/* && break; test "$i" != 3; sleep 5; done
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json isDraft,targetCommitish,assets | jq -e --arg sha "$GITHUB_SHA" '.isDraft == false and .targetCommitish == $sha and any(.assets[]; .name == "BlueStar_OCR_0.2.9.apk" and .size > 0)'

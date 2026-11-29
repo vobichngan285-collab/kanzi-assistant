@@ -54,6 +54,8 @@ extern "C" void ocr_device_reset();
 extern "C" const char* ocr_device_get();
 extern "C" void ocr_io_reset();
 extern "C" const char* ocr_io_get();
+extern "C" void ocr_kernel_reset();
+extern "C" const char* ocr_kernel_get();
 using Clock=std::chrono::steady_clock;
 static double ms(Clock::time_point t){return std::chrono::duration<double,std::milli>(Clock::now()-t).count();}
 struct State{
@@ -175,7 +177,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn
 }
 extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_run(JNIEnv* e,jobject,jlong handle,jobject input,jlongArray dims){
  try{
-  auto s=state(handle);ocr_io_reset();check(e->GetArrayLength(dims)==4,"expected rank4");
+  auto s=state(handle);ocr_io_reset();ocr_kernel_reset();check(e->GetArrayLength(dims)==4,"expected rank4");
   jlong raw[4];e->GetLongArrayRegion(dims,0,4,raw);
   std::vector<int> shape;size_t count=1;
   for(auto x:raw){check(x>0&&x<=4096,"invalid input dimension");shape.push_back((int)x);count*=x;}
@@ -231,7 +233,7 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_Nat
   std::ostringstream log;
   log<<"requested="<<s->requested<<" reported_primary="<<(backendOK?types[0]:-1)<<" selected_device="<<ocr_device_get()
      <<" mean_fp32_accum_patch=v0111"<<" gpu_tuning="<<(s->tuning==0?"FAST":"NONE")<<" precision_policy="<<(s->tuning==2?"NORMAL_FP16_STORAGE":s->tuning==3?"LOW_FP16_COMPUTE":"HIGH_FP32")<<" integer_index_readback="<<(s->tuning>=2?1:0)<<" resized="<<resized<<" resize_ms="<<resize<<" input_copy_ms="<<upload<<" run_submit_ms="<<execute
-     <<" output_copy_sync_jni_ms="<<download<<" cache_update_ms="<<cacheMs<<" cache_update_rc="<<cacheRc<<" runtime_reported_memory_mb="<<memory<<" "<<trace<<" "<<ocr_io_get();
+     <<" output_copy_sync_jni_ms="<<download<<" cache_update_ms="<<cacheMs<<" cache_update_rc="<<cacheRc<<" runtime_reported_memory_mb="<<memory<<" "<<trace<<" "<<ocr_io_get()<<" "<<ocr_kernel_get();
   s->info=log.str();
   stage(27);return values;
  }catch(const std::exception& x){if(!e->ExceptionCheck()){std::string why=std::string(x.what())+" "+ocr_io_get();fail(e,why.c_str());}return nullptr;}
