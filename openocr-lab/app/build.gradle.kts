@@ -6,11 +6,11 @@ android {
  namespace = "com.vobich.bluestar.openocrlab"
  compileSdk = 36
  defaultConfig {
-  applicationId = "com.vobich.bluestar.openocrlab.resourceroot0217"
+  applicationId = "com.vobich.bluestar.openocrlab.gemmstate0218"
   minSdk = 28
   targetSdk = 35
-  versionCode = 34
-  versionName = "0.2.17"
+  versionCode = 35
+  versionName = "0.2.18"
   ndk { abiFilters += "arm64-v8a" }
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

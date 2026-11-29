@@ -28,7 +28,7 @@ class TensorReplayActivity:Activity(){
  private lateinit var cancel:Button
  private lateinit var export:Button
  private lateinit var experiment:Spinner
- private val modes=listOf("1 原始故障对照","2 动态 Buffer 不复用","3 临时计算 Buffer 不复用","4 每次新建输入输出暂存 Buffer","5 禁止临时节点替换底层 Buffer","6 Resize 开始清空 LWS 缓存","7 内存生命周期追踪","8 内核参数、工作尺寸与容量追踪")
+ private val modes=listOf("1 原始故障对照（详细取证）","2 GEMM 执行条件修正","3 清除残留前后处理内核","4 清除完整旧 GEMM 状态","5 每次按尺寸重选 GEMM","6 重选 GEMM（轻量长循环）")
  private val report get()=File(filesDir,"historical-tensor-replay.txt")
  private val queueTrace get()=File(filesDir,"historical-tensor-queue.txt")
  private data class Batch(val key:String,val shape:LongArray,val sha:String,val ids:IntArray,val stamp:Long)
@@ -37,7 +37,7 @@ class TensorReplayActivity:Activity(){
   super.onCreate(state)
   val bg=Color.rgb(8,27,50);val white=Color.rgb(243,248,255)
   val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;fitsSystemWindows=true;setPadding(24,24,24,24);setBackgroundColor(bg)}
-  val title=TextView(this).apply{text="历史张量重放实验 v0.2.17";textSize=23f;setTextColor(white)};root.addView(title)
+  val title=TextView(this).apply{text="历史张量重放实验 v0.2.18";textSize=23f;setTextColor(white)};root.addView(title)
   fun button(label:String,action:()->Unit)=Button(this).apply{text=label;isAllCaps=false;setOnClickListener{action()};root.addView(this)}
   root.addView(TextView(this).apply{text="选择实验组（点击下拉菜单）";textSize=16f;setTextColor(white)})
   experiment=Spinner(this).apply{
@@ -56,10 +56,10 @@ class TensorReplayActivity:Activity(){
   }
   cancel=button("停止实验"){cancelled.set(true);status.text="将在当前推理返回后停止"}
   export=button("导出重放结果 TXT"){
-   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Tensor_Replay_0.2.17.txt")},42)
+   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Tensor_Replay_0.2.18.txt")},42)
   }
   cancel.isEnabled=false;export.isEnabled=report.isFile
-  status=TextView(this).apply{textSize=16f;setTextColor(white);text=if(report.isFile)"已有重放记录，可直接导出。再次运行将追加记录。" else "选择原始 Diagnostics (10).zip，依次运行八组。每组使用独立进程及 Session，完成后会自动退出实验界面。重新进入后选择下一组，日志追加保存。实验不修改正常识别。"}
+  status=TextView(this).apply{textSize=16f;setTextColor(white);text=if(report.isFile)"已有重放记录，可直接导出。再次运行将追加记录。" else "选择原始 Diagnostics (10).zip，依次运行六组。每组使用独立进程及 Session，完成后会自动退出实验界面。重新进入后选择下一组，日志追加保存。实验不修改正常识别。"}
   root.addView(ScrollView(this).apply{addView(status)},LinearLayout.LayoutParams(-1,0,1f))
   setContentView(root)
  }
@@ -77,7 +77,7 @@ class TensorReplayActivity:Activity(){
    var fatalIO=false
    try{
     val marker="mode="+mode+" label="+modes[mode]+" pid="+android.os.Process.myPid()+" start_ns="+SystemClock.elapsedRealtimeNanos()
-    report.appendText("\nREPLAY_BEGIN version=0.2.17 precision=NONE_LOW cpu_threads=6 isolated_process=1 sequential_cpu_gpu=1 pre_read_finish=1 transfer_guard=1 resource_root_experiment=1 segments=0 "+marker+"\n")
+    report.appendText("\nREPLAY_BEGIN version=0.2.18 precision=NONE_LOW cpu_threads=6 isolated_process=1 sequential_cpu_gpu=1 pre_read_finish=1 transfer_guard=1 gemm_state_experiment=1 segments=0 "+marker+"\n")
     queueTrace.appendText("\nTRIAL_QUEUE_BEGIN "+marker+"\n")
     val zip=File(dir,"archive.zip")
     contentResolver.openInputStream(uri)?.use{src->zip.outputStream().use{dst->
@@ -215,9 +215,11 @@ class TensorReplayActivity:Activity(){
     cpuReference(session,aData.duplicate().apply{rewind()},b.shape) to cpuReference(session,bData.duplicate().apply{rewind()},failure.shape)
    }
    val refA=refs.first;val refB=refs.second
+   val nativeMode=mode+7
+   val cycles=when(mode){0->1;5->10;else->3}
    line("CPU_REFERENCE_A "+desc(refA,chars))
    line("CPU_REFERENCE_B "+desc(refB,chars))
-   line("TRIAL_PLAN mode="+mode+" A_shape="+b.shape.contentToString()+" B_shape="+failure.shape.contentToString()+" B_key="+failure.key+" B_sha="+failure.sha+" resource_policy="+modes[mode]+" segments=0 exact_endpoints=1")
+   line("TRIAL_PLAN mode="+mode+" A_shape="+b.shape.contentToString()+" B_shape="+failure.shape.contentToString()+" B_key="+failure.key+" B_sha="+failure.sha+" resource_policy="+modes[mode]+" native_mode="+nativeMode+" requested_cycles="+cycles+" segments=0 exact_endpoints=1")
    val m=File(dir,"rep.mnn");assets.open("rep-compact.mnn").use{src->m.outputStream().use{src.copyTo(it)}}
    val cache=File(dir,"replay.cache")
    val journal=File(filesDir,"replay-stage-"+android.os.Process.myPid()+"-"+SystemClock.elapsedRealtimeNanos()+".bin")
@@ -236,18 +238,18 @@ class TensorReplayActivity:Activity(){
    var numericalPass=true
    var completed=0
    // Do not reuse a suspect session across trials; numerical errors stop the trial and retire process.
-   NativeMnn(m.absolutePath,3,6,cache.absolutePath,GpuTuning.NONE_LOW,journal.absolutePath,mode).use{e->
-    line("FRESH_OPEN "+e.details()+" resource_mode="+mode)
+   NativeMnn(m.absolutePath,3,6,cache.absolutePath,GpuTuning.NONE_LOW,journal.absolutePath,nativeMode).use{e->
+    line("FRESH_OPEN "+e.details()+" resource_mode="+nativeMode)
     repeat(6){i->if(numericalPass&&!run(e,"A_WARMUP_"+(i+1),aData,b.shape,refA))numericalPass=false}
     if(numericalPass){
-     for(cycle in 1..(if(mode==0||mode>=6)1 else 3)){
+     for(cycle in 1..cycles){
       if(!run(e,"B_"+cycle,bData,failure.shape,refB)){numericalPass=false;break}
       if(!run(e,"A_RETURN_"+cycle,aData,b.shape,refA)){numericalPass=false;break}
       completed=cycle
      }
     }
    }
-   line("TRIAL_COMPLETE mode="+mode+" round_trips="+completed+" numerical_pass="+numericalPass+" requested_cycles="+(if(mode==0||mode>=6)1 else 3))
+   line("TRIAL_COMPLETE mode="+mode+" round_trips="+completed+" numerical_pass="+numericalPass+" requested_cycles="+cycles)
 
   }
  }

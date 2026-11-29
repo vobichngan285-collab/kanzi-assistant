@@ -8,6 +8,7 @@ python openocr-lab/gpu/trace_opencl_queues.py
 python openocr-lab/gpu/sync_readback.py
 python openocr-lab/gpu/segment_checkpoints.py
 python openocr-lab/gpu/resource_trials.py
+python openocr-lab/gpu/gemm_state_trials.py
 # The pinned MNN Android command-mode Release branch adds -s at link time,
 # destroying DWARF before we can archive it. Remove only that flag; keep
 # Release/O3 and every existing inference option intact.

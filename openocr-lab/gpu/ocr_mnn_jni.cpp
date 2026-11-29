@@ -36,7 +36,7 @@ extern "C" void ocr_resource_set(int);
 static thread_local int requestedSegments=0;
 struct SegmentScope {explicit SegmentScope(int n){ocr_segment_begin(n);}~SegmentScope(){ocr_segment_end();}};
 static thread_local bool replaySync=false;
-extern "C" JNIEXPORT void JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_setResourceTrial(JNIEnv*,jobject,jint n){ocr_resource_set(replaySync&&n>=0&&n<=7?n:0);}
+extern "C" JNIEXPORT void JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_setResourceTrial(JNIEnv*,jobject,jint n){ocr_resource_set(replaySync&&n>=0&&n<=12?n:0);}
 extern "C" JNIEXPORT void JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_setReplaySegments(JNIEnv*,jobject,jint n){requestedSegments=(replaySync&&n>0&&n<=64)?n:0;}
 struct ScopedReadSync { explicit ScopedReadSync(bool enable){ocr_queue_read_sync(enable?1:0);} ~ScopedReadSync(){ocr_queue_read_sync(0);} };
 extern "C" void ocr_queue_trace(const char*,const char*,const void*,const void*,long long,int);
