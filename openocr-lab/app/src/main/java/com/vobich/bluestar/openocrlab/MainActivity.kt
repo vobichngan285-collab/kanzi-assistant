@@ -24,6 +24,8 @@ class MainActivity:Activity(){
  private lateinit var threads:Spinner;private lateinit var dbSize:Spinner
  private lateinit var backend:Spinner
  private lateinit var tuningChoice:Spinner
+ private lateinit var shapeChoice:Spinner
+ private var isolateShapes=true
  private lateinit var history:ExperimentHistory
  private lateinit var evidence:CrashEvidence
  private var sampleId=""
@@ -57,6 +59,7 @@ class MainActivity:Activity(){
    unavailable!=null->unavailable
    gpuThreads!=nt->"thread_configuration_changed"
    old.tuning!=tuning->"tuning_configuration_changed"
+   old.isolateShapes!=isolateShapes->"shape_policy_changed"
    else->null
   }
   val recovering=old!=null&&(forceNew||unavailable!=null)
@@ -69,7 +72,7 @@ class MainActivity:Activity(){
     note("GPU_SESSION_CLOSE generation=$gpuGeneration reason=$reason")
     gpu=null;old.close()
    }
-   val created=GpuClient(applicationContext,nt,tuning)
+   val created=GpuClient(applicationContext,nt,tuning,isolateShapes)
    gpu=created;gpuThreads=nt;gpuGeneration++
    note("GPU_CONNECTION_READY generation=$gpuGeneration recovered=$recovering reason=$reason gpu_tuning=$tuning")
   }
@@ -124,7 +127,7 @@ class MainActivity:Activity(){
   worker.execute{evidence.collect(null){history.append(it)}}
   if(Build.VERSION.SDK_INT>=30)box.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(t:String)=TextView(this).apply{text=t;textSize=18f;box.addView(this)}
-  label("蓝星 OpenOCR CPU＋GPU v0.1.13\nGPU原生崩溃取证 · 无重型重放 · 基于冻结v0.1.11")
+  label("蓝星 OpenOCR CPU＋GPU v0.1.14\nGPU原生崩溃取证 · 无重型重放 · 基于冻结v0.1.11")
   choose=Button(this).apply{text="选择相册原图";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},9)}}
   preview=ImageView(this).apply{adjustViewBounds=true;maxHeight=650;box.addView(this)}
   dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);box.addView(this)}
@@ -132,6 +135,7 @@ class MainActivity:Activity(){
   threads=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("CPU 4线程","CPU 2线程","CPU 6线程（默认）"));setSelection(2);box.addView(this)}
   backend=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("原版 ORT CPU（原宽度对照）","CPU＋GPU 协同（固定宽度）","GPU单独识别（固定宽度）","ORT CPU（固定宽度精度对照）","GPU原始形状（精度诊断）","GPU原宽度（仅尾批补齐）","CPU＋GPU协同（原始宽度，尾批CPU）","GPU尾批优先（新会话诊断）"));setSelection(6);box.addView(this)}
   tuningChoice=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("GPU FAST（v0.1.5基线）","GPU NONE（FP32对照）","GPU NONE（FP16存储＋FP32计算）","GPU NONE（FP16存储＋FP16计算，均值修复默认）"));setSelection(3);box.addView(this)}
+  shapeChoice=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("形状隔离：变化时重建GPU会话（实验）","原版：动态形状复用（对照）"));setSelection(0);box.addView(this)}
   run=Button(this).apply{text="开始识别 / 同图复测";box.addView(this);setOnClickListener{test()}}
   status=label("请选择图片")
   voiceStatus=label("系统 TTS 初始化中")
@@ -179,7 +183,7 @@ class MainActivity:Activity(){
    }catch(t:Throwable){runOnUiThread{status.text=t.toString();busy(false)}}
   }
  }
- private fun busy(v:Boolean){busyNow=v;choose.isEnabled=!v;run.isEnabled=!v;mode.isEnabled=!v;threads.isEnabled=!v;dbSize.isEnabled=!v;backend.isEnabled=!v;tuningChoice.isEnabled=!v}
+ private fun busy(v:Boolean){busyNow=v;choose.isEnabled=!v;run.isEnabled=!v;mode.isEnabled=!v;threads.isEnabled=!v;dbSize.isEnabled=!v;backend.isEnabled=!v;tuningChoice.isEnabled=!v;shapeChoice.isEnabled=!v}
  private fun test(){
   if(busyNow)return
   val clicked=now();val bm=source?:return
@@ -189,12 +193,13 @@ class MainActivity:Activity(){
   val longSide=DbResolution.sizes[dbSize.selectedItemPosition]
   val selected=backend.selectedItemPosition
   val tuning=GpuTuning.fromWire(tuningChoice.selectedItemPosition)
+  isolateShapes=shapeChoice.selectedItemPosition==0
   val backendName=listOf("ORT_CPU","CPU_GPU","GPU_ONLY","ORT_CPU_FIXED","GPU_EXACT","GPU_TAIL_FIXED","CPU_GPU_EXACT","GPU_TAIL_FIRST")[selected]
   val coopMode=when(selected){1->CoopMode.MIXED_FIXED;2->CoopMode.GPU_FIXED;3->CoopMode.CPU_FIXED;4->CoopMode.GPU_EXACT;5->CoopMode.GPU_TAIL_FIXED;6->CoopMode.MIXED_EXACT;7->CoopMode.GPU_TAIL_FIRST;else->null}
   val needsGpu=coopMode!=null&&!coopMode.cpuOnly
   val runId=UUID.randomUUID().toString();currentRun=runId;speechRun=""
   val sample=sampleId
-  val header="BEGIN run=$runId sample_sha256=$sample backend=$backendName mode=$name source=${bm.width}x${bm.height} db=$longSide cpu_threads=$nt device=${Build.MODEL} sdk=${Build.VERSION.SDK_INT} time_ms=${System.currentTimeMillis()} db_cache=forced_miss gpu_tuning=${if(needsGpu)tuning.name else "NA"} thermal_start="+(if(Build.VERSION.SDK_INT>=29)(getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus else -1)
+  val header="BEGIN run=$runId sample_sha256=$sample backend=$backendName mode=$name source=${bm.width}x${bm.height} db=$longSide cpu_threads=$nt device=${Build.MODEL} sdk=${Build.VERSION.SDK_INT} time_ms=${System.currentTimeMillis()} db_cache=forced_miss shape_isolation=$isolateShapes gpu_tuning=${if(needsGpu)tuning.name else "NA"} thermal_start="+(if(Build.VERSION.SDK_INT>=29)(getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus else -1)
   try{history.append(header.replaceFirst("BEGIN","START"))}catch(t:Throwable){status.text="无法保存诊断："+t.message;return}
   stopSpeech();lastText="";raw.text="";replay.isEnabled=false;testStart=clicked
   busy(true);output.text="";status.text="OpenOCR RepViT-DB 定位中"

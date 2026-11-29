@@ -38,6 +38,9 @@ class GpuWorker:Service(){
  private var file:File?=null
  private var tuning=GpuTuning.FAST
  private var threadCount=6
+ private var isolateShapes=true
+ private var shapePolicy=ShapeSessionPolicy(true)
+ private var sessionGeneration=0L
  private lateinit var journalFile:File
  override fun onCreate(){
   super.onCreate()
@@ -54,6 +57,8 @@ class GpuWorker:Service(){
       val old=engine;engine=null;old?.close();file?.delete();file=null
       tuning=GpuTuning.fromWire(m.arg2)
       threadCount=m.arg1
+      isolateShapes=m.data.getBoolean("isolate_shapes",true);shapePolicy=ShapeSessionPolicy(isolateShapes)
+      sessionGeneration=0
       val stage=SystemClock.elapsedRealtime()
       val f=File.createTempFile("rep-compact-", ".mnn",cacheDir);file=f
       assets.open("rep-compact.mnn").use{src->f.outputStream().use{src.copyTo(it)}}
@@ -61,10 +66,11 @@ class GpuWorker:Service(){
       val cache=File(cacheDir,tuning.cacheName)
       val before=cache.length()
       engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning,journalFile.absolutePath)
-      b.putString("detail","worker_pid="+android.os.Process.myPid()+" stage_journal="+journalFile.name+" journal_ready="+engine!!.journalReady+" stage_ms="+(loaded-stage)+" load_ms="+(SystemClock.elapsedRealtime()-loaded)+" cache_before_bytes="+before+" "+engine!!.details())
+      sessionGeneration++
+      b.putString("detail","shape_isolation="+isolateShapes+" native_generation="+sessionGeneration+" worker_pid="+android.os.Process.myPid()+" stage_journal="+journalFile.name+" journal_ready="+engine!!.journalReady+" stage_ms="+(loaded-stage)+" load_ms="+(SystemClock.elapsedRealtime()-loaded)+" cache_before_bytes="+before+" "+engine!!.details())
      }
      2->{
-      val e=engine?:error("GPU not initialized")
+      check(engine!=null){"GPU not initialized"}
       @Suppress("DEPRECATION") val mem=m.data.getParcelable<SharedMemory>("tensor")?:error("missing shared tensor")
       try{
        val shape=m.data.getLongArray("shape")?:error("missing input shape")
@@ -74,11 +80,26 @@ class GpuWorker:Service(){
        val bytes=mem.mapReadOnly()
        try{
         val input=bytes.order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val beforeShape=shapePolicy.previousLabel()
+        val needsFresh=shapePolicy.needsFresh(shape)
+        var renewMs=0L
+        if(needsFresh){
+         val started=SystemClock.elapsedRealtime()
+         val staged=file?:error("model not staged")
+         val old=engine;engine=null;old?.close()
+         val cache=File(cacheDir,tuning.cacheName)
+         engine=NativeMnn(staged.absolutePath,3,threadCount,cache.absolutePath,tuning,journalFile.absolutePath)
+         sessionGeneration++
+         renewMs=SystemClock.elapsedRealtime()-started
+        }
+        val e=engine?:error("GPU not initialized")
+        val inferAt=SystemClock.elapsedRealtime()
         var diagnostic=""
         val out=try{e.infer(input,shape)}catch(t:Exception){
          diagnostic="FORENSIC_NATIVE_ERROR no_heavy_replay=1"
          throw IllegalStateException(t.toString()+"\n"+diagnostic,t)
         }
+        val nativeWall=SystemClock.elapsedRealtime()-inferAt
         val dims=e.shape()
         val originalDetail=e.details()
         val invalid=out.size%2!=0||(out.indices step 2).any{i->
@@ -93,10 +114,11 @@ class GpuWorker:Service(){
          diagnostic="FORENSIC_ANOMALY "+reason+" no_heavy_replay=1"
         }
         require(dims.size==3&&dims[0].toLong()==shape[0]&&dims[2]==2&&out.size<=65536&&dims.fold(1L){a,v->a*v}==out.size.toLong())
-        val details=originalDetail+" "+diagnostic
+        val details="shape_isolation=$isolateShapes native_generation=$sessionGeneration previous_shape=$beforeShape renewed=$needsFresh renew_ms=$renewMs native_wall_ms=$nativeWall all_blank=$allBlank "+originalDetail+" "+diagnostic
         val commands=Regex("executed_commands_by_backend=([^ ]*)").find(details)?.groupValues?.get(1).orEmpty()
         check(Regex("(?:^|,)3:[1-9][0-9]*(?:,|$)").containsMatchIn(commands)){"OpenCL did not execute any traced command: "+details}
         if(invalid)throw IllegalStateException("ROOT_ORIGINAL_INVALID "+diagnostic)
+        shapePolicy.completed(shape)
         b.putFloatArray("values",out);b.putIntArray("dims",dims);b.putString("detail",details+" cache_bytes="+File(cacheDir,tuning.cacheName).length())
         b.putLong("pss",Debug.getPss())
        }finally{SharedMemory.unmap(bytes)}
@@ -110,7 +132,8 @@ class GpuWorker:Service(){
       val cache=File(cacheDir,tuning.cacheName)
       val before=cache.length()
       engine=NativeMnn(f.absolutePath,3,m.arg1,cache.absolutePath,tuning,journalFile.absolutePath)
-      b.putString("detail","worker_pid="+android.os.Process.myPid()+" stage_journal="+journalFile.name+" journal_ready="+engine!!.journalReady+" session_reset_ms="+(SystemClock.elapsedRealtime()-started)+" cache_before_bytes="+before+" "+engine!!.details())
+      shapePolicy.reset();sessionGeneration++
+      b.putString("detail","shape_isolation="+isolateShapes+" native_generation="+sessionGeneration+" worker_pid="+android.os.Process.myPid()+" stage_journal="+journalFile.name+" journal_ready="+engine!!.journalReady+" session_reset_ms="+(SystemClock.elapsedRealtime()-started)+" cache_before_bytes="+before+" "+engine!!.details())
      }
      else->error("unknown GPU message")
     }
@@ -130,7 +153,7 @@ class GpuWorker:Service(){
 // Transport loss is separate from engine errors and timeouts. Only a known
 // pre-dispatch loss may be recovered before the first GPU inference of a page.
 internal class GpuTransportLost(message:String,val beforeSend:Boolean):IllegalStateException(message)
-internal class GpuClient(private val context:Context,threads:Int,val tuning:GpuTuning):AutoCloseable{
+internal class GpuClient(private val context:Context,threads:Int,val tuning:GpuTuning,val isolateShapes:Boolean=true):AutoCloseable{
  data class Output(val values:FloatArray,val shape:IntArray,val detail:String)
  private val connected=CountDownLatch(1)
  private val responses=ArrayBlockingQueue<Bundle>(1)
@@ -186,7 +209,7 @@ internal class GpuClient(private val context:Context,threads:Int,val tuning:GpuT
    // still reclaim it, especially when the photo picker backgrounds us.
    bound=context.bindService(Intent(context,GpuWorker::class.java),conn,Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
    check(bound&&connected.await(20,TimeUnit.SECONDS)&&remote!=null&&failureReason==null){"GPU service connection failed: "+failureReason}
-   loadDetail=call(1,Bundle(),threads).getString("detail").orEmpty()
+   loadDetail=call(1,Bundle().apply{putBoolean("isolate_shapes",isolateShapes)},threads).getString("detail").orEmpty()
   }catch(t:Throwable){close();throw t}
  }
  // Called on the OCR executor, never on the UI thread. A live binder is not

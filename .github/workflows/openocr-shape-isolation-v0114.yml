@@ -1,0 +1,134 @@
+name: BlueStar OpenOCR shape isolation v0.1.14
+on:
+  push:
+    branches: [exp/openocr-shape-isolation-v0114-20261129]
+    paths: ['openocr-lab/**','.github/workflows/openocr-shape-isolation-v0114.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: lightbringer/clipper-java
+          ref: 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          path: clipper-upstream
+          persist-credentials: false
+      - name: Vendor pinned Clipper Java source
+        run: |
+          set -euo pipefail
+          test "$(git -C clipper-upstream rev-parse HEAD)" = 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          mkdir -p openocr-lab/app/src/main/java/de/lighti/clipper
+          cp clipper-upstream/Clipper/src/de/lighti/clipper/*.java openocr-lab/app/src/main/java/de/lighti/clipper/
+          cp clipper-upstream/license.txt Clipper-Java-LICENSE.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Verify frozen source and one-variable experiment
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin b631e191414b50e14c9188e743f5af999e7e464e
+          git diff --exit-code FETCH_HEAD -- openocr-lab/gpu
+          git diff --name-only FETCH_HEAD HEAD -- openocr-lab > changed-files.txt
+          python - <<'PY'
+          from pathlib import Path
+          allowed={"openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/GpuWorker.kt","openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/MainActivity.kt","openocr-lab/app/build.gradle.kts","openocr-lab/README.md","openocr-lab/app/src/test/java/com/vobich/bluestar/openocrlab/ShapeSessionPolicyTest.kt","openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/ShapeSessionPolicy.kt"}
+          actual=set(Path('changed-files.txt').read_text().splitlines())
+          assert actual<=allowed,actual-allowed
+          PY
+          git fetch --no-tags --depth=1 origin 278788ccb5b9e0df81f4ad82ce311307fabde10a
+          P=openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab
+          git diff --exit-code FETCH_HEAD -- "$P/Reader.kt" "$P/CoopCore.kt" "$P/GpuTuning.kt" "$P/GpuRecoveryPolicy.kt" "$P/DbLocator.kt" "$P/DbResolution.kt" "$P/FocusPlanner.kt" "$P/OfficialGeometry.kt" "$P/RowPlanner.kt"
+      - name: Extract exact v0.1.13 model and forensic native libraries
+        run: |
+          set -euo pipefail
+          BASE=https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-openocr-crashproof-v0113-20261129
+          curl -fL --retry 3 "$BASE/BlueStar_OpenOCR_Cooperative_0.1.13.apk" -o forensic.apk
+          echo '997eedbb2ac6b0efa0fc3022df7f3fc5ab4255a60a225aa383ddd4bc74f63fcd  forensic.apk' | sha256sum -c -
+          for f in OpenOCR-LICENSE.txt MNN-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json BlueStar_OpenOCR_0.1.13_native_symbols.tar.gz; do curl -fL --retry 3 "$BASE/$f" -o "$f"; done
+          echo '92c8d8b78d5d9a6025564560f6391ca19cdf9c49e246ef75ae13a009dd36fe90  BlueStar_OpenOCR_0.1.13_native_symbols.tar.gz' | sha256sum -c -
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          root=Path('openocr-lab/app/src/main')
+          with ZipFile('forensic.apk') as z:
+              for n in z.namelist():
+                  if n.startswith('assets/') and not n.startswith('assets/dexopt/') and not n.endswith('/'):
+                      p=root/n
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      p.write_bytes(z.read(n))
+              for so in ('libMNN.so','libocr_mnn_jni.so','libc++_shared.so'):
+                  n='lib/arm64-v8a/'+so
+                  p=root/'jniLibs'/'arm64-v8a'/so
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read(n))
+          PY
+          echo '576805263c70e6832af51ba6c63bb6813ba381103a2baafdceadb219bded4300  openocr-lab/app/src/main/assets/rep-compact.mnn' | sha256sum -c -
+      - name: Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+      - name: Build and unit test
+        working-directory: openocr-lab
+        run: gradle --no-daemon --max-workers=2 :app:testReleaseUnitTest :app:assembleRelease
+      - name: Verify exact forensic binaries and no internet permission
+        run: |
+          set -euo pipefail
+          APK=openocr-lab/app/build/outputs/apk/release/app-release.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.openocrlab.shapeisolation0114' versionCode='15' versionName='0.1.14'" badging.txt
+          ! grep -F android.permission.INTERNET badging.txt
+          mkdir -p release
+          python - <<'PY'
+          from zipfile import ZipFile
+          import hashlib,json
+          from pathlib import Path
+          def hashes(z):
+              return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/') and ((n.startswith('assets/') and not n.startswith('assets/dexopt/')) or n.startswith('lib/'))}
+          with ZipFile('forensic.apk') as a, ZipFile('openocr-lab/app/build/outputs/apk/release/app-release.apk') as b:
+              old,new=hashes(a),hashes(b)
+              assert old==new, set(old)^set(new) or {k for k in old if old[k]!=new[k]}
+              Path('release/forensic-binary-verification.json').write_text(json.dumps({'identical':True,'sha256_by_entry':old},indent=2))
+              print('V0113_ALL_NATIVE_AND_MODEL_ASSETS_IDENTICAL',len(old))
+          PY
+          cp "$APK" release/BlueStar_OpenOCR_Shape_Isolation_0.1.14.apk
+          cp openocr-lab/README.md OpenOCR-LICENSE.txt MNN-LICENSE.txt Clipper-Java-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json BlueStar_OpenOCR_0.1.13_native_symbols.tar.gz release/
+          (cd release && sha256sum *.apk *.tar.gz *.json > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shape-isolation
+          path: release/
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: shape-isolation
+          path: release
+      - name: Publish verified independent experiment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          TAG=bluestar-openocr-shape-isolation-v0114-20261129
+          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星 OpenOCR GPU 形状隔离实验 v0.1.14" --notes-file release/README.md --prerelease --draft; fi
+          gh release view "$TAG" --json targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha'
+          for i in 1 2 3; do gh release upload "$TAG" release/* && break; test "$i" != 3; sleep 5; done
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json isDraft,targetCommitish,assets | jq -e --arg sha "$GITHUB_SHA" '.isDraft == false and .targetCommitish == $sha and any(.assets[]; .name == "BlueStar_OpenOCR_Shape_Isolation_0.1.14.apk" and .size > 0)'
