@@ -26,7 +26,8 @@ class PhoneCamera(
  private val texture:TextureView,
  private val deliver:(Long,Frame)->Unit,
  private val failed:(Long?,String)->Unit,
- private val log:(String)->Unit
+ private val log:(String)->Unit,
+ private val fastFrame:(Image)->Long?={null}
 ):TextureView.SurfaceTextureListener {
  data class Frame(val width:Int,val height:Int,val rotation:Int,val jpeg:Boolean,val bytes:ByteArray,val acquiredAt:Long){
   fun bitmap():Bitmap{
@@ -66,6 +67,7 @@ class PhoneCamera(
  private var resumed=false
  private var opening=false
  private var automatic=false
+ private var fast=false
  private var previewEnabled=true
  private var rotation=0
  private var pending:Long?=null
@@ -76,9 +78,10 @@ class PhoneCamera(
  fun start(auto:Boolean){
   resumed=true;automatic=auto;open()
  }
- fun mode(auto:Boolean){
-  if(automatic==auto)return
-  automatic=auto;pending=null
+ fun mode(auto:Boolean,quick:Boolean=false){
+  val nextFast=auto&&quick
+  if(automatic==auto&&fast==nextFast)return
+  automatic=auto;fast=nextFast;pending=null
   if(device!=null)configure()
  }
  fun setPreview(value:Boolean){
@@ -169,9 +172,13 @@ class PhoneCamera(
  private fun repeatPreview(){
   val s=session?:return
   val c=device?:return
-  if(!previewEnabled){s.stopRepeating();return}
+  if(!previewEnabled&&!fast){s.stopRepeating();return}
   val target=surface?:return
-  val req=c.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply{addTarget(target);focus(this)}
+  val req=c.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply{
+   if(previewEnabled)addTarget(target)
+   if(fast)addTarget(reader?.surface?:return)
+   focus(this)
+  }
   s.setRepeatingRequest(req.build(),null,ui)
  }
  private fun dispatch(){
@@ -197,8 +204,9 @@ class PhoneCamera(
   }catch(t:Throwable){inFlight=null;failed(id,"原生采集失败："+t.message);dispatch()}
  }
  private fun onImage(src:ImageReader,token:Int){
-  val image=try{src.acquireNextImage()}catch(_:Exception){null}?:return
+  val image=try{if(fast)src.acquireLatestImage() else src.acquireNextImage()}catch(_:Exception){null}?:return
   if(token!=sessionEpoch||!resumed){image.close();return}
+  if(fast){onFastImage(image);return}
   val id=inFlight
   if(id==null){image.close();return}
   inFlight=null
@@ -213,6 +221,20 @@ class PhoneCamera(
    deliver(id,Frame(w,h,rotation,jpeg,bytes,at))
   }catch(t:Throwable){failed(id,"图像读取失败："+t.message)}
   finally{image.close();dispatch()}
+ }
+ private fun onFastImage(image:Image){
+  var id:Long?=null
+  try{
+   check(image.format==ImageFormat.YUV_420_888)
+   if(image.cropRect!=Rect(0,0,image.width,image.height))return
+   val taskId=fastFrame(image)?:return
+   id=taskId
+   val at=SystemClock.elapsedRealtime()
+   val bytes=pack(image)
+   log("FAST_CAPTURE task=$taskId native=${image.width}x${image.height} copy_ms="+(SystemClock.elapsedRealtime()-at))
+   deliver(taskId,Frame(image.width,image.height,rotation,false,bytes,at))
+  }catch(t:Throwable){if(id!=null)failed(id,"快速采集失败："+t.message) else log("FAST_FRAME_ERROR "+t.message)}
+  finally{image.close()}
  }
  private fun pack(image:Image):ByteArray{
   val w=image.width;val h=image.height
