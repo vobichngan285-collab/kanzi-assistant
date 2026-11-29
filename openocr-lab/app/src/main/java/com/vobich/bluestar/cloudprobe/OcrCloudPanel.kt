@@ -153,11 +153,15 @@ object OcrCloudPanel {
             val cfg = CloudProviderStore.resolveFor(c, CloudProviderStore.VISION, id, "")
             val instruction = prefs(c).getString("task", TASK).orEmpty().ifBlank { TASK }
             cancel.configureArk("off", null)
-            val result = CloudVisionClient.organizeOcr(instruction + "\n\n" + text, cfg, null, cancel) { part ->
-                onPart(part)
+            try {
+                val result = CloudVisionClient.organizeOcr(instruction + "\n\n" + text, cfg, null, cancel) { part ->
+                    onPart(part)
+                }
+                return Result(result.text, result.model, result.requestBytes, result.promptTokens,
+                    result.completionTokens, result.networkMs, result.firstTextMs, result.firstSpeakableMs)
+            } catch (error: Exception) {
+                throw IllegalStateException(ArkOcrPolicy.safe(error.message ?: "云端请求失败", cfg.key))
             }
-            return Result(result.text, result.model, result.requestBytes, result.promptTokens,
-                result.completionTokens, result.networkMs, result.firstTextMs, result.firstSpeakableMs)
         }
     }
 
