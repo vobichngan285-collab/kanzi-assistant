@@ -54,6 +54,14 @@ extern "C" void ocr_device_reset();
 extern "C" const char* ocr_device_get();
 extern "C" void ocr_io_reset();
 extern "C" const char* ocr_io_get();
+extern "C" int ocr_io_error_count();
+extern "C" void ocr_queue_reset();
+extern "C" int ocr_queue_error_count();
+extern "C" const char* ocr_queue_get();
+static void checkOpenCLStatus(const char* phase){
+ if(ocr_io_error_count()||ocr_queue_error_count())
+  throw std::runtime_error(std::string("OPENCL_COMMAND_FAILED phase=")+phase+" "+ocr_io_get()+" "+ocr_queue_get());
+}
 using Clock=std::chrono::steady_clock;
 static double ms(Clock::time_point t){return std::chrono::duration<double,std::milli>(Clock::now()-t).count();}
 struct State{
@@ -175,7 +183,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn
 }
 extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_NativeMnn_run(JNIEnv* e,jobject,jlong handle,jobject input,jlongArray dims){
  try{
-  auto s=state(handle);ocr_io_reset();check(e->GetArrayLength(dims)==4,"expected rank4");
+  auto s=state(handle);ocr_io_reset();ocr_queue_reset();check(e->GetArrayLength(dims)==4,"expected rank4");
   jlong raw[4];e->GetLongArrayRegion(dims,0,4,raw);
   std::vector<int> shape;size_t count=1;
   for(auto x:raw){check(x>0&&x<=4096,"invalid input dimension");shape.push_back((int)x);count*=x;}
@@ -188,6 +196,7 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_Nat
   if(resized){
    stage(11);s->net->resizeTensor(in,shape);stage(12);s->net->resizeSession(s->session);stage(13);
    int status=-1;check(s->net->getSessionInfo(s->session,MNN::Interpreter::RESIZE_STATUS,&status)&&status==0,"resize failed");
+   if(s->requested==3)checkOpenCLStatus("resize");
    s->shape=shape;in=s->net->getSessionInput(s->session,nullptr);
   }
   double resize=ms(t);t=Clock::now();
@@ -197,15 +206,18 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_Nat
   check(host.host<float>()&&host.elementSize()==count,"input host shape");
   std::memcpy(host.host<float>(),data,count*sizeof(float));
   stage(15);check(in->copyFromHostTensor(&host),"input copy failed");stage(16);
+  if(s->requested==3)checkOpenCLStatus("upload");
   double upload=ms(t);t=Clock::now();
   ocr_trace_reset();
   stage(17);auto code=s->net->runSession(s->session);stage(18);
   double execute=ms(t);check(code==MNN::NO_ERROR,"runSession failed");
+  if(s->requested==3)checkOpenCLStatus("execute");
   std::string trace=ocr_trace_get();
   t=Clock::now();
   auto* out=s->net->getSessionOutput(s->session,s->tuning>=2?"compact":nullptr);check(out,"missing output");
   stage(19);MNN::Tensor result(out,MNN::Tensor::CAFFE);
   stage(20);check(out->copyToHostTensor(&result),"output copy failed");stage(21);
+  if(s->requested==3)checkOpenCLStatus("read_compact");
   s->output=result.shape();
   check(s->output.size()==3&&s->output[0]==shape[0]&&s->output[2]==2,"bad output rank/batch");
   auto length=result.elementSize();check(length>0&&length<=128*1024,"output too large");
@@ -217,6 +229,7 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_Nat
    check((idShape.size()==2||(idShape.size()==3&&idShape[2]==1))&&idShape[0]==s->output[0]&&idShape[1]==s->output[1],"integer compact index shape mismatch");
    MNN::Tensor ids(idx,MNN::Tensor::CAFFE);
    stage(23);check(idx->copyToHostTensor(&ids)&&ids.elementSize()*2==length&&ids.host<int32_t>(),"integer compact index copy failed");stage(24);
+   if(s->requested==3)checkOpenCLStatus("read_index");
    std::vector<float> exact(result.host<float>(),result.host<float>()+length);
    for(int i=0;i<ids.elementSize();i++){int32_t id=ids.host<int32_t>()[i];if(id<0||id>=6625){std::ostringstream err;err<<"invalid int32 character index step="<<i<<" actual="<<id<<" compact_float_index="<<exact[2*i]<<" compact_score="<<exact[2*i+1];throw std::runtime_error(err.str());}exact[2*i]=static_cast<float>(id);}
    e->SetFloatArrayRegion(values,0,length,exact.data());
@@ -231,7 +244,7 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_vobich_bluestar_openocrlab_Nat
   std::ostringstream log;
   log<<"requested="<<s->requested<<" reported_primary="<<(backendOK?types[0]:-1)<<" selected_device="<<ocr_device_get()
      <<" mean_fp32_accum_patch=v0111"<<" gpu_tuning="<<(s->tuning==0?"FAST":"NONE")<<" precision_policy="<<(s->tuning==2?"NORMAL_FP16_STORAGE":s->tuning==3?"LOW_FP16_COMPUTE":"HIGH_FP32")<<" integer_index_readback="<<(s->tuning>=2?1:0)<<" resized="<<resized<<" resize_ms="<<resize<<" input_copy_ms="<<upload<<" run_submit_ms="<<execute
-     <<" output_copy_sync_jni_ms="<<download<<" cache_update_ms="<<cacheMs<<" cache_update_rc="<<cacheRc<<" runtime_reported_memory_mb="<<memory<<" "<<trace<<" "<<ocr_io_get();
+     <<" output_copy_sync_jni_ms="<<download<<" cache_update_ms="<<cacheMs<<" cache_update_rc="<<cacheRc<<" runtime_reported_memory_mb="<<memory<<" "<<trace<<" "<<ocr_io_get()<<" "<<ocr_queue_get();
   s->info=log.str();
   stage(27);return values;
  }catch(const std::exception& x){if(!e->ExceptionCheck()){std::string why=std::string(x.what())+" "+ocr_io_get();fail(e,why.c_str());}return nullptr;}
