@@ -73,7 +73,7 @@ jobs:
               if(b.length>12&&b[0]==82&&b[1]==73&&b[2]==70&&b[3]==70&&b[8]==87&&b[9]==69&&b[10]==66&&b[11]==80)return "image/webp";
               throw new IllegalArgumentException("unsupported encoded image");
           }
-      '''+anchor)
+          '''+anchor)
           a='byte[] request=body.toString().getBytes(StandardCharsets.UTF_8);'
           assert s.count(a)==1
           s=s.replace(a,a+'\n            if(cancel!=null)cancel.diagnostic("request_bytes="+request.length);')
@@ -101,6 +101,7 @@ jobs:
           mkdir -p dist
           cp "$APK" dist/BlueStar_ImageCompression_0.1.0.apk
           cp README.md dist/
+          cp ../../leptonica-upstream/leptonica-license.txt dist/Leptonica-LICENSE.txt
           sha256sum dist/*.apk > dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
