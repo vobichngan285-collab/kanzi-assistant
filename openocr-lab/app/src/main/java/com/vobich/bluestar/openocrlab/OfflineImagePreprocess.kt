@@ -10,12 +10,13 @@ import org.opencv.imgproc.Imgproc
 
 /** Independent input-only experiment. The original decoded album bitmap is
  * never changed; every variant starts from it. No scaling or OCR modifications.
- * No JPEG recompression. Gray modes use the same parameters as v0.1.0;
- * RGB unsharp uses the same sigma and amount as gray unsharp. */
+ * No JPEG recompression. All gray unsharp modes use sigma=1.0;
+ * the 0.5 strength is numerically identical to v0.1.1 gray_unsharp. */
 internal object OfflineImagePreprocess {
- val ids=listOf("original","gray_lossless","gray_clahe","gray_unsharp","rgb_unsharp")
- val labels=listOf("A 原始彩色（对照）","B 灰度 · 不压缩","C 灰度＋CLAHE","D 灰度＋轻度锐化","E 彩色＋轻度锐化（新增）")
- fun params(mode:Int)=when(mode){2->"clip_limit=2.0 tiles=8x8";3,4->"sigma=1.0 amount=0.5";else->"none"}
+ val ids=listOf("original","gray_lossless","gray_unsharp_025","gray_unsharp","gray_unsharp_075","gray_unsharp_100")
+ val labels=listOf("A 原始彩色（对照）","B 单纯灰度（对照）","C 灰度＋微弱锐化 0.25","D 灰度＋轻度锐化 0.50（原方案）","E 灰度＋中度锐化 0.75","F 灰度＋较强锐化 1.00")
+ private val amounts=listOf(0.0,0.0,0.25,0.5,0.75,1.0)
+ fun params(mode:Int)=if(mode>=2)"sigma=1.0 amount=${amounts[mode]}" else "none"
  data class Result(val bitmap:Bitmap,val jpegBytes:Int)
  fun apply(input:Bitmap,mode:Int):Result {
   require(mode in ids.indices)
@@ -26,29 +27,14 @@ internal object OfflineImagePreprocess {
   var candidate:Bitmap?=null
   try {
    Utils.bitmapToMat(input,rgba)
-   if(mode==4){
-    // Sharpen RGB channels, keeping the color image rather than converting it to gray.
-    // Album photographs are opaque; OCR receives opaque ARGB8888 as before.
-    Imgproc.cvtColor(rgba,gray,Imgproc.COLOR_RGBA2RGB)
-    rgba.release()
-    Imgproc.GaussianBlur(gray,blur,Size(0.0,0.0),1.0)
-    Core.addWeighted(gray,1.5,blur,-0.5,0.0,filtered)
-    gray.release();blur.release()
-    Imgproc.cvtColor(filtered,rgba,Imgproc.COLOR_RGB2RGBA)
-    filtered.release()
-    val rgb=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
-    candidate=rgb
-    Utils.matToBitmap(rgba,rgb)
-    check(rgb.width==w&&rgb.height==h)
-    candidate=null;return Result(rgb,0)
-   }
    Imgproc.cvtColor(rgba,gray,Imgproc.COLOR_RGBA2GRAY)
    rgba.release()
-   val pixels=when(mode){
-    2->{val clahe=Imgproc.createCLAHE(2.0,Size(8.0,8.0));try{clahe.apply(gray,filtered)}finally{clahe.collectGarbage();clahe.clear()};filtered}
-    3->{Imgproc.GaussianBlur(gray,blur,Size(0.0,0.0),1.0);Core.addWeighted(gray,1.5,blur,-0.5,0.0,filtered);filtered}
-    else->gray
-   }
+   val pixels=if(mode>=2){
+    val amount=amounts[mode]
+    Imgproc.GaussianBlur(gray,blur,Size(0.0,0.0),1.0)
+    Core.addWeighted(gray,1.0+amount,blur,-amount,0.0,filtered)
+    filtered
+   }else gray
    val bytes=ByteArray(w*h);pixels.get(0,0,bytes)
    gray.release();filtered.release();blur.release()
    val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
