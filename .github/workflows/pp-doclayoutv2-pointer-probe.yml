@@ -104,12 +104,12 @@ jobs:
                   print('CPU_4_THREADS',n,'median_ms',round(statistics.median(times),2),'max_ms',round(max(times),2))
           print('SUCCESS: independent pretrained pointer verified; synthetic cases only; not mobile timing')
           PY
-      - name: Export independent dynamic ONNX and validate CPU runtime
+      - name: Locate ONNX numerical divergence
         shell: bash
         run: |
           set -euo pipefail
           python -m pip install onnx onnxruntime
-          python -u - <<'PY' | tee pointer-out/onnx-report.txt
+          python -u - <<'PY' | tee pointer-out/onnx-diagnosis.txt
           import os, random, time, statistics
           import torch, onnx, onnxruntime as ort, numpy as np
           from transformers.models.pp_doclayout_v2.configuration_pp_doclayout_v2 import PPDocLayoutV2ReadingOrderConfig
@@ -119,56 +119,133 @@ jobs:
           cfg=PPDocLayoutV2ReadingOrderConfig.from_json_file('pointer-out/config.json')
           m=PPDocLayoutV2ReadingOrder(cfg).eval()
           m.load_state_dict(load_file('pointer-out/reading_order.safetensors'),strict=True)
-          class Wrapper(torch.nn.Module):
-              def __init__(self, pointer):
-                  super().__init__()
-                  self.pointer=pointer
-              def forward(self, boxes, labels):
-                  mask=torch.ones_like(labels,dtype=torch.bool)
-                  return self.pointer(boxes,labels=labels,mask=mask)
-          w=Wrapper(m).eval()
-          def sample(n,seed):
+          def sample(n,seed=0):
               rows=(n+1)//2
               b=[[40+480*(i//rows),30+int(900*(i%rows)/rows),460+480*(i//rows),30+int(900*(i%rows)/rows)+max(1,int(600/rows))] for i in range(n)]
               random.Random(seed).shuffle(b)
               return torch.tensor([b],dtype=torch.long),torch.full((1,n),2,dtype=torch.long)
-          b,l=sample(40,0)
-          path='pointer-out/reading_order_dynamic.onnx'
-          with torch.no_grad():
-              torch.onnx.export(w,(b,l),path,input_names=['boxes','labels'],output_names=['order_logits'],opset_version=18,dynamo=False,dynamic_axes={'boxes':{1:'N'},'labels':{1:'N'},'order_logits':{1:'N',2:'N'}})
-          onnx.checker.check_model(path)
-          print('ONNX_VALID',os.path.getsize(path),'ort',ort.__version__,flush=True)
-          opts=ort.SessionOptions()
-          opts.intra_op_num_threads=4
-          opts.inter_op_num_threads=1
-          opts.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL
-          sess=ort.InferenceSession(path,sess_options=opts,providers=['CPUExecutionProvider'])
-          def order(x):
+          def rank(x):
               s=torch.sigmoid(torch.from_numpy(x))
               votes=s.triu(1).sum(1)+(1-s.transpose(1,2)).tril(-1).sum(1)
               return torch.argsort(votes,dim=1).numpy()
-          with torch.inference_mode():
-              for n in (1,5,20,40,76,150,300):
-                  for seed in (0,1,2):
-                      b,l=sample(n,seed)
-                      feed={'boxes':b.numpy(),'labels':l.numpy()}
-                      ref=w(b,l).numpy()
-                      got=sess.run(None,feed)[0]
-                      assert got.shape==(1,n,n),got.shape
-                      assert np.isfinite(got).all()
-                      err=float(np.max(np.abs(ref-got)))
-                      same=bool(np.array_equal(order(ref),order(got)))
-                      print('ORT_CHECK',n,seed,'max_abs_error',err,'same_order',same,flush=True)
-                      np.testing.assert_allclose(got,ref,rtol=1e-3,atol=1e-3)
-                      assert same
-                  for _ in range(3): sess.run(None,feed)
-                  ts=[]
-                  for _ in range(10):
-                      t=time.perf_counter()
-                      sess.run(None,feed)
-                      ts.append((time.perf_counter()-t)*1000)
-                  print('ORT_CPU_4_THREADS',n,'median_ms',round(statistics.median(ts),2),'max_ms',round(max(ts),2),flush=True)
-          print('ONNX_SUCCESS dynamic N and FP32 order equivalence; synthetic cases, server only',flush=True)
+          class Original(torch.nn.Module):
+              def __init__(self,p):
+                  super().__init__()
+                  self.p=p
+              def forward(self,b,l):
+                  return self.p(b,labels=l,mask=torch.ones_like(l,dtype=torch.bool))
+          class Stages(torch.nn.Module):
+              def __init__(self,p):
+                  super().__init__()
+                  self.p=p
+                  self.values=[]
+              def forward(self,b,l):
+                  self.values=[]
+                  hooks=[]
+                  modules=[self.p.embeddings,self.p.encoder.rel_bias_module,*self.p.encoder.layer]
+                  for mod in modules:
+                      hooks.append(mod.register_forward_hook(lambda mod,args,out:self.values.append(out)))
+                  try:
+                      z=self.p(b,labels=l,mask=torch.ones_like(l,dtype=torch.bool))
+                      return (*self.values,z)
+                  finally:
+                      for h in hooks: h.remove()
+          class Explicit(torch.nn.Module):
+              # For B=1, contiguous unpadded valid boxes only: equivalent token IDs and all-valid attention.
+              def __init__(self,p,debug=False):
+                  super().__init__()
+                  self.p=p
+                  self.debug=debug
+              def forward(self,b,l):
+                  p=self.p
+                  ids=torch.cat([torch.full_like(l[:,:1],p.config.start_token_id),torch.full_like(l,p.config.pred_token_id),torch.full_like(l[:,:1],p.config.end_token_id)],dim=1)
+                  pad=torch.zeros_like(b[:,:1,:])
+                  bb=torch.cat([pad,b,pad],dim=1)
+                  e=p.embeddings(input_ids=ids,bbox=bb)
+                  lp=p.label_features_projection(p.label_embeddings(l))
+                  lp_pad=torch.zeros_like(lp[:,:1,:])
+                  h=p.embeddings.dropout(p.embeddings.norm(e+torch.cat([lp_pad,lp,lp_pad],dim=1)))
+                  # Explicit float before clamp, equivalent to the eager integer-minus then float clamp.
+                  xy=bb.to(torch.float32)
+                  x0,y0,x1,y1=xy.unbind(-1)
+                  wh=torch.stack([(x0+x1)*0.5,(y0+y1)*0.5,(x1-x0).clamp(min=1e-3),(y1-y0).clamp(min=1e-3)],dim=-1)
+                  assert not p.encoder.has_relative_attention_bias
+                  assert p.encoder.has_spatial_attention_bias
+                  rel=p.encoder.rel_bias_module(wh)
+                  values=[e,rel]
+                  for layer in p.encoder.layer:
+                      h=layer(h,attention_mask=None,rel_pos=None,rel_2d_pos=rel)
+                      values.append(h)
+                  z=p.relative_head(h[:,1:-1,:])
+                  return (*values,z) if self.debug else z
+          names=['embedding','spatial_bias']+['layer_'+str(i) for i in range(len(m.encoder.layer))]+['logits']
+          def export(mod,path,n,dynamic,names):
+              b,l=sample(n)
+              axes={'boxes':{1:'N'},'labels':{1:'N'}}
+              for name in names:
+                  axes[name]={2:'S',3:'S'} if name=='spatial_bias' else ({1:'N',2:'N'} if name=='logits' else {1:'S'})
+              with torch.no_grad():
+                  torch.onnx.export(mod,(b,l),path,input_names=['boxes','labels'],output_names=names,opset_version=18,dynamo=False,dynamic_axes=axes if dynamic else None)
+              onnx.checker.check_model(path)
+          def session(path,opt=True):
+              o=ort.SessionOptions()
+              o.intra_op_num_threads=4
+              o.inter_op_num_threads=1
+              o.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL
+              if not opt:o.graph_optimization_level=ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+              return ort.InferenceSession(path,sess_options=o,providers=['CPUExecutionProvider'])
+          def diff(a,b):
+              return float(np.max(np.abs(a-b)))
+          def check_stages(model,s,n,tag):
+              b,l=sample(n)
+              with torch.no_grad(): ref=[x.numpy() for x in model(b,l)]
+              got=s.run(None,{'boxes':b.numpy(),'labels':l.numpy()})
+              for name,a,g in zip(names,ref,got):
+                  print('STAGE',tag,n,name,'ref_shape',a.shape,'ort_shape',g.shape,'max_abs',diff(a,g) if a.shape==g.shape else 'shape_mismatch',flush=True)
+          orig=Original(m).eval()
+          dbg=Stages(m).eval()
+          explicit=Explicit(m).eval()
+          for n in (1,5,20,40,76,150,300):
+              b,l=sample(n)
+              with torch.no_grad():
+                  a=orig(b,l).numpy(); z=explicit(b,l).numpy()
+              print('EXPLICIT_PYTORCH',n,diff(a,z),'same_order',np.array_equal(rank(a),rank(z)),flush=True)
+              np.testing.assert_allclose(a,z,atol=1e-3,rtol=1e-3)
+          for dynamic,n in ((True,40),(False,5)):
+              p='/tmp/original-stage-'+str(dynamic)+'.onnx'
+              export(dbg,p,n,dynamic,names)
+              for opt in (False,True):
+                  s=session(p,opt)
+                  for k in ((5,40,76) if dynamic else (5,)):
+                      check_stages(dbg,s,k,'original_dynamic_'+str(dynamic)+'_opt_'+str(opt))
+          exdbg=Explicit(m,True).eval()
+          p='/tmp/explicit-stage.onnx'
+          export(exdbg,p,40,True,names)
+          s=session(p)
+          for n in (5,40,76):
+              check_stages(exdbg,s,n,'explicit')
+          p='pointer-out/reading_order_dynamic_candidate.onnx'
+          export(explicit,p,40,True,['logits'])
+          s=session(p)
+          failures=[]
+          for n in (1,5,20,40,76,150,300):
+              for seed in (0,1,2):
+                  b,l=sample(n,seed)
+                  with torch.no_grad(): a=orig(b,l).numpy()
+                  feed={'boxes':b.numpy(),'labels':l.numpy()}
+                  z=s.run(None,feed)[0]
+                  close=bool(np.allclose(a,z,atol=1e-3,rtol=1e-3))
+                  same=bool(np.array_equal(rank(a),rank(z)))
+                  print('CANDIDATE_CHECK',n,seed,'max_abs',diff(a,z),'close',close,'same_order',same,flush=True)
+                  if not(close and same and np.isfinite(z).all()): failures.append((n,seed))
+              for _ in range(3):s.run(None,feed)
+              ts=[]
+              for _ in range(10):
+                  t=time.perf_counter();s.run(None,feed);ts.append((time.perf_counter()-t)*1000)
+              print('CANDIDATE_CPU_4_THREADS',n,'median_ms',round(statistics.median(ts),2),'max_ms',round(max(ts),2),flush=True)
+          print('CANDIDATE_FAILURES',failures,flush=True)
+          assert not failures
+          print('DIAGNOSIS_SUCCESS',os.path.getsize(p),flush=True)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
