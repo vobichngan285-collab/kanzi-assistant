@@ -1,0 +1,90 @@
+name: BlueStar Pointer Android manual import
+on:
+  push:
+    branches: ['exp/pointer-android-import-20261130']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: isolated-pointer-probe
+          run-id: 46339664932
+          github-token: ${{ github.token }}
+          path: /tmp/pointer-validated
+      - name: Prepare checksum only
+        run: |
+          set -euo pipefail
+          MODEL=/tmp/pointer-validated/reading_order_dynamic_candidate.onnx
+          test "$(stat -c%s "$MODEL")" = 83081220
+          mkdir -p experiments/pointer-android/app/src/main/assets
+          sha256sum "$MODEL" | cut -d' ' -f1 > experiments/pointer-android/app/src/main/assets/model.sha256
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Configure signing
+        env:
+          KANZI_KEYSTORE_BASE64: ${{ secrets.KANZI_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KANZI_KEYSTORE_BASE64"
+          printf '%s' "$KANZI_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pointer.jks"
+          echo "KANZI_KEYSTORE_PATH=$RUNNER_TEMP/pointer.jks" >> "$GITHUB_ENV"
+      - name: Build and verify APK
+        env:
+          KANZI_KEYSTORE_PASSWORD: ${{ secrets.KANZI_KEYSTORE_PASSWORD }}
+          KANZI_KEY_ALIAS: ${{ secrets.KANZI_KEY_ALIAS }}
+          KANZI_KEY_PASSWORD: ${{ secrets.KANZI_KEY_PASSWORD || secrets.KANZIKEYPASSWORD || secrets.KANZI_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd experiments/pointer-android
+          gradle --no-daemon --stacktrace :app:assembleRelease
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          "$AAPT" dump badging "$APK" | tee /tmp/pointer-badging.txt
+          grep -q "package: name='com.bluestar.pointerprobe' versionCode='1' versionName='0.1.0'" /tmp/pointer-badging.txt
+          python - "$APK" <<'PY'
+          import zipfile,sys
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert not any(x.endswith('.onnx') for x in z.namelist())
+              assert 'assets/model.sha256' in z.namelist()
+              assert any('lib/arm64-v8a/libonnxruntime' in x for x in z.namelist())
+          PY
+          mkdir -p dist
+          cp "$APK" dist/BlueStar-Pointer-0.1.0.apk
+          cp sample-boxes.json dist/
+          cp app/src/main/assets/model.sha256 dist/
+          sha256sum dist/BlueStar-Pointer-0.1.0.apk
+          ls -lh dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlueStar-Pointer-0.1.0-APK
+          path: experiments/pointer-android/dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlueStar-Pointer-ONNX
+          path: /tmp/pointer-validated/reading_order_dynamic_candidate.onnx
+          if-no-files-found: error
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: pointer-android-v0.1.0
+          name: BlueStar Pointer Android v0.1.0 manual import
+          prerelease: true
+          files: |
+            experiments/pointer-android/dist/BlueStar-Pointer-0.1.0.apk
+            experiments/pointer-android/dist/sample-boxes.json
+            experiments/pointer-android/dist/model.sha256
+            /tmp/pointer-validated/reading_order_dynamic_candidate.onnx
