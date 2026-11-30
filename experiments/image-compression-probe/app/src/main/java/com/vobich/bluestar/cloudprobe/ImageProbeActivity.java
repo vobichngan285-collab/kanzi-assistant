@@ -15,6 +15,8 @@ import org.opencv.android.OpenCVLoader;
 public final class ImageProbeActivity extends Activity {
  private final ExecutorService worker=Executors.newSingleThreadExecutor();
  private final ArrayList<android.view.View> controls=new ArrayList<>();
+ private static final int[] FINAL_MODES={0,4,6,3,1};
+ private static final String[] FINAL_LABELS={"原始彩色（对照组）","Leptonica Sauvola","OpenCV 自适应高斯二值","Leptonica Adaptive Otsu","OpenCV 灰度"};
  private static final String[] MODELS={"qwen3.8-flash","qwen3.7-flash"};
  private static final String[] FORMATS={"自动（原图原字节／灰度JPEG／二值1位PNG）","JPEG 85","JPEG 70","JPEG 50","PNG 无损（黑白1位／灰度8位）","WebP 有损 80","WebP 无损"};
  private Spinner modes,formats,models;private TextView status,stats,result,logView;private ImageView preview;
@@ -33,11 +35,11 @@ public final class ImageProbeActivity extends Activity {
  @Override public void onCreate(Bundle b){
   super.onCreate(b);ScrollView s=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(24,48,24,32);s.addView(l);setContentView(s);
   if(Build.VERSION.SDK_INT>=30)l.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets x=i.getInsets(android.view.WindowInsets.Type.systemBars());v.setPadding(24+x.left,16+x.top,24+x.right,16+x.bottom);return i;});
-  label(l,"蓝星图像压缩实验 0.1.0").setTextSize(23);
+  label(l,"蓝星图像压缩四强 0.2.0").setTextSize(23);
   label(l,"同一张相册原图，无本地OCR、不缩放上传分辨率。每次只发送一种结果。");
   add(l,"配置百炼 API Key（两模型共用）",this::keyDialog,true);
   add(l,"选择相册原图",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("image/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,11);},true);
-  label(l,"处理算法");modes=spin(l,ImageAlgorithms.NAMES);
+  label(l,"处理算法");modes=spin(l,FINAL_LABELS);
   label(l,"编码方式（可独立切换）");formats=spin(l,FORMATS);
   label(l,"云端模型（流式，关闭思考）");models=spin(l,MODELS);
   local=add(l,"仅本地处理 · 不联网不消耗流量",()->start(false),true);
@@ -46,7 +48,7 @@ public final class ImageProbeActivity extends Activity {
   status=label(l,"请选择原图");stats=label(l,"");result=label(l,"");result.setTextIsSelectable(true);
   preview=new ImageView(this);preview.setAdjustViewBounds(true);l.addView(preview);
   saveImage=add(l,"导出上次实际编码图片",()->saveDocument(13,lastMime,lastMime.equals("image/png")?"BlueStar_processed.png":lastMime.equals("image/webp")?"BlueStar_processed.webp":"BlueStar_processed.jpg"),true);
-  save=add(l,"导出完整累计日志 TXT",()->saveDocument(12,"text/plain","BlueStar_ImageCompression_0.1.0.txt"),true);
+  save=add(l,"导出完整累计日志 TXT",()->saveDocument(12,"text/plain","BlueStar_ImageCompression_Finals_0.2.0.txt"),true);
   copy=add(l,"复制累计日志",()->{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("压缩实验",history.toString()));},true);
   logView=label(l,"");logView.setTextIsSelectable(true);
   try{cvReady=OpenCVLoader.initLocal();}catch(Throwable e){status.setText("OpenCV初始化失败："+e.getClass().getSimpleName());}
@@ -93,7 +95,7 @@ public final class ImageProbeActivity extends Activity {
   }finally{if(b!=source)b.recycle();}
  }
  private void start(boolean cloud){
-  if(busy||source==null)return;if(tts!=null)tts.stop();int mode=modes.getSelectedItemPosition(),fmt=formats.getSelectedItemPosition();String model=MODELS[models.getSelectedItemPosition()];String run=UUID.randomUUID().toString();int gen=++generation;long origin=now();activeRun=run;clickOrigin=origin;busy=true;refresh();result.setText("");status.setText("处理中");
+  if(busy||source==null)return;if(tts!=null)tts.stop();int mode=FINAL_MODES[modes.getSelectedItemPosition()],fmt=formats.getSelectedItemPosition();String model=MODELS[models.getSelectedItemPosition()];String run=UUID.randomUUID().toString();int gen=++generation;long origin=now();activeRun=run;clickOrigin=origin;busy=true;refresh();result.setText("");status.setText("处理中");
   CloudVisionClient.Cancellation req=new CloudVisionClient.Cancellation();cancel=req;
   final int[] spoken={0};final StringBuilder streaming=new StringBuilder();
   req.configureArk("off",event->runOnUiThread(()->append("HTTP run="+run+" "+event)));
