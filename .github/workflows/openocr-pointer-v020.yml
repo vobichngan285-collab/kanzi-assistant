@@ -129,58 +129,7 @@ jobs:
           grep -F "package: name='com.vobich.bluestar.openocrlab.pointer020' versionCode='1' versionName='0.2.0'" badging.txt
           ! grep -F android.permission.INTERNET badging.txt
           unzip -Z1 "$APK" > archive.txt
-          ! grep -E 'assets/(pointer|reading_order).*\.onnx
-          grep -Fx lib/arm64-v8a/libonnxruntime.so archive.txt
-          grep -Fx lib/arm64-v8a/libopencv_java4.so archive.txt
-          ! grep -E '^lib/(x86|x86_64|armeabi-v7a)/' archive.txt
-          unzip -p "$APK" assets/rep.onnx | sha256sum | grep -F "$(jq -r .rep.onnx_sha256 openocr-report.json)"
-          ! grep -Fx assets/yolo26n-text.onnx archive.txt
-          unzip -p "$APK" assets/chars.txt | sha256sum | grep -F "$(jq -r .dict_sha256 openocr-report.json)"
-          unzip -p "$APK" assets/repvit-db.onnx | sha256sum | grep -F "$(cut -d ' ' -f1 db-asset.sha256)"
-          ! grep -E '^assets/(svtr.onnx|yolo26[smlx]-text.onnx)$' archive.txt
-          grep -Fx lib/arm64-v8a/libMNN.so archive.txt
-          grep -Fx lib/arm64-v8a/libocr_mnn_jni.so archive.txt
-          unzip -p "$APK" assets/rep-compact.mnn | sha256sum | grep -F "$(jq -r .mnn_sha256 compact-report.json)"
-          unzip -p "$APK" assets/compact-report.json | cmp - compact-report.json
-          "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest-tree.txt
-          grep -F ':gpu_worker' manifest-tree.txt
-          grep -F 'libOpenCL.so' manifest-tree.txt
-          grep -F 'E: uses-native-library' manifest-tree.txt
-          unzip -p "$APK" assets/rep-compact.mnn | sha256sum | grep -F "576805263c70e6832af51ba6c63bb6813ba381103a2baafdceadb219bded4300"
-          mkdir -p release
-          cp "$APK" release/BlueStar_OpenOCR_Pointer_0.2.0.apk
-          cp openocr-lab/README.md openocr-lab/BASELINE_V014_20261128.md openocr-lab/BASELINE_V015_20261128.md openocr-report.json OpenOCR-LICENSE.txt Clipper-Java-LICENSE.txt db-asset.sha256 compact-report.json MNN-LICENSE.txt MNN-diagnostics.patch mean-fix-report.json release/
-          (cd release && sha256sum *.apk > SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: openocr-cooperative
-          path: release/
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: openocr-cooperative
-          path: release
-      - name: Publish verified experiment
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          (cd release && sha256sum -c SHA256SUMS.txt)
-          TAG=bluestar-openocr-pointer-v020-20261130
-          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星 OpenOCR 指针网络对照 v0.2.0" --notes-file release/README.md --prerelease --draft; fi
-          gh release view "$TAG" --json targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha'
-          for i in 1 2 3; do gh release upload "$TAG" release/* && break; test "$i" != 3; sleep 5; done
-          gh release edit "$TAG" --draft=false --prerelease
-          cat release/SHA256SUMS.txt
-          gh release view "$TAG" --json isDraft,targetCommitish,assets | tee published-release.json
-          jq -e --arg sha "$GITHUB_SHA" '.isDraft == false and .targetCommitish == $sha and any(.assets[]; .name == "BlueStar_OpenOCR_Pointer_0.2.0.apk" and .size > 0)' published-release.json
- archive.txt
+          ! grep -E 'assets/(pointer|reading_order).*\.onnx$' archive.txt
           grep -Fx lib/arm64-v8a/libonnxruntime.so archive.txt
           grep -Fx lib/arm64-v8a/libopencv_java4.so archive.txt
           ! grep -E '^lib/(x86|x86_64|armeabi-v7a)/' archive.txt
