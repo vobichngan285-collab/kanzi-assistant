@@ -3,7 +3,7 @@
 <uses-permission android:name="android.permission.VIBRATE"/>
 <uses-feature android:name="android.hardware.camera" android:required="false"/>
 <queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
-<application android:label="蓝星OCR图像实验" android:usesCleartextTraffic="false" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+<application android:label="蓝星OCR多模型实验" android:usesCleartextTraffic="false" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
 <uses-native-library android:name="libOpenCL.so" android:required="false"/>
 <activity android:name="com.vobich.bluestar.cloudprobe.HomeActivity" android:exported="false" android:screenOrientation="portrait"/>
 <activity android:name="com.vobich.bluestar.cloudprobe.SettingsActivity" android:exported="false" android:screenOrientation="portrait"/>

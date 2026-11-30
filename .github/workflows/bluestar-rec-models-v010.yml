@@ -1,0 +1,151 @@
+name: BlueStar recognizer model comparison v0.1.0
+on:
+  push:
+    branches: [exp/bluestar-rec-models-v010-20261130]
+    paths: ['openocr-lab/**','.github/workflows/bluestar-rec-models-v010.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/exp/bluestar-rec-models-v010-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: lightbringer/clipper-java
+          ref: 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          path: clipper-upstream
+          persist-credentials: false
+      - name: Vendor pinned Clipper Java source
+        run: |
+          set -euo pipefail
+          test "$(git -C clipper-upstream rev-parse HEAD)" = 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          mkdir -p openocr-lab/app/src/main/java/de/lighti/clipper
+          cp clipper-upstream/Clipper/src/de/lighti/clipper/*.java openocr-lab/app/src/main/java/de/lighti/clipper/
+          cp clipper-upstream/license.txt Clipper-Java-LICENSE.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Verify unchanged detector, recognition baseline and native source
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 4d529fa812e0ab04a05455a438a9aae99526c5c1
+          git diff --name-only FETCH_HEAD HEAD -- openocr-lab > changed-files.txt
+          python - <<'PY'
+          from pathlib import Path
+          allowed=set(["openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/MainActivity.kt","openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/ScriptMoEReader.kt","openocr-lab/app/build.gradle.kts","openocr-lab/app/src/main/AndroidManifest.xml","openocr-lab/prepare_model_lab.py"])
+          actual=set(Path('changed-files.txt').read_text().splitlines())
+          assert actual==allowed,(actual-allowed,allowed-actual)
+          PY
+      - name: Copy byte-identical production feedback sound
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 5ea64f3a73ee07b11ef4a59a0017a55e65692adf
+          mkdir -p openocr-lab/app/src/main/res/raw
+          git show FETCH_HEAD:cloud-vision-app/app/src/main/res/raw/c_metal_clack_ding.mp3 > openocr-lab/app/src/main/res/raw/c_metal_clack_ding.mp3
+          test "$(git hash-object openocr-lab/app/src/main/res/raw/c_metal_clack_ding.mp3)" = a1e88d58755624bf24977c7310d46a025b2d2a63
+      - name: Extract exactly the released experiment v0.1.2 native libraries and model assets
+        run: |
+          set -euo pipefail
+          BASE=https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-offline-preprocess-v012-20261130
+          curl -fL --retry 3 "$BASE/BlueStar_Offline_Preprocess_0.1.2.apk" -o baseline.apk
+          curl -fL --retry 3 "$BASE/SHA256SUMS.txt" -o baseline-sums.txt
+          grep -E '^[0-9a-f]{64}  BlueStar_Offline_Preprocess_0\.1\.2\.apk$' baseline-sums.txt | sed 's/BlueStar_Offline_Preprocess_0.1.2.apk$/baseline.apk/' | sha256sum -c -
+          for f in OpenOCR-LICENSE.txt MNN-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json MNN-diagnostics.patch; do curl -fL --retry 3 "$BASE/$f" -o "$f"; done
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          root=Path('openocr-lab/app/src/main')
+          with ZipFile('baseline.apk') as z:
+              for n in z.namelist():
+                  if n.startswith('assets/') and not n.startswith('assets/dexopt/') and not n.endswith('/'):
+                      p=root/n
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      p.write_bytes(z.read(n))
+              for so in ('libMNN.so','libocr_mnn_jni.so','libc++_shared.so'):
+                  p=root/'jniLibs'/'arm64-v8a'/so
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read('lib/arm64-v8a/'+so))
+          PY
+      - uses: actions/checkout@v4
+        with:
+          repository: Topdu/OpenOCR
+          ref: 1ccfc6ee6161f7133b192e16af3a9265273997ba
+          path: svtr-upstream
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: YesianRohn/ScriptMoE
+          ref: 5dde99867aaee6b4af3e75a3020b225eab17ac53
+          path: script-upstream
+          persist-credentials: false
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Export official recognizers and compare to upstream PyTorch
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/Topdu/OpenOCR/releases/download/develop0.0.1/openocr_svtrv2_ch.pth -o svtr.pth
+          curl -fL --retry 3 https://media.githubusercontent.com/media/YesianRohn/ScriptMoE/5dde99867aaee6b4af3e75a3020b225eab17ac53/E2EOCR/model.safetensors -o script.safetensors
+          echo '60c74a924404b652c3a9550ec370c74d78850151785341729bdac268c014650d  script.safetensors' | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk
+          python -m pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy==1.26.4 onnx==1.18.0 onnxruntime==1.22.0 pillow==11.3.0 pyyaml opencv-python-headless==4.11.0.86 safetensors timm einops lmdb shapely pyclipper
+          python openocr-lab/prepare_model_lab.py
+      - name: Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+      - name: Build and run unit tests
+        working-directory: openocr-lab
+        run: gradle --no-daemon --max-workers=2 :app:testReleaseUnitTest :app:assembleRelease
+      - name: Verify all original native libraries and assets are byte-identical
+        run: |
+          set -euo pipefail
+          APK=openocr-lab/app/build/outputs/apk/release/app-release.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.recmodellab010' versionCode='1' versionName='0.1.0'" badging.txt
+          ! grep -F android.permission.INTERNET badging.txt
+          grep -F android.permission.CAMERA badging.txt
+          grep -F android.permission.VIBRATE badging.txt
+          "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest-tree.txt
+          grep -F ':gpu_worker' manifest-tree.txt
+          mkdir -p release
+          python - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          import hashlib,json
+          def hashes(z):
+              return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/') and ((n.startswith('assets/') and not n.startswith('assets/dexopt/')) or n.startswith('lib/'))}
+          with ZipFile('baseline.apk') as a, ZipFile('openocr-lab/app/build/outputs/apk/release/app-release.apk') as b:
+              old,new=hashes(a),hashes(b)
+              assert old.keys()<=new.keys(),old.keys()-new.keys()
+              assert set(new)-set(old)=={'assets/model-lab/svtr-server.onnx','assets/model-lab/script-encoder.onnx','assets/model-lab/script-step.onnx','assets/model-lab/script-chars.txt'},set(new)-set(old)
+              diff={n for n in old if old[n]!=new[n]}
+              assert not diff,diff
+              expected=Path('openocr-lab/app/src/main/res/raw/c_metal_clack_ding.mp3').read_bytes()
+              audio=[n for n in b.namelist() if n.startswith('res/') and not n.endswith('/') and b.getinfo(n).file_size==len(expected) and b.read(n)==expected]
+              assert audio, 'original feedback MP3 absent from APK'
+              Path('release/frozen-binary-verification.json').write_text(json.dumps({'baseline_sha256':hashlib.sha256(Path('baseline.apk').read_bytes()).hexdigest(),'changed':sorted(diff),'original':old,'experiment':new},indent=2))
+              print('V011_ALL_NATIVE_AND_MODEL_ASSETS_IDENTICAL',len(old)-len(diff))
+          PY
+          cp "$APK" release/BlueStar_Rec_Model_Lab_0.1.0.apk
+          cp model-lab-report.json release/
+          cp openocr-lab/README.md OpenOCR-LICENSE.txt MNN-LICENSE.txt Clipper-Java-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json MNN-diagnostics.patch release/
+          (cd release && sha256sum *.apk *.json > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rec-model-lab-v010
+          path: release/

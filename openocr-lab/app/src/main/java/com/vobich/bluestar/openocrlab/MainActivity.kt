@@ -31,6 +31,10 @@ class MainActivity:Activity(){
  private lateinit var backend:Spinner
  private lateinit var tuningChoice:Spinner
  private lateinit var preprocessChoice:Spinner
+ private val modelIds=listOf("repsvtr","svtrv2_server","scriptmoe")
+ private val modelLabels=listOf("RepSVTR · CPU＋GPU（基线）","SVTRv2 Server · CPU","ScriptMoE · CPU")
+ private var readerAsset=""
+ private var scriptReader:ScriptMoEReader?=null
  private lateinit var history:ExperimentHistory
  private var sampleId=""
  private var currentRun=""
@@ -427,14 +431,14 @@ class MainActivity:Activity(){
    if(code!=TextToSpeech.SUCCESS){stopSpeech();voiceNote("系统 TTS 入队失败："+code);speechError();break}
   }
  }
- override fun onDestroy(){if(cameraMode){gate.pause();phone?.close();captureFeedback?.release();latestInput=null;ui.removeCallbacksAndMessages(null)};serial++;pending=null;tts?.stop();tts?.shutdown();tts=null;worker.execute{runCatching{db?.close()};runCatching{reader?.close()};runCatching{gpu?.close()};source?.recycle();source=null};worker.shutdown();super.onDestroy()}
+ override fun onDestroy(){if(cameraMode){gate.pause();phone?.close();captureFeedback?.release();latestInput=null;ui.removeCallbacksAndMessages(null)};serial++;pending=null;tts?.stop();tts?.shutdown();tts=null;worker.execute{runCatching{db?.close()};runCatching{reader?.close()};runCatching{scriptReader?.close()};runCatching{gpu?.close()};source?.recycle();source=null};worker.shutdown();super.onDestroy()}
  override fun onCreate(state:Bundle?){super.onCreate(state)
   val scroll=ScrollView(this);val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,48,24,32)}
   scroll.addView(box);setContentView(scroll)
   history=ExperimentHistory(this)
   if(Build.VERSION.SDK_INT>=30)box.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(t:String)=TextView(this).apply{text=t;textSize=18f;box.addView(this)}
-  label("蓝星 OCR · 灰度锐化强度对照实验 V0.1.2")
+  label("蓝星 OCR · 多模型识别实验 V0.1.0")
   label("离线识别 · 官方原框 / DB1600 / CPU 6线程 / CPU＋GPU原宽 / NONE_LOW")
   choose=Button(this).apply{text="选择相册原图";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},9)}}
   preview=ImageView(this).apply{adjustViewBounds=true;maxHeight=650;box.addView(this)}
@@ -444,8 +448,8 @@ class MainActivity:Activity(){
   backend=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("原版 ORT CPU（原宽度对照）","CPU＋GPU 协同（固定宽度）","GPU单独识别（固定宽度）","ORT CPU（固定宽度精度对照）","GPU原始形状（精度诊断）","GPU原宽度（仅尾批补齐）","CPU＋GPU协同（原始宽度，尾批CPU）","GPU尾批优先（新会话诊断）"));setSelection(6);box.addView(this)}
   tuningChoice=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("GPU FAST（v0.1.5基线）","GPU NONE（FP32对照）","GPU NONE（FP16存储＋FP32计算）","GPU NONE（FP16存储＋FP16计算，均值修复默认）"));setSelection(3);box.addView(this)}
   for(control in listOf(dbSize,mode,threads,backend,tuningChoice))control.visibility=View.GONE
-  label("图像处理模式")
-  preprocessChoice=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,OfflineImagePreprocess.labels);setSelection(0);box.addView(this)}
+  label("识别模型（同一原图、同一检测器）")
+  preprocessChoice=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,modelLabels);setSelection(0);box.addView(this)}
   run=Button(this).apply{text="开始识别 / 同图复测";box.addView(this);setOnClickListener{test()}}
   status=label("请选择图片")
   voiceStatus=label("系统 TTS 初始化中")
@@ -459,7 +463,7 @@ class MainActivity:Activity(){
   }}
   Button(this).apply{text="复制当前结果及诊断";box.addView(this);setOnClickListener{copy(output.text.toString()+"\n原文：\n"+raw.text)}}
   Button(this).apply{text="导出完整累计日志（TXT）";box.addView(this);setOnClickListener{
-   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Offline_Preprocess_History.txt")},11)
+   startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"BlueStar_Rec_Model_History.txt")},11)
   }}
   Button(this).apply{text="清空累计日志";box.addView(this);setOnClickListener{
    if(!busyNow)android.app.AlertDialog.Builder(this@MainActivity).setMessage("清空全部历史实验记录？").setNegativeButton("取消",null).setPositiveButton("清空"){_,_->if(!busyNow){stopSpeech();speechRun="";runCatching{history.clear()}.onSuccess{status.text="历史日志已清空"}.onFailure{status.text=it.toString()}}}.show()
@@ -496,24 +500,26 @@ class MainActivity:Activity(){
  private fun test(task:CameraTask?=null){
   if(busyNow)return
   val clicked=task?.origin?:now();val sourceBitmap=source?:return
-  val preprocessing=preprocessChoice.selectedItemPosition
+  val modelIndex=preprocessChoice.selectedItemPosition
+  val modelId=modelIds[modelIndex]
+  val preprocessing=0
   val official=mode.selectedItemPosition==0
   val name=if(official)"官方原框" else "智能主阅读区（原版）"
   val nt=listOf(4,2,6)[threads.selectedItemPosition]
   val longSide=DbResolution.sizes[dbSize.selectedItemPosition]
-  val selected=backend.selectedItemPosition
+  val selected=if(modelIndex==0)backend.selectedItemPosition else 0
   val tuning=GpuTuning.fromWire(tuningChoice.selectedItemPosition)
   val backendName=listOf("ORT_CPU","CPU_GPU","GPU_ONLY","ORT_CPU_FIXED","GPU_EXACT","GPU_TAIL_FIXED","CPU_GPU_EXACT","GPU_TAIL_FIRST")[selected]
   val coopMode=when(selected){1->CoopMode.MIXED_FIXED;2->CoopMode.GPU_FIXED;3->CoopMode.CPU_FIXED;4->CoopMode.GPU_EXACT;5->CoopMode.GPU_TAIL_FIXED;6->CoopMode.MIXED_EXACT;7->CoopMode.GPU_TAIL_FIRST;else->null}
   val needsGpu=coopMode!=null&&!coopMode.cpuOnly
   val runId=UUID.randomUUID().toString();currentRun=runId;if(task?.fast!=true)speechRun=""
   val sample=sampleId
-  val header="BEGIN run=$runId sample_sha256=$sample backend=$backendName mode=$name preprocess=${OfflineImagePreprocess.ids[preprocessing]} source=${sourceBitmap.width}x${sourceBitmap.height} db=$longSide cpu_threads=$nt device=${Build.MODEL} sdk=${Build.VERSION.SDK_INT} time_ms=${System.currentTimeMillis()} db_cache=forced_miss gpu_tuning=${if(needsGpu)tuning.name else "NA"} thermal_start="+(if(Build.VERSION.SDK_INT>=29)(getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus else -1)
+  val header="BEGIN run=$runId sample_sha256=$sample backend=$backendName recognizer=$modelId mode=$name preprocess=${OfflineImagePreprocess.ids[preprocessing]} source=${sourceBitmap.width}x${sourceBitmap.height} db=$longSide cpu_threads=$nt device=${Build.MODEL} sdk=${Build.VERSION.SDK_INT} time_ms=${System.currentTimeMillis()} db_cache=forced_miss gpu_tuning=${if(needsGpu)tuning.name else "NA"} thermal_start="+(if(Build.VERSION.SDK_INT>=29)(getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus else -1)
   try{history.append(header.replaceFirst("BEGIN","START"))}catch(t:Throwable){status.text="无法保存诊断："+t.message;if(task!=null)cameraFinished(task,null,status.text.toString());return}
   if(task?.fast!=true)stopSpeech();lastText="";raw.text="";replay.isEnabled=false;testStart=clicked
   val stream=if(task?.auto!=true)LocalStream(serial,clicked).also{localStream=it;lastIndex=-1;speechRun=runId}else null
   fun finishLocal(){if(stream!=null&&localStream===stream){stream.finished=true;pumpLocal(stream)}}
-  busy(true);output.text="";status.text="图像处理：${OfflineImagePreprocess.labels[preprocessing]} · 离线识别中"
+  busy(true);output.text="";status.text=modelLabels[modelIndex]+" · 离线识别中"
   worker.execute{
    val details=StringBuilder(header).append("\n")
    fun note(s:String){details.append(s).append("\n")}
@@ -552,9 +558,17 @@ class MainActivity:Activity(){
     val columns=if(official)null else RowPlanner.plan(boxes,bm.width,bm.height,1.6f,true)
     val rows=columns?.rows?:OfficialGeometry.order(boxes).map{listOf(it)}
     val pMs=now()-pStart
-    val load=now();if(reader==null||readerThreads!=nt){reader?.close();reader=null;reader=Reader(this,"rep.onnx",nt);readerThreads=nt}
-    val engine=reader!!;val loadMs=now()-load
-    note("Field CPU_GPU v0.1.11 (cloud-panel-v0.1.15) source=${bm.width}x${bm.height} detector_threads=$nt rec_threads=$nt detector_init_ms=${init-start} detect_ms=${detected-init} recognizer_load_ms=$loadMs raw_boxes=${found.size} focus_plan_ms=$focusMs focus_reason=${plan?.reason?:"official_bypass"} rec_shape=${engine.inputShape} rec_batch=${if(official)engine.officialBatchSize else 1}\nmode=$name roi=$roi selected=${boxes.size} outside=${outside.size} rows=${rows.size} crops=${rows.sumOf{it.size}} duplicates=${columns?.removed?:0} plan_ms=$pMs\n"+(if(outside.isNotEmpty())"提示：区域外${outside.size}个检测框未识别，可切换官方原框。\n" else "")+outside.joinToString("\n"){q->"outside det=${q.score} quad=${q.points.contentToString()}"}+"\n")
+    val load=now()
+    if(modelIndex==2){
+     reader?.close();reader=null;readerAsset=""
+     if(scriptReader==null)scriptReader=ScriptMoEReader(this,nt)
+    }else{
+     scriptReader?.close();scriptReader=null
+     val asset=if(modelIndex==0)"rep.onnx" else "model-lab/svtr-server.onnx"
+     if(reader==null||readerThreads!=nt||readerAsset!=asset){reader?.close();reader=null;reader=Reader(this,asset,nt);readerThreads=nt;readerAsset=asset}
+    }
+    val engine=reader;val loadMs=now()-load
+    note("Field CPU_GPU v0.1.11 (cloud-panel-v0.1.15) source=${bm.width}x${bm.height} detector_threads=$nt rec_threads=$nt detector_init_ms=${init-start} detect_ms=${detected-init} recognizer_load_ms=$loadMs raw_boxes=${found.size} focus_plan_ms=$focusMs focus_reason=${plan?.reason?:"official_bypass"} rec_shape=${engine?.inputShape?:"ScriptMoE_dynamic_ratio"} rec_batch=${if(official)engine?.officialBatchSize?:1 else 1}\nmode=$name roi=$roi selected=${boxes.size} outside=${outside.size} rows=${rows.size} crops=${rows.sumOf{it.size}} duplicates=${columns?.removed?:0} plan_ms=$pMs\n"+(if(outside.isNotEmpty())"提示：区域外${outside.size}个检测框未识别，可切换官方原框。\n" else "")+outside.joinToString("\n"){q->"outside det=${q.score} quad=${q.points.contentToString()}"}+"\n")
     if(task==null){
     val scale=min(1f,1200f/max(bm.width,bm.height))
     val scaled=Bitmap.createScaledBitmap(bm,(bm.width*scale).toInt(),(bm.height*scale).toInt(),true)
@@ -582,7 +596,7 @@ class MainActivity:Activity(){
     try{
      if(official){Utils.bitmapToMat(bm,rgba);Imgproc.cvtColor(rgba,bgr,Imgproc.COLOR_RGBA2BGR);rgba.release()}
      // Bounded batches preserve official ordering and avoid holding all crops in memory.
-     val batch=if(official)engine.officialBatchSize else 1
+     val batch=if(official)engine?.officialBatchSize?:1 else 1
      val prefixAnswers=mutableListOf<Reader.Answer>()
      var prefixRow=0;var prefixIndex=0
      val onPrefix:((List<Reader.Answer>)->Unit)?=if(stream==null)null else {incoming->
@@ -599,26 +613,26 @@ class MainActivity:Activity(){
      val parallel=coopMode?.let{selectedMode->
       val client=gpu
       val before=client?.completedInferences?:0L
-      try{engine.cooperate(bm,bgr,rows.flatten(),official,client,selectedMode,::note,onPrefix)}
+      try{engine!!.cooperate(bm,bgr,rows.flatten(),official,client,selectedMode,::note,onPrefix)}
       catch(t:GpuTransportLost){
        // Only the known race between preflight and the first GPU send.
        // Reader has joined both lanes; no partial result is ever published.
        if(client==null||prefixAnswers.isNotEmpty()||!GpuRecoveryPolicy.allow(selectedMode,t.beforeSend,before,client.completedInferences))throw t
        note("GPU_PRE_DISPATCH_RECOVERY attempt=1 discarded_partial_results=1 reason="+t.message)
        ensureGpu(nt,tuning,::note,forceNew=true)
-       engine.cooperate(bm,bgr,rows.flatten(),official,gpu,selectedMode,::note,onPrefix)
+       engine!!.cooperate(bm,bgr,rows.flatten(),official,gpu,selectedMode,::note,onPrefix)
       }
      }
      var cooperativeIndex=0
      for(index in rows.indices step batch){
       val batchAt=now()
       val chunk=rows.subList(index,min(rows.size,index+batch))
-      val answers=if(official&&parallel==null)engine.readOfficial(bgr,chunk.flatten())else emptyList()
+      val answers=if(official&&parallel==null){if(modelIndex==2)scriptReader!!.readOfficial(bgr,chunk.flatten())else engine!!.readOfficial(bgr,chunk.flatten())}else emptyList()
       var ai=0
       for((ri,row) in chunk.withIndex()){
        val parts=mutableListOf<String>();val rawParts=mutableListOf<String>()
        for((ci,b) in row.withIndex()){
-        val ans=if(parallel!=null)parallel[cooperativeIndex++]else if(official)answers[ai++]else engine.read(bm,b,true)
+        val ans=if(parallel!=null)parallel[cooperativeIndex++]else if(official)answers[ai++]else engine!!.read(bm,b,true)
         val suspect=if(official)ans.confidence<.5f else ans.text.isBlank()||ans.confidence<.75f||ans.minConfidence<.65f||(ans.text.count{!it.isWhitespace()}<=2&&b.score<.55f&&ans.confidence<.8f)
         val keep=!official||ans.confidence>=.5f
         compared.add(ans);keepFlags.add(keep)
@@ -638,7 +652,7 @@ class MainActivity:Activity(){
     }finally{rgba.release();bgr.release()}
     val rec=now()-begin;val total=detected-init+pMs+rec+focusMs
     val original=rawLines.joinToString("\n");val done=now()
-    val key="$sample/$name/$longSide/$nt/${OfflineImagePreprocess.ids[preprocessing]}"
+    val key="$sample/$name/$longSide/$nt/$modelId/${OfflineImagePreprocess.ids[preprocessing]}"
     val geometry=rows.flatten().map{it.points.contentToString()}
     fun compare(ref:Reference?,label:String){
      if(ref==null)note("$label unavailable=run_matching_CPU_reference_first")
@@ -663,12 +677,12 @@ class MainActivity:Activity(){
      }
     }
     note("\n$name detect_ms=${detected-init} first_row_ms=$first rec_ms=$rec total_ms=$total crops=$count suspect=$uncertain blank=$blank official_dropped=$dropped pss_kb=${Debug.getPss()}\n"+lines.joinToString("\n")+"\n"+notes.joinToString("\n")+"\n OCR 点击至原文就绪：${done-clicked} ms\n")
-    note("SUMMARY run=$runId sample_sha256=$sample preprocess=${OfflineImagePreprocess.ids[preprocessing]} backend=$backendName gpu_tuning=${if(needsGpu)tuning.name else "NA"} complete_ms=${done-clicked} rec_ms=$rec detect_ms=${detected-init} crops=$count first_row_scope="+(if(selected==0)"baseline" else "not_measured_see_batch_finish")+" thermal_status="+(if(Build.VERSION.SDK_INT>=29)(getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus else -1))
+    note("SUMMARY run=$runId sample_sha256=$sample preprocess=${OfflineImagePreprocess.ids[preprocessing]} recognizer=$modelId backend=$backendName gpu_tuning=${if(needsGpu)tuning.name else "NA"} complete_ms=${done-clicked} rec_ms=$rec detect_ms=${detected-init} crops=$count first_row_scope="+(if(selected==0)"baseline" else "not_measured_see_batch_finish")+" thermal_status="+(if(Build.VERSION.SDK_INT>=29)(getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus else -1))
     note("RAW_TEXT_BEGIN\n"+original+"\nRAW_TEXT_END\nEND run=$runId success=1")
     history.append(details.toString())
     runOnUiThread{if(!isDestroyed){
      if(task!=null){if(gate.accepts(task.id)&&!task.fast){speechRun=runId;finishLocal()};cameraFinished(task,original,streamed=stream!=null);return@runOnUiThread}
-     output.text=details.toString();raw.text=original;lastText=original;OcrPreferences.prefs(this).edit().putString("last_original",original).apply();replay.isEnabled=original.isNotBlank();speechRun=runId;if(stream!=null)finishLocal()else speak(original,clicked);status.text=OfflineImagePreprocess.labels[preprocessing]+" · 识别完成 · 历史日志 "+history.size()+" bytes";busy(false)
+     output.text=details.toString();raw.text=original;lastText=original;OcrPreferences.prefs(this).edit().putString("last_original",original).apply();replay.isEnabled=original.isNotBlank();speechRun=runId;if(stream!=null)finishLocal()else speak(original,clicked);status.text=modelLabels[modelIndex]+" · 识别完成 · 历史日志 "+history.size()+" bytes";busy(false)
     }}
    }catch(t:Throwable){
     if(needsGpu){
