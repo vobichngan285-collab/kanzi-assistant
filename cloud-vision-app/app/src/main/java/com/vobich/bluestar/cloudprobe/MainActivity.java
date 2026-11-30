@@ -686,7 +686,7 @@ public final class MainActivity extends CameraActivity {
     String lastRecognizedText(){return lastCloudResult;}
     void refreshSelectedTask(String id){refreshTask(id);}
     String runtimeDiagnosticSummary(){
-        String basic=diagnostics==null?"暂无记录":diagnostics.summary();
+        String basic=(diagnostics==null?"暂无记录":diagnostics.summary())+CloudImageUpload.summary();
         if(usingPhoneCamera)return basic+
             "\n当前使用手机摄像头；USB预览FPS不适用，不展示历史USB快照。\n";
         if(!usbForeground)return basic+"\nUSB处于后台，当前帧率不可测。\n";
@@ -806,6 +806,7 @@ public final class MainActivity extends CameraActivity {
     }
     void clearRuntimeDiagnostics(){
         if(diagnostics!=null)diagnostics.clear();
+        CloudImageUpload.clear();
         toastShort("本机诊断记录已清空");
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
@@ -2546,7 +2547,8 @@ public final class MainActivity extends CameraActivity {
             boolean cloudCallRecorded=false;
             try{
                 FrameCompressor.EncodedJpeg photo=FrameCompressor.encodeAdjusted(
-                    frame.pixels,frame.width,frame.height,1080,rotation,mirror,flip,photoZoom);
+                    frame.pixels,frame.width,frame.height,CloudImageUpload.enabled()?Integer.MAX_VALUE:1080,rotation,mirror,flip,photoZoom);
+                CloudImageUpload.mark(photo.jpeg,usingPhoneCamera?"phone_book":"usb_book",frame.width,frame.height,frame.pixels.length);
                 if(token!=requestVersion.get())return;
                 CloudProviderStore.Config service=CloudProviderStore.resolve(
                     this,CloudProviderStore.OCR,model);
@@ -2889,6 +2891,7 @@ public final class MainActivity extends CameraActivity {
             (current.c110LiveFrame?"C110实时取帧":"C110高清原图"):(usingPhoneCamera?
             (phoneFrontFacing?"手机前置":"手机后置"):"USB 外接");
         final String policy=imagePolicy;
+        final boolean globalImage=CloudImageUpload.enabled();
         // A "find target" voice intent remains a visual task even if the
         // currently selected desktop preset happens to be 朗读文字.
         final String model=OcrModelCatalog.forTask(
@@ -2923,20 +2926,21 @@ public final class MainActivity extends CameraActivity {
                 FrameCompressor.Plan plan=directJpeg?null:FrameCompressor.choose(
                     current.pixels,current.width,current.height,policy);
                 FrameCompressor.EncodedJpeg encoded=directJpeg?null:FrameCompressor.encodeAdjusted(
-                    current.pixels,current.width,current.height,plan.limit,
+                    current.pixels,current.width,current.height,globalImage?Integer.MAX_VALUE:plan.limit,
                     photoRotation,photoMirror,photoFlip,photoZoom);
                 // C110 stays byte-for-byte original. Phone still JPEG is
                 // normalized in RAM; never enlarged from the preview stream.
                 PhoneStillJpeg.Result still=phoneStill?PhoneStillJpeg.prepare(
                     current.remoteJpeg,stillRotation,photoMirror,photoFlip,
-                    phoneHdUploadSnapshot):null;
+                    globalImage?PhoneStillJpeg.NO_UPLOAD_LIMIT:phoneHdUploadSnapshot):null;
                 C110ZoomFrames.JpegResult c110Upload=
                     c110Source&&!current.c110LiveFrame?
                         C110ZoomFrames.limitForCloud(current.remoteJpeg,
-                            current.width,current.height,c110UploadSnapshot):null;
+                            current.width,current.height,globalImage?C110PhotoUploadPolicy.ORIGINAL:c110UploadSnapshot):null;
                 byte[] jpeg=c110Source?
                     (c110Upload==null?current.remoteJpeg:c110Upload.jpeg):
                     phoneStill?still.jpeg:encoded.jpeg;
+                CloudImageUpload.mark(jpeg,phoneStill?"phone_still":c110Source?(current.c110LiveFrame?"c110_live":"c110_still"):(usingPhoneCamera?"phone_preview":"usb"),current.width,current.height,directJpeg?current.remoteJpeg.length:current.pixels.length);
                 long encodingMs=SystemClock.elapsedRealtime()-takenAt;
                 if(token!=requestVersion.get())return;
                 if(diagnostics!=null){

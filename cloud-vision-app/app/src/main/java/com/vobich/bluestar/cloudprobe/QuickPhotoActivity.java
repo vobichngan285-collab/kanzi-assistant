@@ -314,7 +314,8 @@ public final class QuickPhotoActivity extends Activity {
             try{
                 PhoneStillJpeg.Result result=PhoneStillJpeg.prepare(
                     jpeg,processedRotation,mirror,flip,
-                    PhoneStillUploadPolicy.normalize(quality));
+                    CloudImageUpload.enabled()?PhoneStillJpeg.NO_UPLOAD_LIMIT:PhoneStillUploadPolicy.normalize(quality));
+                CloudImageUpload.mark(result.jpeg,"phone_quick",w,h,jpeg.length);
                 main.post(()->{
                     if(closed||!active||request!=phoneGeneration)return;
                     if(!phoneReader.recognizePreparedPhoneJpeg(

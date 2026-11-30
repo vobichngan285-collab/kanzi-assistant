@@ -686,6 +686,17 @@ final class BlueStarSettingsScreen {
         row("手机前置摄像头","原生 Camera2",()->{app.setCameraSourceFromSettings(2);back();});
     }
     private void cloud(){
+        toggle("全局图片省流","",CloudImageUpload.PREF_ENABLED,false);
+        row("图片质量 · "+CloudImageUpload.qualityLabel(),"",()->{
+            final int[] values={50,70,100};
+            int selected=CloudImageUpload.quality()==50?0:CloudImageUpload.quality()==70?1:2;
+            new android.app.AlertDialog.Builder(app).setTitle("图片质量")
+                .setSingleChoiceItems(new String[]{"50%","70%","原图"},selected,(dialog,which)->{
+                    app.getSharedPreferences("kanzi_settings",Context.MODE_PRIVATE).edit()
+                        .putInt(CloudImageUpload.PREF_QUALITY,values[which]).apply();
+                    dialog.dismiss();render(history.get(history.size()-1));
+                }).setNegativeButton("取消",null).show();
+        });
         // One source of truth: these rows SHOW the actual route and model,
         // not a hidden legacy selection overruled by custom configuration.
         row("文字识别 OCR · "+CloudProviderStore.activeModelDescription(

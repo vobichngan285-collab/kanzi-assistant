@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream;
 final class PhoneStillJpeg {
     // One source of truth for both native Camera2 still selection and upload cap.
     static final long MAX_UPLOAD_PIXELS=PhoneStillUploadPolicy.ORIGINAL_MAX_PIXELS;
+    static final int NO_UPLOAD_LIMIT=-1;
     private PhoneStillJpeg(){}
 
     static final class Result {
@@ -31,7 +32,7 @@ final class PhoneStillJpeg {
         Bitmap finalImage=source;
         try{
             int w=source.getWidth(),h=source.getHeight();
-            double scale=PhoneStillUploadPolicy.scaleFor(w,h,uploadMode);
+            double scale=uploadMode==NO_UPLOAD_LIMIT?1.0:PhoneStillUploadPolicy.scaleFor(w,h,uploadMode);
             boolean change=angle!=0||mirrorX||flipY||scale<0.999;
             if(!change)return new Result(original,w,h);
             Matrix transform=new Matrix();

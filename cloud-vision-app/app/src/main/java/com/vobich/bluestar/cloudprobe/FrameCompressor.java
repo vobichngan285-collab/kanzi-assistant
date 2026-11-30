@@ -83,7 +83,8 @@ final class FrameCompressor {
         Nv21ImageOps.Image adjusted=Nv21ImageOps.orient(
             nv21,width,height,degrees,mirror,flip);
         adjusted=Nv21ImageOps.centerCrop(adjusted,zoom);
-        adjusted=Nv21ImageOps.resizeLimit(adjusted,clampLimit(longEdge));
+        if(longEdge!=Integer.MAX_VALUE)
+            adjusted=Nv21ImageOps.resizeLimit(adjusted,clampLimit(longEdge));
         return new EncodedJpeg(compress(adjusted),adjusted.width,adjusted.height);
     }
     /** Backwards-compatible path used by any independent capture callers. */

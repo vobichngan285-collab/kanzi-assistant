@@ -18,6 +18,7 @@
       <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
     <application
+        android:name=".BlueStarApplication"
         android:allowBackup="false"
         android:label="蓝星向导"
         android:icon="@mipmap/ic_launcher"

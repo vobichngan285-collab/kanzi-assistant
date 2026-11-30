@@ -174,8 +174,10 @@ final class CloudVisionClient {
         if(cfg!=null&&cfg.custom&&CloudProviderStore.LAYOUT.equals(cfg.protocol)){
             if(!isOcr||textOnly)
                 throw new IllegalArgumentException("Layout Parsing 只能用于图片文字识别");
-            return LayoutParsingClient.recognize(jpeg,cfg,cloudNetwork,cancel);
+            return LayoutParsingClient.recognize(jpeg,cfg,cloudNetwork,cancel,task.id);
         }
+        final CloudImageUpload.Audit imageAudit=textOnly?null:CloudImageUpload.prepare(jpeg,task.id,"chat");
+        if(imageAudit!=null)jpeg=imageAudit.jpeg;
         boolean isBook=isOcr&&ReadingRules.TASK_ID.equals(task.id);
         boolean connectionTest="model-probe".equals(task.id);
         // Default Bailian behavior is intentionally byte-for-byte unchanged.
@@ -280,14 +282,17 @@ final class CloudVisionClient {
         boolean keepAliveEligible=false;
         try{
             byte[] request=body.toString().getBytes(StandardCharsets.UTF_8);
+            if(imageAudit!=null)imageAudit.body(request.length);
             // Images are large: avoid HttpURLConnection's extra full-body buffer.
             // Text-only followups retain their existing transport behavior.
             if(!textOnly)connection.setFixedLengthStreamingMode(request.length);
             try(OutputStream out=connection.getOutputStream()){out.write(request);}
+            if(imageAudit!=null)imageAudit.sent();
             if(cancel!=null)cancel.check();
             // Includes connection establishment and request-body upload, not model execution.
             long uploadMs=SystemClock.elapsedRealtime()-started;
             int status=connection.getResponseCode();
+            if(imageAudit!=null)imageAudit.http(status);
             long headersMs=SystemClock.elapsedRealtime()-started;
             if(status<200||status>=300){
                 String error=readLimited(connection.getErrorStream());
@@ -324,6 +329,7 @@ final class CloudVisionClient {
                     if(readable.isEmpty())throw new Exception("模型连接测试没有返回文字");
                 }
                 keepAliveEligible=trialZhipuOcr;
+                if(imageAudit!=null)imageAudit.success(prompt,completion,-1);
                 return new Result(readable,model,response.optString("model",""),
                     SystemClock.elapsedRealtime()-started,
                     uploadMs,-1,-1,-1,headersMs,
@@ -403,10 +409,12 @@ final class CloudVisionClient {
             if(isOcr)ocrLines.finish(ocrLine);
             else speechChunks.finish(speakPart);
             keepAliveEligible=trialZhipuOcr;
+            if(imageAudit!=null)imageAudit.success(promptTokens,completionTokens,firstSpeakable[0]);
             return new Result(answer,model,serverModel,SystemClock.elapsedRealtime()-started,
                 uploadMs,firstText,firstSpeakable[0],firstLineReady[0],headersMs,
                 promptTokens,completionTokens);
         }finally{
+            if(imageAudit!=null)imageAudit.finish(cancel!=null&&cancel.isCancelled());
             if(cancel!=null)cancel.detach(connection);
             if(!keepAliveEligible||(cancel!=null&&cancel.isCancelled()))connection.disconnect();
         }
