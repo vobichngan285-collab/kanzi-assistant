@@ -104,6 +104,72 @@ jobs:
                   print('CPU_4_THREADS',n,'median_ms',round(statistics.median(times),2),'max_ms',round(max(times),2))
           print('SUCCESS: independent pretrained pointer verified; synthetic cases only; not mobile timing')
           PY
+      - name: Export independent dynamic ONNX and validate CPU runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install onnx onnxruntime
+          python -u - <<'PY' | tee pointer-out/onnx-report.txt
+          import os, random, time, statistics
+          import torch, onnx, onnxruntime as ort, numpy as np
+          from transformers.models.pp_doclayout_v2.configuration_pp_doclayout_v2 import PPDocLayoutV2ReadingOrderConfig
+          from transformers.models.pp_doclayout_v2.modeling_pp_doclayout_v2 import PPDocLayoutV2ReadingOrder
+          from safetensors.torch import load_file
+          torch.set_num_threads(4)
+          cfg=PPDocLayoutV2ReadingOrderConfig.from_json_file('pointer-out/config.json')
+          m=PPDocLayoutV2ReadingOrder(cfg).eval()
+          m.load_state_dict(load_file('pointer-out/reading_order.safetensors'),strict=True)
+          class Wrapper(torch.nn.Module):
+              def __init__(self, pointer):
+                  super().__init__()
+                  self.pointer=pointer
+              def forward(self, boxes, labels):
+                  mask=torch.ones_like(labels,dtype=torch.bool)
+                  return self.pointer(boxes,labels=labels,mask=mask)
+          w=Wrapper(m).eval()
+          def sample(n,seed):
+              rows=(n+1)//2
+              b=[[40+480*(i//rows),30+int(900*(i%rows)/rows),460+480*(i//rows),30+int(900*(i%rows)/rows)+max(1,int(600/rows))] for i in range(n)]
+              random.Random(seed).shuffle(b)
+              return torch.tensor([b],dtype=torch.long),torch.full((1,n),2,dtype=torch.long)
+          b,l=sample(40,0)
+          path='pointer-out/reading_order_dynamic.onnx'
+          with torch.no_grad():
+              torch.onnx.export(w,(b,l),path,input_names=['boxes','labels'],output_names=['order_logits'],opset_version=18,dynamo=False,dynamic_axes={'boxes':{1:'N'},'labels':{1:'N'},'order_logits':{1:'N',2:'N'}})
+          onnx.checker.check_model(path)
+          print('ONNX_VALID',os.path.getsize(path),'ort',ort.__version__,flush=True)
+          opts=ort.SessionOptions()
+          opts.intra_op_num_threads=4
+          opts.inter_op_num_threads=1
+          opts.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL
+          sess=ort.InferenceSession(path,sess_options=opts,providers=['CPUExecutionProvider'])
+          def order(x):
+              s=torch.sigmoid(torch.from_numpy(x))
+              votes=s.triu(1).sum(1)+(1-s.transpose(1,2)).tril(-1).sum(1)
+              return torch.argsort(votes,dim=1).numpy()
+          with torch.inference_mode():
+              for n in (1,5,20,40,76,150,300):
+                  for seed in (0,1,2):
+                      b,l=sample(n,seed)
+                      feed={'boxes':b.numpy(),'labels':l.numpy()}
+                      ref=w(b,l).numpy()
+                      got=sess.run(None,feed)[0]
+                      assert got.shape==(1,n,n),got.shape
+                      assert np.isfinite(got).all()
+                      err=float(np.max(np.abs(ref-got)))
+                      same=bool(np.array_equal(order(ref),order(got)))
+                      print('ORT_CHECK',n,seed,'max_abs_error',err,'same_order',same,flush=True)
+                      np.testing.assert_allclose(got,ref,rtol=1e-3,atol=1e-3)
+                      assert same
+                  for _ in range(3): sess.run(None,feed)
+                  ts=[]
+                  for _ in range(10):
+                      t=time.perf_counter()
+                      sess.run(None,feed)
+                      ts.append((time.perf_counter()-t)*1000)
+                  print('ORT_CPU_4_THREADS',n,'median_ms',round(statistics.median(ts),2),'max_ms',round(max(ts),2),flush=True)
+          print('ONNX_SUCCESS dynamic N and FP32 order equivalence; synthetic cases, server only',flush=True)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
