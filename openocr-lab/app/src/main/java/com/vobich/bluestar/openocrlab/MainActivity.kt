@@ -32,6 +32,14 @@ class MainActivity:Activity(){
  private var gpuThreads=0
  private var gpuGeneration=0L
  private var busyNow=false
+ private val pointer by lazy { PointerOrder(this) }
+ private lateinit var importPointer:Button
+ private lateinit var pointerStatus:TextView
+ private lateinit var orderChoice:Spinner
+ private lateinit var compareText:TextView
+ private var baselineText=""
+ private var pointerText=""
+ private var pointerLoaded=false
  private data class Reference(val run:String,val geometry:List<String>,val values:List<Reader.Answer>,val keep:List<Boolean>,val complete:Long)
  private val references=object:LinkedHashMap<String,Reference>(){override fun removeEldestEntry(e:MutableMap.MutableEntry<String,Reference>?):Boolean=size>8}
  private lateinit var raw:TextView;private lateinit var voiceStatus:TextView
@@ -121,19 +129,22 @@ class MainActivity:Activity(){
    if(code!=TextToSpeech.SUCCESS){stopSpeech();voiceNote("系统 TTS 入队失败："+code);break}
   }
  }
- override fun onDestroy(){serial++;pending=null;tts?.stop();tts?.shutdown();tts=null;worker.execute{runCatching{db?.close()};runCatching{reader?.close()};runCatching{gpu?.close()}};worker.shutdown();super.onDestroy()}
+ override fun onDestroy(){serial++;pending=null;tts?.stop();tts?.shutdown();tts=null;worker.execute{runCatching{db?.close()};runCatching{reader?.close()};runCatching{gpu?.close()};runCatching{pointer.close()}};worker.shutdown();super.onDestroy()}
  override fun onCreate(state:Bundle?){super.onCreate(state)
   val scroll=ScrollView(this);val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,48,24,32)}
   scroll.addView(box);setContentView(scroll)
   history=ExperimentHistory(this)
   if(Build.VERSION.SDK_INT>=30)box.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(t:String)=TextView(this).apply{text=t;textSize=18f;box.addView(this)}
-  label("蓝星 OpenOCR CPU＋GPU v0.1.11\nReduceMean FP32累加修复 · 无CPU容错 · 基于v0.4.8")
+  label("蓝星 OpenOCR＋指针网络 v0.2.0\n冻结 v0.1.11 OCR · 原图 · 双排序对照")
+  importPointer=Button(this).apply{text="手动导入原83MB ONNX指针模型";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},12)}}
+  pointerStatus=label("指针模型未导入")
+  orderChoice=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("指针网络排序朗读","原版排序朗读"));box.addView(this)}
   choose=Button(this).apply{text="选择相册原图";box.addView(this);setOnClickListener{stopSpeech();startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},9)}}
   preview=ImageView(this).apply{adjustViewBounds=true;maxHeight=650;box.addView(this)}
   dbSize=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,DbResolution.sizes.map{DbResolution.label(it)});setSelection(DbResolution.defaultIndex);box.addView(this)}
-  mode=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("官方原框（还原实验）","智能主阅读区（保留原版）"));setSelection(1);box.addView(this)}
-  threads=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("CPU 4线程","CPU 2线程","CPU 6线程（默认）"));setSelection(2);box.addView(this)}
+  mode=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("官方原框（还原实验）","智能主阅读区（保留原版）"));setSelection(0);box.addView(this)}
+  threads=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("CPU 4线程","CPU 2线程","CPU 6线程（默认）"));setSelection(0);box.addView(this)}
   backend=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("原版 ORT CPU（原宽度对照）","CPU＋GPU 协同（固定宽度）","GPU单独识别（固定宽度）","ORT CPU（固定宽度精度对照）","GPU原始形状（精度诊断）","GPU原宽度（仅尾批补齐）","CPU＋GPU协同（原始宽度，尾批CPU）","GPU尾批优先（新会话诊断）"));setSelection(6);box.addView(this)}
   tuningChoice=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("GPU FAST（v0.1.5基线）","GPU NONE（FP32对照）","GPU NONE（FP16存储＋FP32计算）","GPU NONE（FP16存储＋FP16计算，均值修复默认）"));setSelection(3);box.addView(this)}
   run=Button(this).apply{text="开始识别 / 同图复测";box.addView(this);setOnClickListener{test()}}
@@ -155,7 +166,10 @@ class MainActivity:Activity(){
    if(!busyNow)android.app.AlertDialog.Builder(this@MainActivity).setMessage("清空全部历史实验记录？").setNegativeButton("取消",null).setPositiveButton("清空"){_,_->if(!busyNow){stopSpeech();speechRun="";runCatching{history.clear()}.onSuccess{status.text="历史日志已清空"}.onFailure{status.text=it.toString()}}}.show()
    else Toast.makeText(this@MainActivity,"请在识别完成后清空",Toast.LENGTH_SHORT).show()
   }}
+  Button(this).apply{text="朗读原版排序";box.addView(this);setOnClickListener{if(!busyNow&&baselineText.isNotBlank())speak(baselineText,now())}}
+  Button(this).apply{text="朗读指针网络排序";box.addView(this);setOnClickListener{if(!busyNow&&pointerText.isNotBlank())speak(pointerText,now())}}
   raw=label("");raw.setTextIsSelectable(true)
+  compareText=label("");compareText.setTextIsSelectable(true)
   output=TextView(this)
   initSpeech()
  }
@@ -164,6 +178,10 @@ class MainActivity:Activity(){
   runCatching{(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("OpenOCR",s))}.onSuccess{Toast.makeText(this,"已复制",Toast.LENGTH_SHORT).show()}.onFailure{status.text="复制失败："+it.message}
  }
  override fun onActivityResult(req:Int,res:Int,data:Intent?){super.onActivityResult(req,res,data)
+  if(req==12&&res==RESULT_OK){val uri=data?.data?:return
+   busy(true);pointerStatus.text="校验和加载模型中"
+   worker.execute{try{val info=pointer.load(uri);runOnUiThread{pointerLoaded=true;pointerStatus.text=info;busy(false)}}
+    catch(t:Throwable){runOnUiThread{pointerLoaded=pointer.isReady;pointerStatus.text="导入失败："+t.message;busy(false)}}};return}
   if(req==11&&res==RESULT_OK){val uri=data?.data?:return;worker.execute{try{val out=contentResolver.openOutputStream(uri)?:error("无法打开导出文件");out.use{history.copyTo(it)};runOnUiThread{status.text="已导出完整历史日志"}}catch(t:Throwable){runOnUiThread{status.text="导出失败："+t.message}}};return}
   if(req!=9||res!=RESULT_OK)return;val uri=data?.data?:return
   busy(true);worker.execute{
@@ -178,10 +196,12 @@ class MainActivity:Activity(){
    }catch(t:Throwable){runOnUiThread{status.text=t.toString();busy(false)}}
   }
  }
- private fun busy(v:Boolean){busyNow=v;choose.isEnabled=!v;run.isEnabled=!v;mode.isEnabled=!v;threads.isEnabled=!v;dbSize.isEnabled=!v;backend.isEnabled=!v;tuningChoice.isEnabled=!v}
+ private fun busy(v:Boolean){busyNow=v;choose.isEnabled=!v;run.isEnabled=!v;mode.isEnabled=!v;threads.isEnabled=!v;dbSize.isEnabled=!v;backend.isEnabled=!v;tuningChoice.isEnabled=!v;importPointer.isEnabled=!v;orderChoice.isEnabled=!v}
  private fun test(){
   if(busyNow)return
   val clicked=now();val bm=source?:return
+  val usePointer=orderChoice.selectedItemPosition==0
+  if(!pointerLoaded){status.text="请先手动导入原83MB指针模型";return}
   val official=mode.selectedItemPosition==0
   val name=if(official)"官方原框" else "智能主阅读区（原版）"
   val nt=listOf(4,2,6)[threads.selectedItemPosition]
@@ -195,7 +215,7 @@ class MainActivity:Activity(){
   val sample=sampleId
   val header="BEGIN run=$runId sample_sha256=$sample backend=$backendName mode=$name source=${bm.width}x${bm.height} db=$longSide cpu_threads=$nt device=${Build.MODEL} sdk=${Build.VERSION.SDK_INT} time_ms=${System.currentTimeMillis()} db_cache=forced_miss gpu_tuning=${if(needsGpu)tuning.name else "NA"} thermal_start="+(if(Build.VERSION.SDK_INT>=29)(getSystemService(POWER_SERVICE) as PowerManager).currentThermalStatus else -1)
   try{history.append(header.replaceFirst("BEGIN","START"))}catch(t:Throwable){status.text="无法保存诊断："+t.message;return}
-  stopSpeech();lastText="";raw.text="";replay.isEnabled=false;testStart=clicked
+  stopSpeech();lastText="";baselineText="";pointerText="";raw.text="";compareText.text="";replay.isEnabled=false;testStart=clicked
   busy(true);output.text="";status.text="OpenOCR RepViT-DB 定位中"
   worker.execute{
    val details=StringBuilder(header).append("\n")
@@ -288,7 +308,22 @@ class MainActivity:Activity(){
      if(parallel!=null)check(cooperativeIndex==parallel.size)
     }finally{rgba.release();bgr.release()}
     val rec=now()-begin;val total=detected-init+pMs+rec+focusMs
-    val original=rawLines.joinToString("\n");val done=now()
+    val baseline=rawLines.joinToString("\n");val ocrDone=now()
+    val flat=rows.flatten()
+    check(flat.size==compared.size&&flat.size==keepFlags.size)
+    val kept=flat.indices.filter{keepFlags[it]&&compared[it].text.isNotBlank()}
+    val sorted=pointer.sort(kept.map{flat[it].rect},bm.width,bm.height)
+    val ordered=sorted.indices.map{kept[it]}
+    val predicted=ordered.joinToString("\n"){compared[it].text}
+    val original=if(usePointer)predicted else baseline
+    val done=now()
+    note("POINTER N=${kept.size} infer_io_ms=${sorted.inferMs} post_ms=${sorted.postMs} total_ms=${sorted.totalMs} ocr_ready_ms=${ocrDone-clicked} ready_ms=${done-clicked} pss_kb=${Debug.getPss()} selected="+(if(usePointer)"pointer" else "baseline")+" indices="+ordered.joinToString(","))
+    val json=org.json.JSONObject().put("width",bm.width).put("height",bm.height).put("name",sample)
+    val items=org.json.JSONArray()
+    for(i in kept){val r=flat[i].rect;items.put(org.json.JSONObject().put("id",i.toString()).put("text",compared[i].text).put("bbox",org.json.JSONArray(listOf(r.left,r.top,r.right,r.bottom))))}
+    json.put("boxes",items)
+    note("POINTER_BOX_JSON "+json.toString())
+    note("BASELINE_TEXT_BEGIN\n"+baseline+"\nBASELINE_TEXT_END\nPOINTER_TEXT_BEGIN\n"+predicted+"\nPOINTER_TEXT_END")
     val key="$sample/$name/$longSide/$nt"
     val geometry=rows.flatten().map{it.points.contentToString()}
     fun compare(ref:Reference?,label:String){
@@ -318,7 +353,7 @@ class MainActivity:Activity(){
     note("RAW_TEXT_BEGIN\n"+original+"\nRAW_TEXT_END\nEND run=$runId success=1")
     history.append(details.toString())
     runOnUiThread{if(!isDestroyed){
-     output.text=details.toString();raw.text=original;lastText=original;replay.isEnabled=original.isNotBlank();speechRun=runId;speak(original,clicked);status.text="识别完成 · 历史日志 "+history.size()+" bytes";busy(false)
+     output.text=details.toString();baselineText=baseline;pointerText=predicted;compareText.text="原版排序：\n"+baseline+"\n\n指针网络排序：\n"+predicted;raw.text=original;lastText=original;replay.isEnabled=original.isNotBlank();speechRun=runId;speak(original,clicked);status.text="识别完成 · 历史日志 "+history.size()+" bytes";busy(false)
     }}
    }catch(t:Throwable){
     if(needsGpu){
