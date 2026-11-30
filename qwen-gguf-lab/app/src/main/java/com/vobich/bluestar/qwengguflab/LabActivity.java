@@ -1,5 +1,6 @@
 package com.vobich.bluestar.qwengguflab;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.*;
 import android.graphics.*;
 import android.net.Uri;
@@ -26,6 +27,14 @@ public class LabActivity extends Activity {
  final AtomicBoolean canceled=new AtomicBoolean();
  final AtomicInteger generation=new AtomicInteger();
  final AtomicLong startClock=new AtomicLong(), firstAudio=new AtomicLong(-1);
+ final ScheduledExecutorService sampler=Executors.newSingleThreadScheduledExecutor();
+ final AtomicInteger launchCounter=new AtomicInteger();
+ volatile int activeRun=0, nativePid=0, launchId=0;
+ volatile String phase="idle";
+ volatile long phaseSince=0;
+ volatile boolean measuring=false;
+ File diagFile;
+ final Object diagLock=new Object();
  volatile java.lang.Process server; volatile HttpURLConnection active; volatile boolean dead,busy;
  int port,loadedThreads,utterance; String key;
  JSONObject manifest; JSONArray weights; File models,selected,pending;
@@ -36,10 +45,36 @@ public class LabActivity extends Activity {
  TextView label(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setPadding(8,12,8,12);v.setTextIsSelectable(true);root.addView(v);return v;}
  Button button(String s,Runnable r,boolean locked){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->r.run());root.addView(b);if(locked)controls.add(b);return b;}
  Spinner spinner(String... s){Spinner v=new Spinner(this);v.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,s));root.addView(v);controls.add(v);return v;}
- void log(String s){logs.append(s).append('\n');diagnostic.setText(logs.toString());}
+ void log(String s){
+ String line="t="+now()+" run="+activeRun+" launch="+launchId+" phase="+phase+" "+s;
+ synchronized(diagLock){
+ logs.append(line).append('\n');if(logs.length()>120000)logs.delete(0,logs.length()-100000);
+ if(diagFile!=null){try(FileOutputStream out=new FileOutputStream(diagFile,true)){out.write((line+"\n").getBytes(StandardCharsets.UTF_8));}catch(IOException ignored){}}
+ }
+ ui(()->{if(diagnostic!=null){synchronized(diagLock){diagnostic.setText(logs.toString());}}});
+ }
+ String logSnapshot(){synchronized(diagLock){return logs.toString();}}
+ void phase(String p){phase=p;phaseSince=now();log("stage "+p);}
+ String procState(java.lang.Process p){if(p==null)return "none";try{return p.isAlive()?"alive":"exit="+p.exitValue();}catch(Exception e){return "unavailable";}}
+ String mem(){
+ StringBuilder b=new StringBuilder();
+ try{ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(m);b.append(" sys_avail_kib=").append(m.availMem/1024).append(" low=").append(m.lowMemory).append(" app_pss_kib=").append(Debug.getPss());}catch(Exception e){b.append(" sys_mem_unavailable");}
+ int pid=nativePid;b.append(" native_pid=").append(pid);
+ if(pid>0){try(BufferedReader r=new BufferedReader(new FileReader("/proc/"+pid+"/status"))){String line;while((line=r.readLine())!=null)if(line.startsWith("VmRSS:")||line.startsWith("VmHWM:")||line.startsWith("VmSwap:")||line.startsWith("Threads:"))b.append(" ").append(line.replaceAll("\\s+"," ").replace(": ","="));}catch(Exception e){b.append(" native_proc_status=unavailable");}}
+ return b.toString();
+ }
+ void sample(){if(!measuring||dead)return;try{log("heartbeat phase_elapsed_ms="+(now()-phaseSince)+" process="+procState(server)+" canceled="+canceled.get()+mem());}catch(Throwable ignored){}}
+ void exception(Throwable t){StringBuilder b=new StringBuilder("exception type=").append(t.getClass().getName()).append(" message=").append(String.valueOf(t.getMessage()).replaceAll("[\\r\\n]+"," ")).append(" canceled=").append(canceled.get()).append(" process=").append(procState(server));Throwable c=t.getCause();if(c!=null)b.append(" cause=").append(c.getClass().getName());for(StackTraceElement f:t.getStackTrace()){b.append(" at=").append(f.getClassName()).append(".").append(f.getMethodName()).append(":").append(f.getLineNumber());if(b.length()>1800)break;}log(b.toString());}
+ void nativeLog(String line,int launch,String secret){
+ String safe=line.replace(secret,"[key]");
+ if(safe.contains("QDIAG process_start pid=")){try{int pid=Integer.parseInt(safe.substring(safe.indexOf("QDIAG process_start pid=")+24).trim());if(launch==launchId)nativePid=pid;}catch(Exception ignored){}}
+ if(safe.contains("QDIAG ")||safe.matches(".*(prompt eval time|eval time|encoding image|image slice encoded|decoding image batch|image decoded \\(batch|image encoded in|image encode time|failed to encode|failed to decode|out of memory|allocation failed|failed to allocate|GGML_ASSERT|GGML_ABORT|fatal error|signal [0-9]+|terminate called).*")){
+ if(safe.length()>1000)safe=safe.substring(0,1000);log("native launch="+launch+" "+safe);
+ }
+ }
  void lock(boolean v){busy=v;for(View x:controls)x.setEnabled(!v);stop.setEnabled(v||server!=null);}
  void state(String s){ui(()->status.setText(s));}
- void fail(Throwable t){String msg=t.getClass().getSimpleName()+": "+String.valueOf(t.getMessage());ui(()->{log("error "+msg);status.setText(canceled.get()?"已停止":"失败："+msg);lock(false);});}
+ void fail(Throwable t){exception(t);measuring=false;String msg=t.getClass().getSimpleName()+": "+String.valueOf(t.getMessage());ui(()->{log("error "+msg);status.setText(canceled.get()?"已停止":"失败："+msg);lock(false);});}
  File model(int i)throws Exception{return new File(models,weights.getJSONObject(i).getString("name"));}
  File stamp(int i)throws Exception{return new File(models,model(i).getName()+".verified");}
  static String readText(File f)throws Exception{try(InputStream in=new FileInputStream(f)){return new String(readAll(in,1024*1024),StandardCharsets.UTF_8);}}
@@ -49,7 +84,7 @@ public class LabActivity extends Activity {
  @Override public void onCreate(Bundle b){
  super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
  ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,24,24,48);scroll.addView(root);setContentView(scroll);
- label("蓝星千问视觉实验室 0.1.0",24);label("Qwen3-VL-2B-Instruct · Q4_K_M / FP16视觉 · llama.cpp CPU",15);status=label("读取模型清单…",18);
+ label("蓝星千问视觉实验室 0.1.1 诊断版",24);label("Qwen3-VL-2B-Instruct · Q4_K_M / FP16视觉 · llama.cpp CPU",15);status=label("读取模型清单…",18);
  models=new File(getFilesDir(),"models");models.mkdirs();
  try(InputStream in=getAssets().open("weights.json")){manifest=new JSONObject(new String(readAll(in,1024*1024),StandardCharsets.UTF_8));weights=manifest.getJSONArray("files");if(weights.length()!=2)throw new IOException("模型清单异常");}catch(Exception e){status.setText(e.toString());return;}
  button("下载两个官方模型（约2GB）",this::download,true);
@@ -62,12 +97,15 @@ public class LabActivity extends Activity {
  prompt=new EditText(this);prompt.setText(OCR);prompt.setMinLines(2);root.addView(prompt);controls.add(prompt);
  button("恢复原文识别指令",()->prompt.setText(OCR),true);
  button("手机原相机拍照",this::photo,true);button("选择相册原图",()->pick(12,"image/*"),true);info=label("未选图",15);
- button("开始识别 / 图片问答",()->run(true),true);button("纯文字测试（不发送图片）",()->run(false),true);
+ button("开始识别 / 图片问答",()->run(true),true);button("发送文字（不发送图片）",()->run(false),true);
  stop=button("停止 / 释放模型",this::stopNow,false);output=label("",18);
- button("复制结果",()->copy(output.getText().toString()),false);button("复制诊断日志",()->copy(logs.toString()),false);diagnostic=label("",13);
+ button("复制结果",()->copy(output.getText().toString()),false);button("复制诊断日志",()->copy(logSnapshot()),false);diagnostic=label("",13);
+ diagFile=new File(getFilesDir(),"diagnostics.txt");
+ try{if(diagFile.length()>2*1024*1024){File prev=new File(getFilesDir(),"diagnostics.previous.txt");prev.delete();diagFile.renameTo(prev);}if(diagFile.isFile()){try(RandomAccessFile r=new RandomAccessFile(diagFile,"r")){long start=Math.max(0,r.length()-100000);r.seek(start);byte[] b0=new byte[(int)(r.length()-start)];r.readFully(b0);logs.append(new String(b0,StandardCharsets.UTF_8));}}}catch(Exception ignored){}
+ sampler.scheduleWithFixedDelay(this::sample,2,2,TimeUnit.SECONDS);
  tts=new TextToSpeech(this,r->ui(()->{if(r==TextToSpeech.SUCCESS&&tts!=null){try{Voice best=null;for(Voice v:tts.getVoices())if(!v.isNetworkConnectionRequired()&&"zh".equals(v.getLocale().getLanguage())&&(best==null||v.getQuality()>best.getQuality()))best=v;voiceReady=best!=null&&tts.setVoice(best)==TextToSpeech.SUCCESS;}catch(Exception ignored){}
  tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String id){if(!id.startsWith(generation.get()+":"))return;long ms=now()-startClock.get();if(firstAudio.compareAndSet(-1,ms))ui(()->log("tts_on_start_ms="+ms+" callback_only=true"));}public void onDone(String id){}public void onError(String id){ui(()->log("tts_error"));}});}log("offline_tts_ready="+voiceReady);}));
- log("v=0.1.0 soc="+Build.SOC_MODEL+" sdk="+Build.VERSION.SDK_INT+" runtime=171527522610996f5f0acf12334e185156ca8f44");
+ log("SESSION v=0.1.1 soc="+Build.SOC_MODEL+" sdk="+Build.VERSION.SDK_INT+" runtime=171527522610996f5f0acf12334e185156ca8f44");
  log("revision="+manifest.optString("revision")+" CPU only; timing starts at recognition request, not shutter");
  refresh();lock(false);
  }
@@ -91,15 +129,17 @@ public class LabActivity extends Activity {
  try{try(OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){int n;while((n=in.read(buf))!=-1){check();count+=n;if(count>size)throw new IOException("模型大小不匹配");out.write(buf,0,n);digest.update(buf,0,n);if(now()-last>500){last=now();state("模型 "+(i+1)+"/2："+(count*100/size)+"%");}}}
  StringBuilder h=new StringBuilder();for(byte x:digest.digest())h.append(String.format(Locale.ROOT,"%02x",x&255));if(count!=size||!h.toString().equals(m.getString("sha256")))throw new IOException("SHA256或长度校验失败");stamp(i).delete();if(f.exists()&&!f.delete())throw new IOException("无法替换模型");if(!tmp.renameTo(f))throw new IOException("保存失败");try(OutputStream out=new FileOutputStream(stamp(i))){out.write(h.toString().getBytes(StandardCharsets.UTF_8));}ui(()->log("verified "+m.optString("name")+" bytes="+size+" sha256="+h));
  }finally{tmp.delete();}}
- void release(){java.lang.Process p=server;server=null;loadedThreads=0;if(p!=null){p.destroy();try{if(!p.waitFor(800,TimeUnit.MILLISECONDS))p.destroyForcibly();}catch(Exception e){p.destroyForcibly();}}}
- void stopNow(){canceled.set(true);HttpURLConnection c=active;if(c!=null)c.disconnect();java.lang.Process p=server;if(p!=null)p.destroy();generation.incrementAndGet();if(tts!=null)tts.stop();speechBuffer.setLength(0);if(!busy){worker.execute(()->{release();ui(()->{status.setText("模型已释放");lock(false);});});}else status.setText("正在停止…");}
+ void release(){java.lang.Process p=server;log("release_requested process="+procState(p)+" canceled="+canceled.get());server=null;loadedThreads=0;if(p!=null){p.destroy();try{if(!p.waitFor(800,TimeUnit.MILLISECONDS))p.destroyForcibly();}catch(Exception e){p.destroyForcibly();}log("release_after process="+procState(p));}nativePid=0;}
+ void stopNow(){log("USER_STOP process="+procState(server));canceled.set(true);HttpURLConnection c=active;if(c!=null)c.disconnect();java.lang.Process p=server;if(p!=null)p.destroy();generation.incrementAndGet();if(tts!=null)tts.stop();speechBuffer.setLength(0);if(!busy){worker.execute(()->{release();ui(()->{status.setText("模型已释放");lock(false);});});}else status.setText("正在停止…");}
  HttpURLConnection local(String path)throws Exception{HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:"+port+path).openConnection(Proxy.NO_PROXY);c.setConnectTimeout(3000);c.setReadTimeout(180000);c.setRequestProperty("Authorization","Bearer "+key);return c;}
- void ensure(int n)throws Exception{if(server!=null&&server.isAlive()&&loadedThreads==n)return;release();check();try(ServerSocket s=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=s.getLocalPort();}key=UUID.randomUUID().toString();final String secret=key;
+ void ensure(int n)throws Exception{if(server!=null&&server.isAlive()&&loadedThreads==n){log("server_reused "+mem());return;}release();check();phase("server_spawn");try(ServerSocket s=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=s.getLocalPort();}key=UUID.randomUUID().toString();final String secret=key;
  String exe=new File(getApplicationInfo().nativeLibraryDir,"libqwenserver.so").getAbsolutePath();
- ProcessBuilder pb=new ProcessBuilder(exe,"-m",model(0).getAbsolutePath(),"--mmproj",model(1).getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-ngl","0","--no-mmproj-offload","-t",String.valueOf(n),"-c","4096","-np","1");pb.redirectErrorStream(true);pb.directory(getCacheDir());java.lang.Process p=pb.start();server=p;
+ ProcessBuilder pb=new ProcessBuilder(exe,"-m",model(0).getAbsolutePath(),"--mmproj",model(1).getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-ngl","0","--no-mmproj-offload","-t",String.valueOf(n),"-c","4096","-np","1");pb.redirectErrorStream(true);pb.directory(getCacheDir());java.lang.Process p=pb.start();server=p;final int launch=launchCounter.incrementAndGet();launchId=launch;nativePid=0;log("server_spawned threads="+n+" process="+procState(p));
  StringBuilder startup=new StringBuilder();AtomicBoolean starting=new AtomicBoolean(true);
- Thread drain=new Thread(()->{try(BufferedReader rd=new BufferedReader(new InputStreamReader(p.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=rd.readLine())!=null){if(starting.get()){synchronized(startup){if(startup.length()<6000)startup.append(line.replace(secret,"[key]")).append('\n');}}else if(line.matches(".*(prompt eval time|eval time|image encoded in|image encode time).*")&&line.length()<240){String safe=line;ui(()->log("native "+safe));}}}catch(IOException ignored){}},"native-log");drain.setDaemon(true);drain.start();
- long deadline=now()+120000;while(now()<deadline){check();if(!p.isAlive()){synchronized(startup){throw new IOException("本机服务退出 "+p.exitValue()+" "+startup.substring(Math.max(0,startup.length()-900)));}}HttpURLConnection c=null;try{c=local("/health");c.setReadTimeout(1000);if(c.getResponseCode()==200){loadedThreads=n;starting.set(false);return;}}catch(IOException ignored){}finally{if(c!=null)c.disconnect();}Thread.sleep(250);}throw new IOException("模型加载超时");
+ Thread drain=new Thread(()->{try(BufferedReader rd=new BufferedReader(new InputStreamReader(p.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=rd.readLine())!=null){if(starting.get()){synchronized(startup){if(startup.length()<6000)startup.append(line.replace(secret,"[key]")).append('\n');}}nativeLog(line,launch,secret);}}catch(IOException e){log("native_pipe_exception launch="+launch+" type="+e.getClass().getSimpleName()+" process="+procState(p));}finally{log("native_pipe_end launch="+launch+" process="+procState(p));}},"native-log");drain.setDaemon(true);drain.start();
+ Thread watcher=new Thread(()->{try{int code=p.waitFor();log("NATIVE_EXIT launch="+launch+" code="+code+" canceled="+canceled.get());}catch(InterruptedException e){Thread.currentThread().interrupt();}},"native-exit");watcher.setDaemon(true);watcher.start();
+ phase("server_health");
+ long deadline=now()+120000;while(now()<deadline){check();if(!p.isAlive()){synchronized(startup){throw new IOException("本机服务退出 "+p.exitValue()+" "+startup.substring(Math.max(0,startup.length()-900)));}}HttpURLConnection c=null;try{c=local("/health");c.setReadTimeout(1000);if(c.getResponseCode()==200){loadedThreads=n;starting.set(false);log("server_health_ok "+mem());return;}}catch(IOException ignored){}finally{if(c!=null)c.disconnect();}Thread.sleep(250);}throw new IOException("模型加载超时");
  }
  byte[] imageBytes(File f,int cap)throws Exception{BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getPath(),o);if(o.outWidth<=0||o.outHeight<=0||(long)o.outWidth*o.outHeight>30_000_000L)throw new IOException("图片尺寸不支持");
  if(cap==0&&("image/jpeg".equals(o.outMimeType)||"image/png".equals(o.outMimeType)))try(InputStream in=new FileInputStream(f)){return readAll(in,50L*1024*1024);}
@@ -108,14 +148,14 @@ public class LabActivity extends Activity {
  void speak(String s,boolean last,int g,boolean enabled){if(!enabled||!voiceReady||generation.get()!=g||tts==null)return;speechBuffer.append(s);while(speechBuffer.length()>0){int idx=-1;for(int i=0;i<speechBuffer.length();i++)if("。！？；，\n".indexOf(speechBuffer.charAt(i))>=0){idx=i;break;}if(idx<0&&speechBuffer.length()>=20)idx=19;if(idx<0&&last)idx=speechBuffer.length()-1;if(idx<0)break;String text=speechBuffer.substring(0,idx+1);speechBuffer.delete(0,idx+1);if(!text.trim().isEmpty()&&tts.speak(text,TextToSpeech.QUEUE_ADD,null,g+":"+(++utterance))==TextToSpeech.SUCCESS&&firstQueue<0){firstQueue=now()-startClock.get();log("tts_first_queue_ms="+firstQueue);}}}
  void run(boolean image){if(busy)return;try{if(!ready(0)||!ready(1)){status.setText("请先下载或导入模型");return;}}catch(Exception e){status.setText(e.toString());return;}if(image&&selected==null){status.setText("请先选择图片");return;}
  final File f=selected;final int n=Integer.parseInt(threads.getSelectedItem().toString()),cap=new int[]{0,1536,1024,768}[resolution.getSelectedItemPosition()],max=Integer.parseInt(limit.getSelectedItem().toString());final String q=prompt.getText().toString().trim();if(q.isEmpty()){status.setText("请输入指令");return;}
- final boolean enabled=speech.isChecked();final int g=generation.incrementAndGet();final long start=now();startClock.set(start);firstAudio.set(-1);firstQueue=-1;speechBuffer.setLength(0);if(tts!=null)tts.stop();output.setText("");canceled.set(false);lock(true);status.setText("准备中…");
+ final boolean enabled=speech.isChecked();final int g=generation.incrementAndGet();final long start=now();activeRun=g;startClock.set(start);firstAudio.set(-1);firstQueue=-1;speechBuffer.setLength(0);if(tts!=null)tts.stop();output.setText("");canceled.set(false);lock(true);status.setText("准备中…");phase("begin");measuring=true;log("BEGIN image="+image+" cap="+cap+" threads="+n+" max_tokens="+max+" prompt_chars="+q.length()+mem());
  worker.execute(()->{long prep=0,load=0,first=-1,dispatch=0;int bytes=0;String finish="unknown";JSONObject timing=null,usage=null;boolean reused=server!=null&&server.isAlive()&&loadedThreads==n;HttpURLConnection c=null;
- try{long t=now();JSONArray parts=new JSONArray();if(image){byte[] b=imageBytes(f,cap);bytes=b.length;String mime=b.length>=3&&(b[0]&255)==255&&(b[1]&255)==216?"image/jpeg":"image/png";parts.put(new JSONObject().put("type","image_url").put("image_url",new JSONObject().put("url","data:"+mime+";base64,"+android.util.Base64.encodeToString(b,android.util.Base64.NO_WRAP))));}parts.put(new JSONObject().put("type","text").put("text",q));prep=now()-t;check();state(reused?"模型常驻，识别中…":"首次加载模型…");t=now();ensure(n);load=now()-t;
- JSONArray messages=new JSONArray().put(new JSONObject().put("role","user").put("content",image?parts:q));JSONObject body=new JSONObject().put("messages",messages).put("temperature",0).put("max_tokens",max).put("stream",true).put("cache_prompt",false).put("stream_options",new JSONObject().put("include_usage",true));byte[] payload=body.toString().getBytes(StandardCharsets.UTF_8);c=local("/v1/chat/completions");active=c;c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");c.setFixedLengthStreamingMode(payload.length);dispatch=now();try(OutputStream out=c.getOutputStream()){out.write(payload);}if(c.getResponseCode()!=200)throw new IOException("本机推理HTTP "+c.getResponseCode());
- StringBuilder all=new StringBuilder();boolean done=false;try(BufferedReader rd=new BufferedReader(new InputStreamReader(c.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=rd.readLine())!=null){check();if(!line.startsWith("data:"))continue;String json=line.substring(5).trim();if("[DONE]".equals(json)){done=true;break;}if(json.isEmpty())continue;JSONObject obj=new JSONObject(json);if(obj.has("error"))throw new IOException("推理返回错误");if(obj.optJSONObject("timings")!=null)timing=obj.optJSONObject("timings");if(obj.optJSONObject("usage")!=null)usage=obj.optJSONObject("usage");JSONArray choices=obj.optJSONArray("choices");if(choices==null||choices.length()==0)continue;JSONObject choice=choices.getJSONObject(0);if(!choice.isNull("finish_reason"))finish=choice.optString("finish_reason",finish);JSONObject delta=choice.optJSONObject("delta");if(delta==null||delta.isNull("content"))continue;String chunk=delta.optString("content","");if(chunk.isEmpty())continue;all.append(chunk);if(first<0&&!chunk.trim().isEmpty())first=now()-start;final long firstSeen=first;ui(()->{if(generation.get()==g){output.append(chunk);speak(chunk,false,g,enabled);status.setText("生成中 · 首字 "+firstSeen+" ms");}});}}
- if(!done&&"unknown".equals(finish))throw new IOException("输出流中断");if(first<0)throw new IOException("未输出有效文字");long elapsed=now()-start;String rec="turn image="+image+" cap="+cap+" bytes="+bytes+" threads="+n+" reused="+reused+" prepare_ms="+prep+" load_ms="+load+" first_text_ms="+first+" request_to_first_ms="+(first-(dispatch-start))+" total_ms="+elapsed+" chars="+all.length()+" finish="+finish+" app_pss_kib="+Debug.getPss();
+ try{phase("image_prepare");long t=now();JSONArray parts=new JSONArray();if(image){BitmapFactory.Options src=new BitmapFactory.Options();src.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getPath(),src);log("source width="+src.outWidth+" height="+src.outHeight+" bytes="+f.length()+" mime="+src.outMimeType);byte[] b=imageBytes(f,cap);bytes=b.length;BitmapFactory.Options sent=new BitmapFactory.Options();sent.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(b,0,b.length,sent);log("submitted width="+sent.outWidth+" height="+sent.outHeight+" bytes="+bytes);String mime=b.length>=3&&(b[0]&255)==255&&(b[1]&255)==216?"image/jpeg":"image/png";parts.put(new JSONObject().put("type","image_url").put("image_url",new JSONObject().put("url","data:"+mime+";base64,"+android.util.Base64.encodeToString(b,android.util.Base64.NO_WRAP))));}parts.put(new JSONObject().put("type","text").put("text",q));prep=now()-t;log("image_prepare_done ms="+prep);check();phase("ensure_server");state(reused?"模型常驻，识别中…":"首次加载模型…");t=now();ensure(n);load=now()-t;log("ensure_done ms="+load+" reused="+reused);phase("json_build");
+ JSONArray messages=new JSONArray().put(new JSONObject().put("role","user").put("content",image?parts:q));JSONObject body=new JSONObject().put("messages",messages).put("temperature",0).put("max_tokens",max).put("stream",true).put("cache_prompt",false).put("stream_options",new JSONObject().put("include_usage",true));byte[] payload=body.toString().getBytes(StandardCharsets.UTF_8);log("request_payload bytes="+payload.length);phase("http_connect");c=local("/v1/chat/completions");active=c;c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");c.setFixedLengthStreamingMode(payload.length);dispatch=now();phase("http_write");try(OutputStream out=c.getOutputStream()){out.write(payload);}log("http_write_done ms="+(now()-dispatch));phase("http_headers");int response=c.getResponseCode();log("http_status="+response+" since_dispatch_ms="+(now()-dispatch));if(response!=200)throw new IOException("本机推理HTTP "+response);phase("sse_wait");
+ StringBuilder all=new StringBuilder();boolean done=false;try(BufferedReader rd=new BufferedReader(new InputStreamReader(c.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=rd.readLine())!=null){check();if(!line.startsWith("data:"))continue;String json=line.substring(5).trim();if("[DONE]".equals(json)){done=true;log("sse_done");break;}if(json.isEmpty())continue;JSONObject obj=new JSONObject(json);if(obj.has("error")){JSONObject err=obj.optJSONObject("error");log("sse_error type="+(err==null?"unknown":err.optString("type","unknown"))+" code="+(err==null?"unknown":err.optString("code","unknown")));throw new IOException("推理返回错误");}if(obj.optJSONObject("timings")!=null)timing=obj.optJSONObject("timings");if(obj.optJSONObject("usage")!=null)usage=obj.optJSONObject("usage");JSONArray choices=obj.optJSONArray("choices");if(choices==null||choices.length()==0)continue;JSONObject choice=choices.getJSONObject(0);if(!choice.isNull("finish_reason"))finish=choice.optString("finish_reason",finish);JSONObject delta=choice.optJSONObject("delta");if(delta==null||delta.isNull("content"))continue;String chunk=delta.optString("content","");if(chunk.isEmpty())continue;all.append(chunk);if(first<0&&!chunk.trim().isEmpty()){first=now()-start;phase("generate");log("first_text_ms="+first+mem());}final long firstSeen=first;ui(()->{if(generation.get()==g){output.append(chunk);speak(chunk,false,g,enabled);status.setText("生成中 · 首字 "+firstSeen+" ms");}});}}
+ log("sse_end done="+done+" finish="+finish+" chars="+all.length());if(!done&&"unknown".equals(finish))throw new IOException("输出流中断");if(first<0)throw new IOException("未输出有效文字");long elapsed=now()-start;String rec="turn image="+image+" cap="+cap+" bytes="+bytes+" threads="+n+" reused="+reused+" prepare_ms="+prep+" load_ms="+load+" first_text_ms="+first+" request_to_first_ms="+(first-(dispatch-start))+" total_ms="+elapsed+" chars="+all.length()+" finish="+finish+" app_pss_kib="+Debug.getPss();
  String metrics="server_timings="+(timing==null?"unavailable":timing.toString())+" usage="+(usage==null?"unavailable":usage.toString());final long firstFinal=first;final String ff=finish;ui(()->{if(generation.get()==g){speak("",true,g,enabled);log(rec);log(metrics);status.setText("完成 · 首字 "+firstFinal+" ms"+("length".equals(ff)?" · 达到输出上限":""));}lock(false);});
- }catch(Throwable e){release();fail(e);}finally{active=null;if(c!=null)c.disconnect();}});
+ }catch(Throwable e){log("TURN_ERROR before_release process="+procState(server)+mem());fail(e);release();}finally{measuring=false;log("TURN_END process="+procState(server)+" canceled="+canceled.get());phase="idle";active=null;if(c!=null)c.disconnect();}});
  }
- @Override protected void onDestroy(){dead=true;canceled.set(true);HttpURLConnection c=active;if(c!=null)c.disconnect();java.lang.Process p=server;if(p!=null)p.destroy();if(tts!=null){tts.stop();tts.shutdown();}worker.shutdownNow();super.onDestroy();}
+ @Override protected void onDestroy(){log("LIFECYCLE_DESTROY process="+procState(server));sampler.shutdownNow();dead=true;canceled.set(true);HttpURLConnection c=active;if(c!=null)c.disconnect();java.lang.Process p=server;if(p!=null)p.destroy();if(tts!=null){tts.stop();tts.shutdown();}worker.shutdownNow();super.onDestroy();}
 }

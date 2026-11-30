@@ -39,7 +39,11 @@ jobs:
           jq -e '.repo == "Qwen/Qwen3-VL-2B-Instruct-GGUF" and (.revision | test("^[0-9a-f]{40}$")) and (.files|length == 2) and .files[0].name == "Qwen3VL-2B-Instruct-Q4_K_M.gguf" and .files[1].name == "mmproj-Qwen3VL-2B-Instruct-F16.gguf" and ([.files[] | (.sha256 | test("^[0-9a-f]{64}$")) and (.bytes > 0)] | all)' host-report/weights.json
           mkdir -p qwen-gguf-lab/app/src/main/assets
           cp host-report/weights.json qwen-gguf-lab/app/src/main/assets/
-      - name: Cross compile official resident server for Android
+      - name: Add diagnostic-only native timing markers
+        run: |
+          python qwen-gguf-lab/instrument_native.py llama
+          git -C llama diff --check
+      - name: Cross compile instrumented resident server for Android
         run: |
           set -euo pipefail
           NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
@@ -76,7 +80,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose --print-certs "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.qwengguflab' versionCode='1' versionName='0.1.0'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.qwengguflab' versionCode='2' versionName='0.1.1'" badging.txt
           grep -F "launchable-activity: name='com.vobich.bluestar.qwengguflab.LabActivity'" badging.txt
           python - "$APK" <<'PY'
           import sys,zipfile,hashlib,pathlib
@@ -88,12 +92,12 @@ jobs:
               assert not any(n.endswith(".gguf") for n in z.namelist())
           PY
           mkdir -p release
-          cp "$APK" release/BlueStar_Qwen_GGUF_Lab_0.1.0.apk
+          cp "$APK" release/BlueStar_Qwen_GGUF_Lab_0.1.1.apk
           cp qwen-gguf-lab/README.md host-report/weights.json host-report/results.json server-elf.txt server-deps.txt release/
           (cd release && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: qwen-gguf-android-v010
+          name: qwen-gguf-android-v011
           path: release/
   publish:
     needs: build
@@ -103,7 +107,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: qwen-gguf-android-v010
+          name: qwen-gguf-android-v011
           path: release
       - name: Publish verified experimental APK
         env:
@@ -112,5 +116,5 @@ jobs:
         run: |
           set -euo pipefail
           (cd release && sha256sum -c SHA256SUMS.txt)
-          TAG=bluestar-qwen-gguf-v010-20261130
-          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "蓝星千问视觉实验室 0.1.0" --notes-file release/README.md --prerelease
+          TAG=bluestar-qwen-gguf-v011-20261130
+          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "蓝星千问视觉实验室 0.1.1 诊断版" --notes-file release/README.md --prerelease
