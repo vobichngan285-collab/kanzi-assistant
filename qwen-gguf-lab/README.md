@@ -6,3 +6,5 @@
 0.1.2: A通用ARM64，B使用GGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod+i8mm。CI检查三个编译特性；A二进制执行HWCAP/HWCAP2探测后才允许B启动。两组相同模型、线程、上下文、输入及采样；切换引擎时重载同一份权重。记录/proc进程累计CPU ticks、minor/major faults（采样差值用于判断），以及视觉图计算每32个计算节点的进度，不是逐节点耗时或百分比。日志开销存在；B是否提速、是否解决视觉停滞，待真机验证。未启用GPU。签名仍为CI调试签名。
 
 0.1.3: 保留A/B引擎，独立选择原厂视觉Token默认/1024/512/256（默认512，可能丢失小字）、原始贪心/官方按任务参数/官方generation_config/实验repeat penalty。官方任务参数来自Qwen/Qwen3-VL-2B-Instruct模型卡；禁用额外min_p，随机种子42用于对照。模板审计检查固定你好模板及特殊token IDs，不改变原厂模板，不记录用户输入。增加标准长文/逐字复述测试与重复段长度。服务器使用Q4与Q8原厂权重做同提示对照，报告原始输出、重复、准确率和结束原因；不将实验报告等同于通用能力验收。手机仍用原有两个模型，无需Q8下载。未引入GPU；真机视觉性能待验。签名仍为CI调试签名，可能需要卸载旧版后导入公共目录权重。
+
+0.1.4：A/B两套CPU引擎从v0.1.3已校验APK原样提取；新增C Vulkan视觉+CPU语言、D Vulkan视觉+Vulkan语言。GPU模式先列举设备，要求Mali/Immortalis及Vulkan0，显式设备分配，禁用自动fit；记录实际视觉图节点和矩阵乘法设备分布，零GPU矩阵乘法拒绝执行。部分算子仍可能由CPU执行，日志必须验证，非承诺全算子GPU。语言模型offload日志保留。Vulkan headers固定v1.4.369，SPIR-V headers实际版本与shader编译器版本记录于vk-build-info.txt。沿用原官方模型、生成参数及v0.1.3 host质量报告，不重跑已完成的服务器CPU对照。GPU速度、准确率、Mali驱动兼容性均需真机验证。

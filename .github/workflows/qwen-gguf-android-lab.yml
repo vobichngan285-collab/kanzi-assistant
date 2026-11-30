@@ -8,12 +8,12 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: qwen-gguf-android-lab-v013
+  group: qwen-gguf-android-lab-v014
   cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,29 +43,60 @@ jobs:
         run: |
           python qwen-gguf-lab/instrument_native.py llama
           git -C llama diff --check
-      - name: Cross compile instrumented resident server for Android
+      - uses: actions/download-artifact@v4
+        with:
+          name: qwen-gguf-android-v013
+          run-id: 46470179918
+          github-token: ${{ github.token }}
+          path: prior-apk
+      - name: Reuse exact verified CPU binaries
+        run: |
+          set -euo pipefail
+          (cd prior-apk && sha256sum -c SHA256SUMS.txt)
+          mkdir -p android-build/bin android-opt/bin qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a
+          unzip -p prior-apk/BlueStar_Qwen_GGUF_Lab_0.1.3.apk lib/arm64-v8a/libqwenserver.so > android-build/bin/llama-server
+          unzip -p prior-apk/BlueStar_Qwen_GGUF_Lab_0.1.3.apk lib/arm64-v8a/libqwenserver_opt.so > android-opt/bin/llama-server
+          test -s android-build/bin/llama-server
+          test -s android-opt/bin/llama-server
+          cp android-build/bin/llama-server qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver.so
+          cp android-opt/bin/llama-server qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver_opt.so
+          cp prior-apk/server-elf.txt prior-apk/server-deps.txt .
+      - name: Install Vulkan cross-compile headers and host shader compiler
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y glslc spirv-headers
+          git clone --depth 1 --branch v1.4.369 https://github.com/KhronosGroup/Vulkan-Headers.git vk-headers
+          git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git spirv-headers-src
+          git -C spirv-headers-src rev-parse HEAD
+          git -C vk-headers rev-parse HEAD
+          cmake -S spirv-headers-src -B spirv-headers-build -DCMAKE_INSTALL_PREFIX="$PWD/spirv-install" -DSPIRV_HEADERS_ENABLE_TESTS=OFF
+          cmake --install spirv-headers-build
+      - name: Build additional Android Vulkan engine
         run: |
           set -euo pipefail
           NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
           test -f "$NDK/build/cmake/android.toolchain.cmake"
-          cmake -S llama -B android-build -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=ON
-          cmake --build android-build --target llama-server -j 2
-          cmake -S llama -B android-opt -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=ON -DGGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod+i8mm
-          for feature in DOTPROD FP16_VECTOR_ARITHMETIC MATMUL_INT8; do grep -Eq "^HAVE_$feature:INTERNAL=1$" android-opt/CMakeCache.txt; done
-          cmake --build android-opt --target llama-server -j 2
-          mkdir -p qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a
-          cp android-build/bin/llama-server qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver.so
-          cp android-opt/bin/llama-server qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver_opt.so
-          readelf -h android-opt/bin/llama-server | tee opt-elf.txt
-          grep -q AArch64 opt-elf.txt
-          readelf -d android-opt/bin/llama-server | tee opt-deps.txt
-          ! grep -E 'NEEDED.*(libllama|libggml|libmtmd|libc\+\+_shared|libomp)' opt-deps.txt
-          readelf -h android-build/bin/llama-server | tee server-elf.txt
-          grep -q AArch64 server-elf.txt
-          readelf -l android-build/bin/llama-server | tee server-program.txt
-          grep -q '/system/bin/linker64' server-program.txt
-          readelf -d android-build/bin/llama-server | tee server-deps.txt
-          ! grep -E 'NEEDED.*(libllama|libggml|libmtmd|libc\+\+_shared|libomp)' server-deps.txt
+          VKLIB=$(find "$NDK/toolchains/llvm/prebuilt" -path '*/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so' -print -quit)
+          test -f "$VKLIB"
+          GLSLC=$(find "$NDK/shader-tools" -name glslc -type f -print -quit 2>/dev/null || true)
+          if [ -z "$GLSLC" ]; then GLSLC=$(command -v glslc); fi
+          "$GLSLC" --version
+          SPIRV_DIR=$(find "$PWD/spirv-install" -iname '*spirv-headers*config.cmake' -printf '%h\n' | head -n1)
+          test -d "$SPIRV_DIR"
+          cmake -S llama -B android-vk -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_VULKAN=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=ON -DGGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod+i8mm -DVulkan_INCLUDE_DIR="$PWD/vk-headers/include" -DVulkan_LIBRARY="$VKLIB" -DVulkan_GLSLC_EXECUTABLE="$GLSLC" -DSPIRV-Headers_DIR="$SPIRV_DIR" -DGGML_VULKAN_SPIRV_INCLUDE_DIR="$PWD/spirv-install/include"
+          for feature in DOTPROD FP16_VECTOR_ARITHMETIC MATMUL_INT8; do grep -Eq "^HAVE_$feature:INTERNAL=1$" android-vk/CMakeCache.txt; done
+          cmake --build android-vk --target llama-server -j 2
+          cp android-vk/bin/llama-server qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver_vk.so
+          readelf -h android-vk/bin/llama-server | tee vk-elf.txt
+          grep -q AArch64 vk-elf.txt
+          readelf -d android-vk/bin/llama-server | tee vk-deps.txt
+          ! grep -E 'NEEDED.*(libllama|libggml|libmtmd|libc\+\+_shared|libomp)' vk-deps.txt
+          printf 'Vulkan headers: ' > vk-build-info.txt
+          git -C vk-headers rev-parse HEAD >> vk-build-info.txt
+          printf 'SPIR-V headers: ' >> vk-build-info.txt
+          git -C spirv-headers-src rev-parse HEAD >> vk-build-info.txt
+          "$GLSLC" --version >> vk-build-info.txt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -88,7 +119,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose --print-certs "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.qwengguflab' versionCode='4' versionName='0.1.3'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.qwengguflab' versionCode='5' versionName='0.1.4'" badging.txt
           grep -F "launchable-activity: name='com.vobich.bluestar.qwengguflab.LabActivity'" badging.txt
           python - "$APK" <<'PY'
           import sys,zipfile,hashlib,pathlib
@@ -99,66 +130,35 @@ jobs:
               opt='lib/arm64-v8a/libqwenserver_opt.so'
               assert opt in z.namelist()
               with z.open(opt) as f: assert hashlib.file_digest(f,"sha256").hexdigest()==hashlib.sha256(pathlib.Path("android-opt/bin/llama-server").read_bytes()).hexdigest()
+              vk='lib/arm64-v8a/libqwenserver_vk.so'
+              assert vk in z.namelist()
+              with z.open(vk) as f: assert hashlib.file_digest(f,"sha256").hexdigest()==hashlib.sha256(pathlib.Path("android-vk/bin/llama-server").read_bytes()).hexdigest()
               assert z.read("assets/weights.json")==pathlib.Path("host-report/weights.json").read_bytes()
               assert not any(n.endswith(".gguf") for n in z.namelist())
           PY
           mkdir -p release
-          cp "$APK" release/BlueStar_Qwen_GGUF_Lab_0.1.3.apk
-          cp qwen-gguf-lab/README.md host-report/weights.json host-report/results.json server-elf.txt server-deps.txt release/
+          cp "$APK" release/BlueStar_Qwen_GGUF_Lab_0.1.4.apk
+          cp qwen-gguf-lab/README.md host-report/weights.json host-report/results.json server-elf.txt server-deps.txt vk-elf.txt vk-deps.txt vk-build-info.txt release/
           (cd release && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: qwen-gguf-android-v013
+          name: qwen-gguf-android-v014
           path: release/
-  quality:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: ggml-org/llama.cpp
-          ref: 171527522610996f5f0acf12334e185156ca8f44
-          path: llama
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: qwen-vl-gguf-host-control
-          run-id: 46450615895
-          github-token: ${{ github.token }}
-          path: host-report
-      - name: Build matching upstream host runtime
-        run: |
-          mkdir -p quality-report
-          test "$(git -C llama rev-parse HEAD)" = "$(cat host-report/runtime-revision.txt)"
-          cmake -S llama -B host-build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=ON
-          cmake --build host-build --target llama-server -j 4
-      - name: Download verified Q4 and Q8 official weights and compare
-        run: |
-          python -m pip install huggingface_hub pillow
-          sudo apt-get update -qq
-          sudo apt-get install -y fonts-noto-cjk
-          python qwen-gguf-lab/host_quality.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: qwen-v013-quality
-          path: quality-report/
   publish:
-    needs: [build, quality]
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: qwen-gguf-android-v013
+          name: qwen-gguf-android-v014
           path: release
       - uses: actions/download-artifact@v4
         with:
           name: qwen-v013-quality
+          run-id: 46470179918
+          github-token: ${{ github.token }}
           path: quality
       - name: Publish verified experimental APK
         env:
@@ -169,5 +169,5 @@ jobs:
           (cd release && sha256sum -c SHA256SUMS.txt)
           test -s quality/quality.json
           cp quality/quality.json release/host_quality.json
-          TAG=bluestar-qwen-gguf-v013-20261201
-          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "蓝星千问视觉实验室 0.1.3 综合对照版" --notes-file release/README.md --prerelease
+          TAG=bluestar-qwen-gguf-v014-20261201
+          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "蓝星千问视觉实验室 0.1.4 Vulkan对照版" --notes-file release/README.md --prerelease

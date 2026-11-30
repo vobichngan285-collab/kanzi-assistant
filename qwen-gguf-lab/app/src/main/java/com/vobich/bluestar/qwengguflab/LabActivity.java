@@ -70,7 +70,7 @@ public class LabActivity extends Activity {
  void nativeLog(String line,int launch,String secret){
  String safe=line.replace(secret,"[key]");
  if(safe.contains("QDIAG process_start pid=")){try{int pid=Integer.parseInt(safe.substring(safe.indexOf("QDIAG process_start pid=")+24).trim());if(launch==launchId)nativePid=pid;}catch(Exception ignored){}}
- if(safe.contains("QDIAG ")||safe.matches(".*(prompt eval time|eval time|encoding image|image slice encoded|decoding image batch|image decoded \\(batch|image encoded in|image encode time|failed to encode|failed to decode|out of memory|allocation failed|failed to allocate|GGML_ASSERT|GGML_ABORT|fatal error|signal [0-9]+|terminate called).*")){
+ if(safe.contains("QDIAG ")||safe.toLowerCase(Locale.ROOT).matches(".*(vulkan|offload|model buffer|compute buffer|kv buffer|using .* backend).*")||safe.matches(".*(prompt eval time|eval time|encoding image|image slice encoded|decoding image batch|image decoded \\(batch|image encoded in|image encode time|failed to encode|failed to decode|out of memory|allocation failed|failed to allocate|GGML_ASSERT|GGML_ABORT|fatal error|signal [0-9]+|terminate called).*")){
  if(safe.length()>1000)safe=safe.substring(0,1000);log("native launch="+launch+" "+safe);
  }
  }
@@ -86,12 +86,12 @@ public class LabActivity extends Activity {
  @Override public void onCreate(Bundle b){
  super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
  ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,24,24,48);scroll.addView(root);setContentView(scroll);
- label("蓝星千问视觉实验室 0.1.3 综合对照版",24);label("Qwen3-VL-2B-Instruct · Q4_K_M / FP16视觉 · llama.cpp CPU",15);status=label("读取模型清单…",18);
+ label("蓝星千问视觉实验室 0.1.4 Vulkan对照版",24);label("Qwen3-VL-2B-Instruct · Q4_K_M / FP16视觉 · CPU / Vulkan",15);status=label("读取模型清单…",18);
  models=new File(getFilesDir(),"models");models.mkdirs();
  try(InputStream in=getAssets().open("weights.json")){manifest=new JSONObject(new String(readAll(in,1024*1024),StandardCharsets.UTF_8));weights=manifest.getJSONArray("files");if(weights.length()!=2)throw new IOException("模型清单异常");}catch(Exception e){status.setText(e.toString());return;}
  button("下载两个官方模型（约2GB）",this::download,true);
  button("导入语言模型 GGUF",()->pick(20,"*/*"),true);button("导入视觉模型 GGUF",()->pick(21,"*/*"),true);
- label("推理引擎",16);engine=spinner("A 原始ARM64（对照）","B ARM FP16 / DOTPROD / I8MM（优化）");engine.setSelection(0);
+ label("推理引擎",16);engine=spinner("A 原始ARM64（历史对照）","B ARM优化 CPU视觉+CPU语言（基线）","C Vulkan视觉+CPU语言","D Vulkan视觉+Vulkan语言");engine.setSelection(1);
  label("CPU线程",16);threads=spinner("4","6","8");
  label("视觉Token上限（内部缩放，影响文字细节）",16);budget=spinner("原厂默认（原始对照）","1024","512","256");budget.setSelection(2);
  label("生成参数",16);sampling=spinner("官方任务推荐（文字/图片自动区分）","原始贪心（对照）","官方generation_config（通用）","实验重复惩罚1.1");sampling.setSelection(0);
@@ -112,8 +112,8 @@ public class LabActivity extends Activity {
  sampler.scheduleWithFixedDelay(this::sample,2,2,TimeUnit.SECONDS);
  tts=new TextToSpeech(this,r->ui(()->{if(r==TextToSpeech.SUCCESS&&tts!=null){try{Voice best=null;for(Voice v:tts.getVoices())if(!v.isNetworkConnectionRequired()&&"zh".equals(v.getLocale().getLanguage())&&(best==null||v.getQuality()>best.getQuality()))best=v;voiceReady=best!=null&&tts.setVoice(best)==TextToSpeech.SUCCESS;}catch(Exception ignored){}
  tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String id){if(!id.startsWith(generation.get()+":"))return;long ms=now()-startClock.get();if(firstAudio.compareAndSet(-1,ms))ui(()->log("tts_on_start_ms="+ms+" callback_only=true"));}public void onDone(String id){}public void onError(String id){ui(()->log("tts_error"));}});}log("offline_tts_ready="+voiceReady);}));
- log("SESSION v=0.1.3 soc="+Build.SOC_MODEL+" sdk="+Build.VERSION.SDK_INT+" runtime=171527522610996f5f0acf12334e185156ca8f44");
- log("revision="+manifest.optString("revision")+" CPU only; timing starts at recognition request, not shutter");
+ log("SESSION v=0.1.4 soc="+Build.SOC_MODEL+" sdk="+Build.VERSION.SDK_INT+" runtime=171527522610996f5f0acf12334e185156ca8f44");
+ log("revision="+manifest.optString("revision")+" CPU/Vulkan experiment; timing starts at recognition request, not shutter");
  refresh();lock(false);
  }
  void copy(String s){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("蓝星",s));Toast.makeText(this,"已复制",Toast.LENGTH_SHORT).show();}
@@ -143,11 +143,20 @@ public class LabActivity extends Activity {
  String baseline=new File(getApplicationInfo().nativeLibraryDir,"libqwenserver.so").getAbsolutePath();
  java.lang.Process probe=new ProcessBuilder(baseline,"--qdiag-cpu-probe").redirectErrorStream(true).start();
  String probeText;try{if(!probe.waitFor(10,TimeUnit.SECONDS)){probe.destroyForcibly();throw new IOException("CPU指令探测超时");}try(InputStream in=probe.getInputStream()){probeText=new String(readAll(in,8192),StandardCharsets.UTF_8).trim();}log("cpu_probe exit="+probe.exitValue()+" "+probeText);if(probe.exitValue()!=0)throw new IOException("CPU指令探测失败");}finally{if(probe.isAlive())probe.destroyForcibly();}
- if(e==1&&!probeText.contains("optimized_ok=1"))throw new IOException("CPU未确认支持优化指令，禁止启动B组");
- String exe=e==0?baseline:new File(getApplicationInfo().nativeLibraryDir,"libqwenserver_opt.so").getAbsolutePath();
- ArrayList<String> args=new ArrayList<>(Arrays.asList(exe,"-m",model(0).getAbsolutePath(),"--mmproj",model(1).getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-ngl","0","--no-mmproj-offload","-t",String.valueOf(n),"-c","4096","-np","1"));
+ if(e>=1&&!probeText.contains("optimized_ok=1"))throw new IOException("CPU未确认支持优化指令，禁止启动B组");
+ String exe=e==0?baseline:new File(getApplicationInfo().nativeLibraryDir,e==1?"libqwenserver_opt.so":"libqwenserver_vk.so").getAbsolutePath();
+ String gpuDevice="Vulkan0";
+ if(e>=2){
+ java.lang.Process vkprobe=new ProcessBuilder(exe,"--list-devices").redirectErrorStream(true).start();
+ ByteArrayOutputStream vkout=new ByteArrayOutputStream();
+ Thread vkdrain=new Thread(()->{try(InputStream in=vkprobe.getInputStream()){byte[] buf=new byte[4096];int nread;while((nread=in.read(buf))!=-1){if(vkout.size()<65536)vkout.write(buf,0,nread);}}catch(IOException ignored){}});
+ vkdrain.setDaemon(true);vkdrain.start();
+ try{if(!vkprobe.waitFor(30,TimeUnit.SECONDS)){vkprobe.destroyForcibly();throw new IOException("Vulkan设备探测超时");}vkdrain.join(2000);String report=vkout.toString("UTF-8");log("VULKAN_PROBE exit="+vkprobe.exitValue()+" "+report.replaceAll("[\\r\\n]+"," | "));if(vkprobe.exitValue()!=0||!report.contains("Vulkan0")||!report.toLowerCase(Locale.ROOT).matches("(?s).*(mali|immortalis).*"))throw new IOException("未确认Mali Vulkan设备，拒绝自动退回CPU");}finally{if(vkprobe.isAlive())vkprobe.destroyForcibly();}
+ }
+ ArrayList<String> args=new ArrayList<>(Arrays.asList(exe,"-m",model(0).getAbsolutePath(),"--mmproj",model(1).getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-t",String.valueOf(n),"-c","4096","-np","1"));
+ if(e<2){args.addAll(Arrays.asList("-ngl","0","--no-mmproj-offload"));}else{args.addAll(Arrays.asList("--device",e==2?"none":gpuDevice,"-ngl",e==2?"0":"99","--mmproj-device",gpuDevice,"--mmproj-offload","--fit","off"));}
  if(vbudget>0){args.add("--image-max-tokens");args.add(String.valueOf(vbudget));}
- ProcessBuilder pb=new ProcessBuilder(args);pb.redirectErrorStream(true);pb.directory(getCacheDir());java.lang.Process p=pb.start();server=p;final int launch=launchCounter.incrementAndGet();launchId=launch;nativePid=0;log("server_spawned engine="+e+" threads="+n+" process="+procState(p));
+ ProcessBuilder pb=new ProcessBuilder(args);if(e>=2)pb.environment().put("QDIAG_EXPECT_VISION_GPU","1");pb.redirectErrorStream(true);pb.directory(getCacheDir());java.lang.Process p=pb.start();server=p;final int launch=launchCounter.incrementAndGet();launchId=launch;nativePid=0;log("server_spawned engine="+e+" requested_vision="+(e>=2?"Vulkan0":"CPU")+" requested_llm="+(e==3?"Vulkan0":"CPU")+" threads="+n+" process="+procState(p));
  StringBuilder startup=new StringBuilder();AtomicBoolean starting=new AtomicBoolean(true);
  Thread drain=new Thread(()->{try(BufferedReader rd=new BufferedReader(new InputStreamReader(p.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=rd.readLine())!=null){if(starting.get()){synchronized(startup){if(startup.length()<6000)startup.append(line.replace(secret,"[key]")).append('\n');}}nativeLog(line,launch,secret);}}catch(IOException pipeError){log("native_pipe_exception launch="+launch+" type="+pipeError.getClass().getSimpleName()+" process="+procState(p));}finally{log("native_pipe_end launch="+launch+" process="+procState(p));}},"native-log");drain.setDaemon(true);drain.start();
  Thread watcher=new Thread(()->{try{int code=p.waitFor();log("NATIVE_EXIT launch="+launch+" code="+code+" canceled="+canceled.get());}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}},"native-exit");watcher.setDaemon(true);watcher.start();

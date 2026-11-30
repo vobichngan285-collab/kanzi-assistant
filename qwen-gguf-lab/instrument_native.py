@@ -63,3 +63,9 @@ patch("tools/mtmd/mtmd-subcontext.cpp", [
      '    std::fprintf(stderr, "QDIAG media_graph_begin threads=%d\\n", params->n_threads); std::fflush(stderr);\n    qdiag_set_vision_active(1);\n    auto status = ggml_backend_sched_graph_compute(backends.sched.get(), gf);\n    qdiag_set_vision_active(0);\n    std::fprintf(stderr, "QDIAG media_graph_end rc=%d\\n", (int)status); std::fflush(stderr);')
 ])
 print("QDIAG graph progress and CPU capability guard applied")
+
+patch("tools/mtmd/mtmd-subcontext.cpp", [
+    ("    // set inputs\n    const auto & hparams = model.hparams;",
+     '    // QDIAG: inspect assignments after graph allocation, before execution.\n    int cpu_nodes = 0, gpu_nodes = 0, other_nodes = 0, gpu_matmul = 0, cpu_matmul = 0;\n    const int node_count = ggml_graph_n_nodes(gf);\n    for (int i = 0; i < node_count; ++i) {\n        ggml_tensor * node = ggml_graph_node(gf, i);\n        if (node->op == GGML_OP_NONE || !(node->flags & GGML_TENSOR_FLAG_COMPUTE)) continue;\n        ggml_backend_t assigned = ggml_backend_sched_get_tensor_backend(backends.sched.get(), node);\n        if (assigned == backends.backend_cpu) { ++cpu_nodes; if (node->op == GGML_OP_MUL_MAT) ++cpu_matmul; }\n        else if (assigned && assigned == backends.backend) { ++gpu_nodes; if (node->op == GGML_OP_MUL_MAT) ++gpu_matmul; }\n        else ++other_nodes;\n    }\n    std::fprintf(stderr, "QDIAG vision_assignment primary=%s cpu_nodes=%d gpu_nodes=%d other_nodes=%d cpu_matmul=%d gpu_matmul=%d\\n", ggml_backend_name(backends.backend), cpu_nodes, gpu_nodes, other_nodes, cpu_matmul, gpu_matmul); std::fflush(stderr);\n    if (std::getenv("QDIAG_EXPECT_VISION_GPU") && gpu_matmul == 0) { LOG_ERR("QDIAG requested GPU but no GPU vision matmul assigned\\n"); return false; }\n    // set inputs\n    const auto & hparams = model.hparams;')
+])
+print("QDIAG vision device assignment inspection applied")
