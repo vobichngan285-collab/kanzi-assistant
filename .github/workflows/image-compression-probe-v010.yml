@@ -1,0 +1,114 @@
+name: BlueStar independent image compression probe v0.1.0
+on:
+  push:
+    branches: [exp/image-compression-probe-v010-20261130]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: DanBloomberg/leptonica
+          ref: 63aef18d98432b8582a1565e241f7bd2ee9cc8d9
+          path: leptonica-upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Android SDK and NDK
+        run: |
+          set -euo pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+      - name: Build pinned native Leptonica and JNI (no OCR)
+        run: |
+          set -euo pipefail
+          test "$(git -C leptonica-upstream rev-parse HEAD)" = 63aef18d98432b8582a1565e241f7bd2ee9cc8d9
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          cmake -S leptonica-upstream -B lept-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DBUILD_SHARED_LIBS=OFF -DBUILD_PROG=OFF -DSW_BUILD=OFF \
+            -DENABLE_ZLIB=OFF -DENABLE_PNG=OFF -DENABLE_GIF=OFF -DENABLE_JPEG=OFF \
+            -DENABLE_TIFF=OFF -DENABLE_WEBP=OFF -DENABLE_OPENJPEG=OFF
+          cmake --build lept-build --target leptonica -j 4
+          LIB=$(find lept-build -name libleptonica.a -type f | head -1)
+          test -n "$LIB"
+          OUT=experiments/image-compression-probe/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$OUT"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" \
+            -O3 -fPIC -shared -Wl,--no-undefined -Wl,-z,max-page-size=16384 \
+            -Ileptonica-upstream/src -Ilept-build/src -Ilept-build \
+            experiments/image-compression-probe/native/lept_bridge.c "$LIB" -lm -o "$OUT/liblept_probe.so"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$OUT/liblept_probe.so"
+      - name: Reuse original cloud transport with MIME-only extension
+        run: |
+          set -euo pipefail
+          SRC=openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe
+          DST=experiments/image-compression-probe/app/src/main/java/com/vobich/bluestar/cloudprobe
+          for f in CloudKeyStore.java CloudProviderPolicy.java CloudProviderStore.java CloudModelOptions.java CloudThinkingPolicy.java ProviderKeyReusePolicy.java ArkOcrPolicy.java CloudVisionClient.java LayoutParsingClient.java TaskCatalog.java OcrModelCatalog.java OcrResponseGate.java OcrSpeedExperiment.java ReadingRules.java SearchRoutePolicy.java VisionModelCatalog.java TaskOrder.java SpeechChunker.java OcrLineChunks.java; do cp "$SRC/$f" "$DST/$f"; done
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('experiments/image-compression-probe/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudVisionClient.java')
+          s=p.read_text()
+          a='"data:image/jpeg;base64,"+'
+          assert s.count(a)==1
+          s=s.replace(a,'"data:"+imageMime(jpeg)+";base64,"+')
+          anchor='    private static final String ENDPOINT='
+          assert s.count(anchor)==1
+          s=s.replace(anchor,'''    private static String imageMime(byte[] b){
+              if(b.length>3&&(b[0]&255)==255&&(b[1]&255)==216)return "image/jpeg";
+              if(b.length>8&&(b[0]&255)==137&&b[1]==80&&b[2]==78&&b[3]==71)return "image/png";
+              if(b.length>12&&b[0]==82&&b[1]==73&&b[2]==70&&b[3]==70&&b[8]==87&&b[9]==69&&b[10]==66&&b[11]==80)return "image/webp";
+              throw new IllegalArgumentException("unsupported encoded image");
+          }
+      '''+anchor)
+          a='byte[] request=body.toString().getBytes(StandardCharsets.UTF_8);'
+          assert s.count(a)==1
+          s=s.replace(a,a+'\n            if(cancel!=null)cancel.diagnostic("request_bytes="+request.length);')
+          p.write_text(s)
+          PY
+      - name: Build and check independent APK
+        working-directory: experiments/image-compression-probe
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --max-workers=2 :app:testReleaseUnitTest :app:assembleRelease
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.imageprobe010' versionCode='1' versionName='0.1.0'" badging.txt
+          grep -F android.permission.INTERNET badging.txt
+          python - "$APK" <<'PY'
+          import zipfile,sys
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              n=z.namelist()
+              assert 'lib/arm64-v8a/liblept_probe.so' in n
+              assert 'lib/arm64-v8a/libopencv_java4.so' in n
+              assert not any(x.endswith(('.onnx','.mnn','.tflite')) or 'onnxruntime' in x for x in n)
+          PY
+          mkdir -p dist
+          cp "$APK" dist/BlueStar_ImageCompression_0.1.0.apk
+          cp README.md dist/
+          sha256sum dist/*.apk > dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-compression-probe
+          path: experiments/image-compression-probe/dist/
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bluestar-image-compression-v010-20261130
+          name: BlueStar image compression independent v0.1.0
+          prerelease: true
+          files: experiments/image-compression-probe/dist/*
