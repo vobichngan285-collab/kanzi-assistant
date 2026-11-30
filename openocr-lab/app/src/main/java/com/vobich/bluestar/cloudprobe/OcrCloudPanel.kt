@@ -9,12 +9,13 @@ import android.widget.*
  * This bridge accepts only completed local OCR text. */
 object OcrCloudPanel {
  private const val PREF="ocr_cloud_panel"
- private const val TASK="按正常阅读顺序整理以下文字，纠正明显错字，保留原文，不增删内容。仅输出整理后的正文。"
+ private const val TASK="请按正常阅读顺序整理以下文字，参考空格和换行保留对应关系，不增删内容，不修改数字、价格和单位。直接输出朗读正文。"
  private fun prefs(c:Context)=c.getSharedPreferences(PREF,Context.MODE_PRIVATE)
- fun enabled(c:Context)=prefs(c).getBoolean("enabled",false)
+ fun enabled(c:Context)=prefs(c).getBoolean("enabled",true)
  fun setEnabled(c:Context,v:Boolean){prefs(c).edit().putBoolean("enabled",v).apply()}
  private fun active(c:Context)=CloudProviderStore.selectedId(c,CloudProviderStore.VISION)
- fun description(c:Context)=CloudProviderStore.find(c,active(c))?.let{it.name+" · "+it.model}?:"尚未配置"
+ private fun preset(c:Context)=if(prefs(c).getString("preset",VisionModelCatalog.FLASH_38)==VisionModelCatalog.FLASH_37)VisionModelCatalog.FLASH_37 else VisionModelCatalog.FLASH_38
+ fun description(c:Context)=CloudProviderStore.activeModelDescription(c,CloudProviderStore.VISION,preset(c))
  fun show(a:Activity,changed:()->Unit){
   val box=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL;setPadding(24,12,24,12)}
   val scroll=ScrollView(a).apply{addView(box)}
@@ -23,7 +24,20 @@ object OcrCloudPanel {
   fun button(s:String,f:()->Unit){box.addView(Button(a).apply{text=s;setOnClickListener{f()}})}
   fun refresh(){d?.dismiss();changed();show(a,changed)}
   label("当前服务："+description(a))
-  label("本地OCR完成后仅上传纯文字；不上传图片、坐标、编号。API Key 本机加密保存。")
+  label("仅上传本地识别文字（含空格和换行），不上传图片或坐标。默认百炼 3.8 Flash，关闭思考。")
+  for(model in listOf(VisionModelCatalog.FLASH_37,VisionModelCatalog.FLASH_38)){
+   button((if(active(a).isEmpty()&&preset(a)==model)"当前 · " else "选择 · ")+model){
+    prefs(a).edit().putString("preset",model).apply();CloudProviderStore.select(a,CloudProviderStore.VISION,"");refresh()
+   }
+  }
+  button("配置百炼 API Key（两个预设共用）"){
+   val key=EditText(a).apply{inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;hint="粘贴百炼 API Key";setSingleLine(true)}
+   val kd=AlertDialog.Builder(a).setTitle("百炼 API Key").setView(key).setNegativeButton("取消",null).setPositiveButton("保存",null).create()
+   kd.setOnShowListener{kd.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+    try{val value=key.text.toString().trim();require(value.isNotEmpty()){"请输入 API Key"};CloudKeyStore.save(a,value);key.text.clear();kd.dismiss();refresh()}
+    catch(t:Exception){Toast.makeText(a,"密钥保存失败",Toast.LENGTH_LONG).show()}
+   }};kd.show()
+  }
   for(profile in CloudProviderStore.list(a).filter{it.protocol==CloudProviderStore.CHAT}){
    button((if(profile.id==active(a))"当前 · " else "选择 · ")+profile.name+" · "+profile.model){CloudProviderStore.select(a,CloudProviderStore.VISION,profile.id);refresh()}
    button("编辑 · "+profile.name){d?.dismiss();edit(a,profile,null){changed();show(a,changed)}}
@@ -67,8 +81,8 @@ object OcrCloudPanel {
   fun cancel(){cancel.cancel()}
   fun run(c:Context,text:String,onPart:(String)->Unit):Result{
    require(text.isNotBlank()){"没有可上传的本地文字"}
-   val id=active(c);require(id.isNotEmpty()){"请先配置并选择云端服务"}
-   val cfg=CloudProviderStore.resolveFor(c,CloudProviderStore.VISION,id,"")
+   val id=active(c)
+   val cfg=CloudProviderStore.resolveFor(c,CloudProviderStore.VISION,id,preset(c))
    val instruction=prefs(c).getString("task",TASK).orEmpty().ifBlank{TASK}
    cancel.configureArk("off",null)
    try{
