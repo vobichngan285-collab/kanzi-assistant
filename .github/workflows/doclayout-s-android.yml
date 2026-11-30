@@ -1,0 +1,113 @@
+name: BlueStar PP-DocLayout-S standalone Android
+on:
+  push:
+    branches: ['exp/doclayout-s-android-20261130']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch and verify exact external ONNX and official config
+        run: |
+          set -euo pipefail
+          mkdir -p model-out
+          curl -fL --retry 3 https://huggingface.co/stefanj0/PP-DocLayout-S-ONNX/resolve/main/pp_doclayout_s.onnx -o model-out/pp_doclayout_s.onnx
+          echo '33688dbee1c23e34b81777e97cb428eb40f24b242c02b5f623484959e830aec8  model-out/pp_doclayout_s.onnx' | sha256sum -c -
+          test "$(stat -c%s model-out/pp_doclayout_s.onnx)" = 4917852
+          curl -fL --retry 3 https://huggingface.co/PaddlePaddle/PP-DocLayout-S/resolve/d57ac8cee45e9f07c432e5335870bd04535d2014/inference.yml -o model-out/inference.yml
+          curl -fL --retry 3 https://cdn-uploads.huggingface.co/production/uploads/63d7b8ee07cd1aa3c49a2026/N5C68HPVAI-xQAWTxpbA6.jpeg -o /tmp/layout-sample.jpg
+          python -m pip install onnx onnxruntime==1.21.1 numpy opencv-python-headless pyyaml
+          python -u - <<'PY' | tee model-out/host-check.txt
+          import onnx,onnxruntime as ort,numpy as np,cv2,yaml,time
+          cfg=yaml.safe_load(open('model-out/inference.yml'))
+          p=cfg['Preprocess']
+          assert p[0]['interp']==2 and p[0]['keep_ratio']==False and p[0]['target_size']==[480,480]
+          assert len(cfg['label_list'])==23
+          onnx.checker.check_model('model-out/pp_doclayout_s.onnx')
+          o=ort.SessionOptions();o.intra_op_num_threads=4;o.inter_op_num_threads=1
+          s=ort.InferenceSession('model-out/pp_doclayout_s.onnx',sess_options=o,providers=['CPUExecutionProvider'])
+          print('INPUTS',[(i.name,i.shape,i.type) for i in s.get_inputs()])
+          print('OUTPUTS',[(i.name,i.shape,i.type) for i in s.get_outputs()])
+          assert {i.name for i in s.get_inputs()}=={'image','scale_factor'} and len(s.get_outputs())==2
+          bgr=cv2.imread('/tmp/layout-sample.jpg');assert bgr is not None
+          h,w=bgr.shape[:2]
+          rgb=cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB)
+          x=cv2.resize(rgb,(480,480),interpolation=cv2.INTER_CUBIC).astype(np.float32)/255
+          x=((x-np.array(p[1]['mean'],np.float32))/np.array(p[1]['std'],np.float32)).transpose(2,0,1)[None]
+          feed={'image':x,'scale_factor':np.array([[480/h,480/w]],np.float32)}
+          a,b=s.run(None,feed)
+          rows,cnt=(a,b) if a.ndim==2 and a.shape[-1]==6 else (b,a)
+          n=int(cnt.reshape(-1)[0]);assert rows.ndim==2 and rows.shape[1]==6 and 0<n<=len(rows)
+          rows=rows[:n];assert np.isfinite(rows).all()
+          for row in rows:
+              if row[0]>=0 and row[1]>=.3: print('BOX',cfg['label_list'][int(row[0])],row.tolist())
+          assert (rows[:,1]>=.5).sum()>0
+          print('HOST_SMOKE_OK',n,'scope=third_party_export_not_paddle_parity')
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Configure signing
+        env:
+          KANZI_KEYSTORE_BASE64: ${{ secrets.KANZI_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KANZI_KEYSTORE_BASE64"
+          printf '%s' "$KANZI_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/layout.jks"
+          echo "KANZI_KEYSTORE_PATH=$RUNNER_TEMP/layout.jks" >> "$GITHUB_ENV"
+      - name: Build and verify standalone APK
+        env:
+          KANZI_KEYSTORE_PASSWORD: ${{ secrets.KANZI_KEYSTORE_PASSWORD }}
+          KANZI_KEY_ALIAS: ${{ secrets.KANZI_KEY_ALIAS }}
+          KANZI_KEY_PASSWORD: ${{ secrets.KANZI_KEY_PASSWORD || secrets.KANZIKEYPASSWORD || secrets.KANZI_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd experiments/doclayout-s-android
+          gradle --no-daemon --stacktrace :app:assembleRelease
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$BT/aapt" dump badging "$APK" | tee /tmp/layout-badging.txt
+          grep -q "package: name='com.bluestar.layoutprobe' versionCode='1' versionName='0.1.0'" /tmp/layout-badging.txt
+          ! grep -F android.permission.INTERNET /tmp/layout-badging.txt
+          python - "$APK" <<'PY'
+          import zipfile,sys
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert not any(x.endswith('.onnx') for x in z.namelist())
+              assert 'lib/arm64-v8a/libonnxruntime.so' in z.namelist()
+              assert 'lib/arm64-v8a/libopencv_java4.so' in z.namelist()
+          PY
+          mkdir -p dist
+          cp "$APK" dist/BlueStar-DocLayoutS-0.1.0.apk
+          cp README.md dist/
+          sha256sum dist/BlueStar-DocLayoutS-0.1.0.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlueStar-DocLayoutS-APK
+          path: experiments/doclayout-s-android/dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlueStar-DocLayoutS-model
+          path: model-out/
+          if-no-files-found: error
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: doclayout-s-android-v0.1.0
+          name: BlueStar PP-DocLayout-S standalone v0.1.0
+          prerelease: true
+          files: |
+            experiments/doclayout-s-android/dist/*
+            model-out/*

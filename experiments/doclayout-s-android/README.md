@@ -1,0 +1,1 @@
+独立 PP-DocLayout-S 版面检测实验，不包含 OpenOCR 或任何阅读排序。模型由第三方 stefanj0/PP-DocLayout-S-ONNX 转换自官方 PaddlePaddle/PP-DocLayout-S，SHA256 固定。官方 inference.yml 使用 interp=2 (OpenCV INTER_CUBIC)、RGB ImageNet 归一化、480x480、不保持宽高比。原始 ONNX NMS 输出直接显示，0.3/0.5/0.7 仅显示过滤，不使用 PaddleX 额外布局后处理。相册图片仅在模型输入时缩放，标注图为最长边1600像素预览。检测耗时与10次同图复测、PSS、坐标写入日志。模型单独手动导入，不依赖覆盖安装。第三方转换数值与官方 Paddle 原模型未逐项校验。
