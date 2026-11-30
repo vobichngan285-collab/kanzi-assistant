@@ -1,0 +1,170 @@
+name: BlueStar MNN VLM backend proof
+on:
+  push:
+    branches: [exp/mnn-vlm-backend-proof-20261201]
+    paths: ['mnn-vlm-lab/**', '.github/workflows/mnn-vlm-backend-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [plain, kai]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: alibaba/MNN
+          ref: c35f14f3ab5cb65094863b9a0e888370b027a670
+          path: mnn
+          submodules: recursive
+          persist-credentials: false
+      - name: Instrument real execution, vision shape, Kleidi kernels and device
+        run: |
+          set -euo pipefail
+          test "$(git -C mnn rev-parse HEAD)" = c35f14f3ab5cb65094863b9a0e888370b027a670
+          python mnn-vlm-lab/instrument.py mnn
+          cp mnn-vlm-lab/runner.cpp mnn/transformers/llm/engine/demo/llm_demo.cpp
+          git -C mnn diff --check
+      - name: Compile isolated ARM64 native executable
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          test -f "$NDK/build/cmake/android.toolchain.cmake"
+          KAI=OFF
+          if [ "$VARIANT" = kai ]; then KAI=ON; fi
+          cmake -S mnn -B build -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DMNN_BUILD_FOR_ANDROID_COMMAND=ON -DMNN_BUILD_SHARED_LIBS=OFF -DMNN_SEP_BUILD=OFF -DMNN_BUILD_LLM=ON -DMNN_BUILD_LLM_OMNI=ON -DMNN_BUILD_OPENCV=ON -DMNN_IMGCODECS=ON -DMNN_OPENCL=ON -DMNN_USE_LOGCAT=OFF -DMNN_BUILD_TEST=OFF -DMNN_BUILD_BENCHMARK=OFF -DMNN_BUILD_TOOLS=OFF -DMNN_KLEIDIAI="$KAI" -DMNN_KLEIDIAI_DEFAULT_ON="$KAI" -DLLM_SUPPORT_HTTP_RESOURCE=OFF
+          cmake --build build --target llm_demo -j 2
+          EXE=$(find build -type f -name llm_demo -print -quit)
+          test -s "$EXE"
+          mkdir -p native
+          cp "$EXE" "native/libmnnvlm_$VARIANT.so"
+          readelf -h "$EXE" | tee "native/$VARIANT-elf.txt"
+          grep -q AArch64 "native/$VARIANT-elf.txt"
+          readelf -d "$EXE" | tee "native/$VARIANT-deps.txt"
+          ! grep -E 'NEEDED.*(libMNN|libllm|libc\+\+_shared|libomp)' "native/$VARIANT-deps.txt"
+          readelf -Ws "$EXE" > "native/$VARIANT-symbols.txt"
+          grep -q 'bd_report' "native/$VARIANT-symbols.txt"
+          if [ "$VARIANT" = kai ]; then
+            grep -Eq 'kai_run_(matmul|imatmul)_' "native/$VARIANT-symbols.txt"
+          else
+            ! grep -Eq 'kai_run_(matmul|imatmul)_' "native/$VARIANT-symbols.txt"
+          fi
+          grep -E 'MNN_(KLEIDIAI|OPENCL|BUILD_LLM|IMGCODECS)' build/CMakeCache.txt > "native/$VARIANT-config.txt"
+          (cd native && sha256sum *.so > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mnn-native-${{ matrix.variant }}
+          path: native/
+  build:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mnn-native-plain
+          path: plain
+      - uses: actions/download-artifact@v4
+        with:
+          name: mnn-native-kai
+          path: kai
+      - name: Verify binaries and pin official model manifest
+        run: |
+          set -euo pipefail
+          (cd plain && sha256sum -c SHA256SUMS.txt)
+          (cd kai && sha256sum -c SHA256SUMS.txt)
+          mkdir -p mnn-vlm-lab/app/src/main/jniLibs/arm64-v8a mnn-vlm-lab/app/src/main/assets
+          cp plain/*.so kai/*.so mnn-vlm-lab/app/src/main/jniLibs/arm64-v8a/
+          python -m pip install huggingface_hub
+          python - <<'PY'
+          from huggingface_hub import HfApi,hf_hub_download
+          import pathlib,json,hashlib
+          repo="taobao-mnn/Qwen3-VL-2B-Instruct-MNN"
+          rev="9e49ec71ded22500a997ed0f9961e1e92b85bbc9"
+          info=HfApi().model_info(repo,revision=rev,files_metadata=True)
+          assert info.sha==rev
+          required=["config.json","llm_config.json","tokenizer.txt","llm.mnn","llm.mnn.weight","visual.mnn","visual.mnn.weight"]
+          files=[]
+          for name in required:
+              f=next(x for x in info.siblings if x.rfilename==name)
+              if f.lfs and f.lfs.sha256: sha=f.lfs.sha256
+              else:
+                  p=pathlib.Path(hf_hub_download(repo,name,revision=rev))
+                  assert p.stat().st_size==f.size
+                  sha=hashlib.sha256(p.read_bytes()).hexdigest()
+              assert f.size>0 and len(sha)==64
+              files.append(dict(name=name,bytes=f.size,sha256=sha))
+          out=dict(repo=repo,revision=rev,files=files)
+          pathlib.Path("mnn-vlm-lab/app/src/main/assets/weights.json").write_text(json.dumps(out,indent=2))
+          print(json.dumps(out,indent=2))
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Android SDK and build
+        run: |
+          set -euo pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
+          cd mnn-vlm-lab
+          gradle --no-daemon --max-workers=2 :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify signed APK and exact packaged executables
+        run: |
+          set -euo pipefail
+          APK=mnn-vlm-lab/app/build/outputs/apk/debug/app-debug.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$BT/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.mnnvlmlab' versionCode='1' versionName='0.1.6'" badging.txt
+          python - "$APK" <<'PY'
+          import pathlib,zipfile,hashlib,sys
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              for v in ['plain','kai']:
+                  p=pathlib.Path(v)/f'libmnnvlm_{v}.so'
+                  assert hashlib.sha256(z.read('lib/arm64-v8a/'+p.name)).hexdigest()==hashlib.sha256(p.read_bytes()).hexdigest()
+              assert z.read('assets/weights.json')==pathlib.Path('mnn-vlm-lab/app/src/main/assets/weights.json').read_bytes()
+              assert not any(n.endswith('.mnn.weight') for n in z.namelist())
+          PY
+          mkdir -p release
+          cp "$APK" release/BlueStar_MNN_VLM_Lab_0.1.6.apk
+          cp mnn-vlm-lab/README.md mnn-vlm-lab/app/src/main/assets/weights.json plain/plain-config.txt kai/kai-config.txt plain/plain-deps.txt kai/kai-deps.txt badging.txt release/
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluestar-mnn-vlm-v016
+          path: release/
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bluestar-mnn-vlm-v016
+          path: release
+      - name: Publish verified experimental APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          gh release create bluestar-mnn-vlm-v016-20261201 release/* --target "$GITHUB_SHA" --title "蓝星MNN视觉实验室 0.1.6" --notes-file release/README.md --prerelease
