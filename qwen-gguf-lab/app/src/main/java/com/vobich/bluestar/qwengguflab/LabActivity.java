@@ -26,7 +26,7 @@ public class LabActivity extends Activity {
  final AtomicBoolean canceled=new AtomicBoolean();
  final AtomicInteger generation=new AtomicInteger();
  final AtomicLong startClock=new AtomicLong(), firstAudio=new AtomicLong(-1);
- volatile Process server; volatile HttpURLConnection active; volatile boolean dead,busy;
+ volatile java.lang.Process server; volatile HttpURLConnection active; volatile boolean dead,busy;
  int port,loadedThreads,utterance; String key;
  JSONObject manifest; JSONArray weights; File models,selected,pending;
  LinearLayout root; TextView status,info,output,diagnostic; EditText prompt; Spinner threads,resolution,limit; CheckBox speech,auto; Button stop;
@@ -91,12 +91,12 @@ public class LabActivity extends Activity {
  try{try(OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){int n;while((n=in.read(buf))!=-1){check();count+=n;if(count>size)throw new IOException("模型大小不匹配");out.write(buf,0,n);digest.update(buf,0,n);if(now()-last>500){last=now();state("模型 "+(i+1)+"/2："+(count*100/size)+"%");}}}
  StringBuilder h=new StringBuilder();for(byte x:digest.digest())h.append(String.format(Locale.ROOT,"%02x",x&255));if(count!=size||!h.toString().equals(m.getString("sha256")))throw new IOException("SHA256或长度校验失败");stamp(i).delete();if(f.exists()&&!f.delete())throw new IOException("无法替换模型");if(!tmp.renameTo(f))throw new IOException("保存失败");try(OutputStream out=new FileOutputStream(stamp(i))){out.write(h.toString().getBytes(StandardCharsets.UTF_8));}ui(()->log("verified "+m.optString("name")+" bytes="+size+" sha256="+h));
  }finally{tmp.delete();}}
- void release(){Process p=server;server=null;loadedThreads=0;if(p!=null){p.destroy();try{if(!p.waitFor(800,TimeUnit.MILLISECONDS))p.destroyForcibly();}catch(Exception e){p.destroyForcibly();}}}
- void stopNow(){canceled.set(true);HttpURLConnection c=active;if(c!=null)c.disconnect();Process p=server;if(p!=null)p.destroy();generation.incrementAndGet();if(tts!=null)tts.stop();speechBuffer.setLength(0);if(!busy){worker.execute(()->{release();ui(()->{status.setText("模型已释放");lock(false);});});}else status.setText("正在停止…");}
+ void release(){java.lang.Process p=server;server=null;loadedThreads=0;if(p!=null){p.destroy();try{if(!p.waitFor(800,TimeUnit.MILLISECONDS))p.destroyForcibly();}catch(Exception e){p.destroyForcibly();}}}
+ void stopNow(){canceled.set(true);HttpURLConnection c=active;if(c!=null)c.disconnect();java.lang.Process p=server;if(p!=null)p.destroy();generation.incrementAndGet();if(tts!=null)tts.stop();speechBuffer.setLength(0);if(!busy){worker.execute(()->{release();ui(()->{status.setText("模型已释放");lock(false);});});}else status.setText("正在停止…");}
  HttpURLConnection local(String path)throws Exception{HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:"+port+path).openConnection(Proxy.NO_PROXY);c.setConnectTimeout(3000);c.setReadTimeout(180000);c.setRequestProperty("Authorization","Bearer "+key);return c;}
  void ensure(int n)throws Exception{if(server!=null&&server.isAlive()&&loadedThreads==n)return;release();check();try(ServerSocket s=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=s.getLocalPort();}key=UUID.randomUUID().toString();final String secret=key;
  String exe=new File(getApplicationInfo().nativeLibraryDir,"libqwenserver.so").getAbsolutePath();
- ProcessBuilder pb=new ProcessBuilder(exe,"-m",model(0).getAbsolutePath(),"--mmproj",model(1).getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-ngl","0","--no-mmproj-offload","-t",String.valueOf(n),"-c","4096","-np","1");pb.redirectErrorStream(true);pb.directory(getCacheDir());Process p=pb.start();server=p;
+ ProcessBuilder pb=new ProcessBuilder(exe,"-m",model(0).getAbsolutePath(),"--mmproj",model(1).getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-ngl","0","--no-mmproj-offload","-t",String.valueOf(n),"-c","4096","-np","1");pb.redirectErrorStream(true);pb.directory(getCacheDir());java.lang.Process p=pb.start();server=p;
  StringBuilder startup=new StringBuilder();AtomicBoolean starting=new AtomicBoolean(true);
  Thread drain=new Thread(()->{try(BufferedReader rd=new BufferedReader(new InputStreamReader(p.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=rd.readLine())!=null){if(starting.get()){synchronized(startup){if(startup.length()<6000)startup.append(line.replace(secret,"[key]")).append('\n');}}else if(line.matches(".*(prompt eval time|eval time|image encoded in|image encode time).*")&&line.length()<240){String safe=line;ui(()->log("native "+safe));}}}catch(IOException ignored){}},"native-log");drain.setDaemon(true);drain.start();
  long deadline=now()+120000;while(now()<deadline){check();if(!p.isAlive()){synchronized(startup){throw new IOException("本机服务退出 "+p.exitValue()+" "+startup.substring(Math.max(0,startup.length()-900)));}}HttpURLConnection c=null;try{c=local("/health");c.setReadTimeout(1000);if(c.getResponseCode()==200){loadedThreads=n;starting.set(false);return;}}catch(IOException ignored){}finally{if(c!=null)c.disconnect();}Thread.sleep(250);}throw new IOException("模型加载超时");
@@ -117,5 +117,5 @@ public class LabActivity extends Activity {
  String metrics="server_timings="+(timing==null?"unavailable":timing.toString())+" usage="+(usage==null?"unavailable":usage.toString());final long firstFinal=first;final String ff=finish;ui(()->{if(generation.get()==g){speak("",true,g,enabled);log(rec);log(metrics);status.setText("完成 · 首字 "+firstFinal+" ms"+("length".equals(ff)?" · 达到输出上限":""));}lock(false);});
  }catch(Throwable e){release();fail(e);}finally{active=null;if(c!=null)c.disconnect();}});
  }
- @Override protected void onDestroy(){dead=true;canceled.set(true);HttpURLConnection c=active;if(c!=null)c.disconnect();Process p=server;if(p!=null)p.destroy();if(tts!=null){tts.stop();tts.shutdown();}worker.shutdownNow();super.onDestroy();}
+ @Override protected void onDestroy(){dead=true;canceled.set(true);HttpURLConnection c=active;if(c!=null)c.disconnect();java.lang.Process p=server;if(p!=null)p.destroy();if(tts!=null){tts.stop();tts.shutdown();}worker.shutdownNow();super.onDestroy();}
 }
