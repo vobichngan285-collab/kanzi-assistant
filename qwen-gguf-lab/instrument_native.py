@@ -37,3 +37,29 @@ patch("tools/server/server-context.cpp", [
      '                std::fprintf(stderr, "QDIAG image_llm_prefill_end ms=%lld rc=%d\\n", (long long)(ggml_time_ms()-qdiag_llm_t), res); std::fflush(stderr);\n                if (res != 0) {\n                    SLT_ERR(slot, "failed to decode mtmd chunk, idx = %zu, res = %d\\n", idx, res);')
 ])
 print("QDIAG instrumentation applied at exact upstream anchors")
+
+# Runtime guard is executed by the unoptimized binary before the optimized
+# binary is ever launched. Linux AArch64 auxv reports features safe for userspace.
+patch("tools/server/main.cpp", [
+    ("#include <unistd.h>", "#include <unistd.h>\n#include <cstring>\n#include <sys/auxv.h>"),
+    ("    std::fprintf(stderr, \"QDIAG process_start pid=%d\\n\", (int) getpid());",
+     '    if (argc == 2 && std::strcmp(argv[1], "--qdiag-cpu-probe") == 0) {\n        const unsigned long h = getauxval(AT_HWCAP), h2 = getauxval(AT_HWCAP2);\n        const bool fp = h & (1UL << 0), asimd = h & (1UL << 1), crc = h & (1UL << 7), atomics = h & (1UL << 8), fphp = h & (1UL << 9), asimdhp = h & (1UL << 10), dot = h & (1UL << 20), i8mm = h2 & (1UL << 13);\n        const bool ok = fp && asimd && crc && atomics && fphp && asimdhp && dot && i8mm;\n        std::printf("QDIAG hwcap=%lx hwcap2=%lx fp16=%d dotprod=%d i8mm=%d clk_tck=%ld optimized_ok=%d\\n", h, h2, (int)(fphp && asimdhp), (int)dot, (int)i8mm, sysconf(_SC_CLK_TCK), (int)ok);\n        return 0;\n    }\n    std::fprintf(stderr, "QDIAG process_start pid=%d\\n", (int) getpid());')
+])
+# Scope graph progress to the vision/media backend compute call. No eval
+# callback, graph splitting, node reordering, or compute result changes.
+patch("ggml/src/ggml-cpu/ggml-cpu.c", [
+    ("static thread_ret_t ggml_graph_compute_thread(void * data) {",
+     'static atomic_int qdiag_vision_active = 0;\nvoid qdiag_set_vision_active(int active) { atomic_store_explicit(&qdiag_vision_active, active, memory_order_relaxed); }\n\nstatic thread_ret_t ggml_graph_compute_thread(void * data) {'),
+    ("    for (int node_n = 0; node_n < cgraph->n_nodes && atomic_load_explicit(&tp->abort, memory_order_relaxed) != node_n; node_n++) {",
+     '    const bool qdiag_trace = state->ith == 0 && atomic_load_explicit(&qdiag_vision_active, memory_order_relaxed);\n    int qdiag_count = 0;\n    if (qdiag_trace) { fprintf(stderr, "QDIAG cpu_graph_begin nodes=%d threads=%d\\n", cgraph->n_nodes, params.nth); fflush(stderr); }\n    for (int node_n = 0; node_n < cgraph->n_nodes && atomic_load_explicit(&tp->abort, memory_order_relaxed) != node_n; node_n++) {'),
+    ("        const int n_fused = ggml_cpu_try_fuse_ops(cgraph, node_n, &params, cplan);",
+     '        if (qdiag_trace && (qdiag_count++ % 32 == 0)) { fprintf(stderr, "QDIAG cpu_graph_progress node=%d/%d op=%d\\n", node_n, cgraph->n_nodes, (int)node->op); fflush(stderr); }\n        const int n_fused = ggml_cpu_try_fuse_ops(cgraph, node_n, &params, cplan);'),
+    ("    ggml_barrier(state->threadpool);\n\n#ifdef GGML_USE_CPU_RISCV64_SPACEMIT\n    ggml_backend_cpu_riscv64_spacemit_clear_numa_thread_affinity_threaded(state->ith);",
+     '    ggml_barrier(state->threadpool);\n    if (qdiag_trace) { fprintf(stderr, "QDIAG cpu_graph_end sampled_ops=%d\\n", qdiag_count); fflush(stderr); }\n\n#ifdef GGML_USE_CPU_RISCV64_SPACEMIT\n    ggml_backend_cpu_riscv64_spacemit_clear_numa_thread_affinity_threaded(state->ith);')
+])
+patch("tools/mtmd/mtmd-subcontext.cpp", [
+    ("#include <cstdlib>", '#include <cstdlib>\n#include <cstdio>\nextern "C" void qdiag_set_vision_active(int active);'),
+    ("    auto status = ggml_backend_sched_graph_compute(backends.sched.get(), gf);",
+     '    std::fprintf(stderr, "QDIAG media_graph_begin threads=%d\\n", params->n_threads); std::fflush(stderr);\n    qdiag_set_vision_active(1);\n    auto status = ggml_backend_sched_graph_compute(backends.sched.get(), gf);\n    qdiag_set_vision_active(0);\n    std::fprintf(stderr, "QDIAG media_graph_end rc=%d\\n", (int)status); std::fflush(stderr);')
+])
+print("QDIAG graph progress and CPU capability guard applied")

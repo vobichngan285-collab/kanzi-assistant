@@ -50,8 +50,16 @@ jobs:
           test -f "$NDK/build/cmake/android.toolchain.cmake"
           cmake -S llama -B android-build -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=ON
           cmake --build android-build --target llama-server -j 2
+          cmake -S llama -B android-opt -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=ON -DGGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod+i8mm
+          for feature in DOTPROD FP16_VECTOR_ARITHMETIC MATMUL_INT8; do grep -Eq "^HAVE_$feature:INTERNAL=1$" android-opt/CMakeCache.txt; done
+          cmake --build android-opt --target llama-server -j 2
           mkdir -p qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a
           cp android-build/bin/llama-server qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver.so
+          cp android-opt/bin/llama-server qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver_opt.so
+          readelf -h android-opt/bin/llama-server | tee opt-elf.txt
+          grep -q AArch64 opt-elf.txt
+          readelf -d android-opt/bin/llama-server | tee opt-deps.txt
+          ! grep -E 'NEEDED.*(libllama|libggml|libmtmd|libc\+\+_shared|libomp)' opt-deps.txt
           readelf -h android-build/bin/llama-server | tee server-elf.txt
           grep -q AArch64 server-elf.txt
           readelf -l android-build/bin/llama-server | tee server-program.txt
@@ -80,7 +88,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose --print-certs "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.qwengguflab' versionCode='2' versionName='0.1.1'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.qwengguflab' versionCode='3' versionName='0.1.2'" badging.txt
           grep -F "launchable-activity: name='com.vobich.bluestar.qwengguflab.LabActivity'" badging.txt
           python - "$APK" <<'PY'
           import sys,zipfile,hashlib,pathlib
@@ -88,16 +96,19 @@ jobs:
               n='lib/arm64-v8a/libqwenserver.so'
               assert n in z.namelist()
               with z.open(n) as f: assert hashlib.file_digest(f,"sha256").hexdigest()==hashlib.sha256(pathlib.Path("android-build/bin/llama-server").read_bytes()).hexdigest()
+              opt='lib/arm64-v8a/libqwenserver_opt.so'
+              assert opt in z.namelist()
+              with z.open(opt) as f: assert hashlib.file_digest(f,"sha256").hexdigest()==hashlib.sha256(pathlib.Path("android-opt/bin/llama-server").read_bytes()).hexdigest()
               assert z.read("assets/weights.json")==pathlib.Path("host-report/weights.json").read_bytes()
               assert not any(n.endswith(".gguf") for n in z.namelist())
           PY
           mkdir -p release
-          cp "$APK" release/BlueStar_Qwen_GGUF_Lab_0.1.1.apk
+          cp "$APK" release/BlueStar_Qwen_GGUF_Lab_0.1.2.apk
           cp qwen-gguf-lab/README.md host-report/weights.json host-report/results.json server-elf.txt server-deps.txt release/
           (cd release && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: qwen-gguf-android-v011
+          name: qwen-gguf-android-v012
           path: release/
   publish:
     needs: build
@@ -107,7 +118,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: qwen-gguf-android-v011
+          name: qwen-gguf-android-v012
           path: release
       - name: Publish verified experimental APK
         env:
@@ -116,5 +127,5 @@ jobs:
         run: |
           set -euo pipefail
           (cd release && sha256sum -c SHA256SUMS.txt)
-          TAG=bluestar-qwen-gguf-v011-20261130
-          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "蓝星千问视觉实验室 0.1.1 诊断版" --notes-file release/README.md --prerelease
+          TAG=bluestar-qwen-gguf-v012-20261201
+          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "蓝星千问视觉实验室 0.1.2 ARM对照版" --notes-file release/README.md --prerelease
