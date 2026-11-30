@@ -5,13 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 
-/** Cloud text cleanup panel. Provider endpoints and model IDs are preconfigured. */
+/** Cloud direct-image panel. Provider endpoints and model IDs are preconfigured. */
 object OcrCloudPanel {
     const val MODEL_QWEN_37 = "qwen3.7-flash"
     const val MODEL_QWEN_38 = "qwen3.8-flash"
     const val MODEL_DOUBAO_LITE = "doubao-seed-2-1-lite-260915"
     private const val PREF = "ocr_cloud_panel"
-    private const val TASK = "按正常阅读顺序整理以下文字，纠正明显错字，保留原文，不增删内容。仅输出整理后的正文。"
     private const val KEY_QWEN_37 = "profile_qwen37"
     private const val KEY_QWEN_38 = "profile_qwen38"
     private const val KEY_DOUBAO = "profile_doubao_lite"
@@ -19,8 +18,6 @@ object OcrCloudPanel {
 
     private fun prefs(c: Context): SharedPreferences = c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
 
-    fun enabled(c: Context): Boolean = prefs(c).getBoolean("enabled", false)
-    fun setEnabled(c: Context, value: Boolean) { prefs(c).edit().putBoolean("enabled", value).apply() }
 
     fun selectedModel(c: Context): String =
         prefs(c).getString(SELECTED_MODEL, MODEL_QWEN_38) ?: MODEL_QWEN_38
@@ -146,19 +143,20 @@ object OcrCloudPanel {
         private val cancel = CloudVisionClient.Cancellation()
         fun cancel() { cancel.cancel() }
 
-        fun run(c: Context, text: String, onPart: (String) -> Unit): Result {
-            require(text.isNotBlank()) { "没有可上传的本地文字" }
+        fun runImage(c: Context, jpeg: ByteArray, onPart: (String) -> Unit): Result {
+            require(jpeg.isNotEmpty()) { "没有可上传的照片" }
             val id = active(c)
             require(id.isNotEmpty()) { "请先填写所选服务商的 API Key" }
-            val cfg = CloudProviderStore.resolveFor(c, CloudProviderStore.VISION, id, "")
-            val instruction = prefs(c).getString("task", TASK).orEmpty().ifBlank { TASK }
+            val stored = CloudProviderStore.resolveFor(c, CloudProviderStore.VISION, id, "")
+            val qwen = stored.model == MODEL_QWEN_37 || stored.model == MODEL_QWEN_38
+            val cfg = CloudProviderStore.Config(stored.name, stored.url, stored.model, stored.key,
+                CloudProviderStore.CHAT, !(qwen && stored.stream), stored.stream, CloudModelOptions.Settings(false, ""))
+            val task = TaskCatalog.Task(ReadingRules.TASK_ID, "原图朗读", OcrModelCatalog.PROMPT, TaskCatalog.OCR, true, "▤")
             cancel.configureArk("off", null)
             try {
-                val result = CloudVisionClient.organizeOcr(instruction + "\n\n" + text, cfg, null, cancel) { part ->
-                    onPart(part)
-                }
+                val result = CloudVisionClient.recognize(jpeg, cfg, task, { part -> onPart(part) }, OcrSpeedExperiment.C, null, cancel)
                 return Result(result.text, result.model, result.requestBytes, result.promptTokens,
-                    result.completionTokens, result.networkMs, result.firstTextMs, result.firstSpeakableMs)
+                    result.completionTokens, result.networkMs, result.firstTextMs, result.firstSpeakableMs, result.uploadMs, result.responseHeadersMs)
             } catch (error: Exception) {
                 throw IllegalStateException(ArkOcrPolicy.safe(error.message ?: "云端请求失败", cfg.key))
             }
@@ -168,6 +166,6 @@ object OcrCloudPanel {
     data class Result(
         val text: String, val model: String, val bytes: Int, val inputTokens: Int,
         val outputTokens: Int, val networkMs: Long, val firstTextMs: Long,
-        val firstSpeakableMs: Long
+        val firstSpeakableMs: Long, val uploadMs: Long, val headersMs: Long
     )
 }

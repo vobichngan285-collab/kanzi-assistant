@@ -76,10 +76,6 @@ class CloudSettingsActivity : Activity() {
         }
         scroll.addView(content)
 
-        switchRow("启用云端 AI", OcrCloudPanel.enabled(this)) {
-            OcrCloudPanel.setEnabled(this, it)
-        }
-
         heading("视觉模型")
         modelRow("千问 3.7 Flash", OcrCloudPanel.MODEL_QWEN_37)
         modelRow("千问 3.8 Flash", OcrCloudPanel.MODEL_QWEN_38)

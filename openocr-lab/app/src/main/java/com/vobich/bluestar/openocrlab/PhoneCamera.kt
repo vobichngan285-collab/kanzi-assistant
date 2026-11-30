@@ -27,7 +27,8 @@ class PhoneCamera(
  private val deliver:(Long,Frame)->Unit,
  private val failed:(Long?,String)->Unit,
  private val log:(String)->Unit,
- private val fastFrame:(Image)->Long?={null}
+ private val fastFrame:(Image)->Long?={null},
+ private val cloudJpegOrientation:Boolean=false
 ):TextureView.SurfaceTextureListener {
  data class Frame(val width:Int,val height:Int,val rotation:Int,val jpeg:Boolean,val bytes:ByteArray,val acquiredAt:Long){
   fun bitmap():Bitmap{
@@ -190,7 +191,7 @@ class PhoneCamera(
   try{
    val req=c.createCaptureRequest(if(automatic)CameraDevice.TEMPLATE_PREVIEW else CameraDevice.TEMPLATE_STILL_CAPTURE).apply{
     addTarget(ir.surface);focus(this)
-    if(!automatic)set(CaptureRequest.JPEG_ORIENTATION,0)
+    if(!automatic)set(CaptureRequest.JPEG_ORIENTATION,if(cloudJpegOrientation)rotation else 0)
    }
    s.capture(req.build(),object:CameraCaptureSession.CaptureCallback(){
     override fun onCaptureFailed(session:CameraCaptureSession,request:CaptureRequest,failure:CaptureFailure){

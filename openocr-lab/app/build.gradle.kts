@@ -9,8 +9,8 @@ android {
   applicationId = "com.vobich.bluestar.openocrlab.noonstream0221"
   minSdk = 28
   targetSdk = 35
-  versionCode = 42
-  versionName = "0.2.25"
+  versionCode = 43
+  versionName = "0.2.26"
   ndk { abiFilters += "arm64-v8a" }
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

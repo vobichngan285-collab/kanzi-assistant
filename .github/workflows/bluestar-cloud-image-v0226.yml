@@ -1,0 +1,152 @@
+name: BlueStar OCR v0.2.26 direct cloud image
+on:
+  push:
+    branches: [exp/bluestar-cloud-image-v0226-20261130]
+    paths: ['openocr-lab/**','.github/workflows/bluestar-cloud-image-v0226.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/exp/bluestar-cloud-image-v0226-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: lightbringer/clipper-java
+          ref: 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          path: clipper-upstream
+          persist-credentials: false
+      - name: Vendor pinned Clipper Java source
+        run: |
+          set -euo pipefail
+          test "$(git -C clipper-upstream rev-parse HEAD)" = 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          mkdir -p openocr-lab/app/src/main/java/de/lighti/clipper
+          cp clipper-upstream/Clipper/src/de/lighti/clipper/*.java openocr-lab/app/src/main/java/de/lighti/clipper/
+          cp clipper-upstream/license.txt Clipper-Java-LICENSE.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Verify source scope and removal of old cloud OCR path
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin edf4f60650860a8735d799613274e4f5a1ee99a6
+          git diff --name-only FETCH_HEAD HEAD -- openocr-lab > changed-files.txt
+          python - <<'PY'
+          from pathlib import Path
+          allowed=set(["openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/MainActivity.kt","openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/PhoneCamera.kt","openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/HomeActivity.kt","openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/OcrCloudPanel.kt","openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudSettingsActivity.kt","openocr-lab/app/src/main/java/com/vobich/bluestar/cloudprobe/CloudVisionClient.java","openocr-lab/app/build.gradle.kts","openocr-lab/app/src/main/AndroidManifest.xml","openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/CloudCameraActivity.kt","openocr-lab/app/src/main/java/com/vobich/bluestar/openocrlab/CloudPhotoCodec.kt"])
+          actual=set(Path('changed-files.txt').read_text().splitlines())
+          assert actual==allowed,(actual-allowed,allowed-actual)
+          j=Path('openocr-lab/app/src/main/java/com/vobich/bluestar')
+          main=(j/'openocrlab/MainActivity.kt').read_text()
+          assert not any(x in main for x in ('startCloud','OcrCloudPanel','cloudRequest','cloudWorker','wantsCloud'))
+          cloud=(j/'openocrlab/CloudCameraActivity.kt').read_text()
+          assert 'runImage(' in cloud and 'CloudPhotoCodec.encode' in cloud
+          assert not any(x in cloud for x in ('DbLocator','GpuClient','Reader(','cooperate(','organizeOcr'))
+          assert 'organizeOcr(' not in (j/'cloudprobe/CloudVisionClient.java').read_text()
+          PY
+      - name: Copy byte-identical production feedback sound
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 5ea64f3a73ee07b11ef4a59a0017a55e65692adf
+          mkdir -p openocr-lab/app/src/main/res/raw
+          git show FETCH_HEAD:cloud-vision-app/app/src/main/res/raw/c_metal_clack_ding.mp3 > openocr-lab/app/src/main/res/raw/c_metal_clack_ding.mp3
+          test "$(git hash-object openocr-lab/app/src/main/res/raw/c_metal_clack_ding.mp3)" = a1e88d58755624bf24977c7310d46a025b2d2a63
+      - name: Extract exactly the released v0.2.25 native libraries and model assets
+        run: |
+          set -euo pipefail
+          BASE=https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-fast-dedup-v0225-20261130
+          curl -fL --retry 3 "$BASE/BlueStar_OCR_0.2.25.apk" -o baseline.apk
+          curl -fL --retry 3 "$BASE/SHA256SUMS.txt" -o baseline-sums.txt
+          grep -E '^[0-9a-f]{64}  BlueStar_OCR_0\.2\.25\.apk$' baseline-sums.txt | sed 's/BlueStar_OCR_0.2.25.apk$/baseline.apk/' | sha256sum -c -
+          for f in OpenOCR-LICENSE.txt MNN-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json MNN-diagnostics.patch; do curl -fL --retry 3 "$BASE/$f" -o "$f"; done
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          root=Path('openocr-lab/app/src/main')
+          with ZipFile('baseline.apk') as z:
+              for n in z.namelist():
+                  if n.startswith('assets/') and not n.startswith('assets/dexopt/') and not n.endswith('/'):
+                      p=root/n
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      p.write_bytes(z.read(n))
+              for so in ('libMNN.so','libocr_mnn_jni.so','libc++_shared.so'):
+                  p=root/'jniLibs'/'arm64-v8a'/so
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read('lib/arm64-v8a/'+so))
+          PY
+      - name: Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+      - name: Build and run unit tests
+        working-directory: openocr-lab
+        run: gradle --no-daemon --max-workers=2 :app:testReleaseUnitTest :app:assembleRelease
+      - name: Verify all original native libraries and assets are byte-identical
+        run: |
+          set -euo pipefail
+          APK=openocr-lab/app/build/outputs/apk/release/app-release.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.openocrlab.noonstream0221' versionCode='43' versionName='0.2.26'" badging.txt
+          grep -F android.permission.INTERNET badging.txt
+          grep -F android.permission.CAMERA badging.txt
+          grep -F android.permission.VIBRATE badging.txt
+          "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest-tree.txt
+          grep -F ':gpu_worker' manifest-tree.txt
+          mkdir -p release
+          python - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          import hashlib,json
+          def hashes(z):
+              return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/') and ((n.startswith('assets/') and not n.startswith('assets/dexopt/')) or n.startswith('lib/'))}
+          with ZipFile('baseline.apk') as a, ZipFile('openocr-lab/app/build/outputs/apk/release/app-release.apk') as b:
+              old,new=hashes(a),hashes(b)
+              assert old.keys()==new.keys(), (old.keys()-new.keys(),new.keys()-old.keys())
+              diff={n for n in old if old[n]!=new[n]}
+              assert not diff,diff
+              expected=Path('openocr-lab/app/src/main/res/raw/c_metal_clack_ding.mp3').read_bytes()
+              audio=[n for n in b.namelist() if n.startswith('res/') and not n.endswith('/') and b.getinfo(n).file_size==len(expected) and b.read(n)==expected]
+              assert audio, 'original feedback MP3 absent from APK'
+              Path('release/frozen-binary-verification.json').write_text(json.dumps({'baseline_sha256':hashlib.sha256(Path('baseline.apk').read_bytes()).hexdigest(),'changed':sorted(diff),'original':old,'experiment':new},indent=2))
+              print('V0225_ALL_NATIVE_AND_MODEL_ASSETS_IDENTICAL',len(old)-len(diff))
+          PY
+          cp "$APK" release/BlueStar_OCR_0.2.26.apk
+          cp openocr-lab/README.md OpenOCR-LICENSE.txt MNN-LICENSE.txt Clipper-Java-LICENSE.txt openocr-report.json db-asset.sha256 compact-report.json mean-fix-report.json MNN-diagnostics.patch release/
+          (cd release && sha256sum *.apk *.json > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-image-v0226
+          path: release/
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloud-image-v0226
+          path: release
+      - name: Publish verified experiment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          TAG=bluestar-cloud-image-v0226-20261130
+          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星 OCR v0.2.26 云端图片直传" --notes 'Based on v0.2.25; isolated direct-image cloud camera, no old local OCR text cleanup. Original native libraries and model assets verified byte-identical.' --prerelease --draft; fi
+          gh release view "$TAG" --json targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha'
+          for i in 1 2 3; do gh release upload "$TAG" release/* && break; test "$i" != 3; sleep 5; done
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json isDraft,targetCommitish,assets | jq -e --arg sha "$GITHUB_SHA" '.isDraft == false and .targetCommitish == $sha and any(.assets[]; .name == "BlueStar_OCR_0.2.26.apk" and .size > 0)'

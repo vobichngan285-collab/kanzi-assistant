@@ -13,6 +13,7 @@
 <activity android:name="com.vobich.bluestar.cloudprobe.CloudSettingsActivity" android:exported="false" android:screenOrientation="portrait"/>
 <activity android:name="com.vobich.bluestar.cloudprobe.OcrVoiceSettingsActivity" android:exported="false" android:screenOrientation="portrait"/>
 <activity android:name=".DiagnosticsActivity" android:screenOrientation="portrait" android:exported="false"/>
+<activity android:name=".CloudCameraActivity" android:screenOrientation="portrait" android:exported="false"/>
 <activity android:name=".MainActivity" android:screenOrientation="portrait" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
 <service android:name=".GpuWorker" android:exported="false" android:process=":gpu_worker"/>
 </application></manifest>

@@ -157,15 +157,6 @@ public final class CloudVisionClient {
             OcrSpeedExperiment.A,network,cfg);
     }
 
-    static Result organizeOcr(String prompt,CloudProviderStore.Config cfg,Network network,Cancellation cancel) throws Exception {
-        return organizeOcr(prompt,cfg,network,cancel,null);
-    }
-    static Result organizeOcr(String prompt,CloudProviderStore.Config cfg,Network network,Cancellation cancel,PartListener listener) throws Exception {
-        if(prompt==null||prompt.trim().isEmpty())throw new IllegalArgumentException("没有OCR文字");
-        TaskCatalog.Task task=new TaskCatalog.Task("hybrid-order","端云文字整理",prompt,TaskCatalog.VISION,true,"▤");
-        return recognizeInternal(null,cfg.key,task,cfg.model,listener,true,false,OcrSpeedExperiment.A,network,cfg,cancel);
-    }
-
     private static Result recognizeInternal(byte[] jpeg,String key,TaskCatalog.Task task,
                                String visionModel,PartListener listener,
                                boolean textOnly,boolean allowSearch,String ocrSpeedMode,
@@ -200,7 +191,6 @@ public final class CloudVisionClient {
         }
         boolean isBook=isOcr&&ReadingRules.TASK_ID.equals(task.id);
         boolean connectionTest="model-probe".equals(task.id);
-        boolean hybrid=textOnly&&"hybrid-order".equals(task.id);
         // Default Bailian behavior is intentionally byte-for-byte unchanged.
         // Other vendors start non-streaming unless the user explicitly enables SSE.
         boolean custom=cfg!=null&&cfg.custom;
@@ -261,7 +251,7 @@ public final class CloudVisionClient {
         }
         // Fast Max follows the same concise token ceilings as Flash.
         boolean fastMax=VisionModelCatalog.isEmergencyMax(model);
-        int maxOutput=hybrid?3800:isOcr?(isBook?3800:1200):(connectionTest?64:
+        int maxOutput=isOcr?(isBook?3800:1200):(connectionTest?64:
             (textOnly?550:("menu".equals(task.id)?550:((task.custom||customPreset)?650:350))));
         boolean ark=custom&&ArkOcrPolicy.matches(cfg.url,model);
         String arkMode=ark&&cancel!=null&&!connectionTest?cancel.arkMode:"off";
@@ -271,10 +261,10 @@ public final class CloudVisionClient {
         // Only allow-listed official vendor APIs receive reasoning parameters.
         // Each model has its own persisted switch; default remains OFF.
         if(cfg!=null&&CloudThinkingPolicy.QWEN.equals(cfg.thinkingStyle))
-            body.put("enable_thinking",!hybrid&&cfg.thinking);
+            body.put("enable_thinking",cfg.thinking);
         else if(cfg!=null&&CloudThinkingPolicy.ZHIPU.equals(cfg.thinkingStyle))
             body.put("thinking",new JSONObject().put("type",
-                !hybrid&&cfg.thinking?"enabled":"disabled"));
+                cfg.thinking?"enabled":"disabled"));
         else if(!custom&&(VisionModelCatalog.isBudgetFlash(model)||fastMax))
             body.put("enable_thinking",false);
         // For unknown/unsupported vendors: NO guessed thinking parameters.
@@ -316,7 +306,7 @@ public final class CloudVisionClient {
             if(ark)arkNote(cancel,"ARK_REQUEST model="+model+" stream="+streaming+" thinking="+arkMode+" base_budget="+maxOutput+" total_limit="+ArkOcrPolicy.totalBudget(maxOutput,arkMode)+" request_bytes="+request.length+" image_sent="+(textOnly?0:1));
             // Images are large: avoid HttpURLConnection's extra full-body buffer.
             // Text-only followups retain their existing transport behavior.
-            if(!textOnly||hybrid)connection.setFixedLengthStreamingMode(request.length);
+            if(!textOnly)connection.setFixedLengthStreamingMode(request.length);
             try(OutputStream out=connection.getOutputStream()){out.write(request);}
             if(cancel!=null)cancel.check();
             // Includes connection establishment and request-body upload, not model execution.

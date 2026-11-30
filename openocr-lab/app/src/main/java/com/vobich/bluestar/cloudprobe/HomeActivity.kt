@@ -47,6 +47,13 @@ class HomeActivity : Activity() {
         actions.addView(tile("⚙", "设置", blueSoft) {
             startActivity(Intent(this, SettingsActivity::class.java))
         }, LinearLayout.LayoutParams(0, -1, 1f))
+        val cloudRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(cloudRow, LinearLayout.LayoutParams(-1, dp(190)).apply { topMargin = dp(16) })
+        cloudRow.addView(tile("☁", "云端AI", blue) {
+            startActivity(Intent(this, com.vobich.bluestar.openocrlab.CloudCameraActivity::class.java))
+        }, LinearLayout.LayoutParams(0, -1, 1f))
+        cloudRow.addView(View(this), LinearLayout.LayoutParams(dp(16), 1))
+        cloudRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
     }
 
     private fun rounded(color: Int, radius: Int): GradientDrawable =
