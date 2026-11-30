@@ -1,7 +1,7 @@
-name: BlueStar independent image compression finals v0.2.0
+name: BlueStar independent gray fidelity finals v0.3.0
 on:
   push:
-    branches: [exp/image-compression-finals-v020-20261130]
+    branches: [exp/image-compression-gray-finals-v030-20261130]
   workflow_dispatch:
 permissions:
   contents: write
@@ -94,7 +94,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.imagefinals020' versionCode='2' versionName='0.2.0'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.grayfinals030' versionCode='3' versionName='0.3.0'" badging.txt
           grep -F android.permission.INTERNET badging.txt
           python - "$APK" <<'PY'
           import zipfile,sys
@@ -105,7 +105,7 @@ jobs:
               assert not any(x.endswith(('.onnx','.mnn','.tflite')) or 'onnxruntime' in x for x in n)
           PY
           mkdir -p dist
-          cp "$APK" dist/BlueStar_ImageCompression_Finals_0.2.0.apk
+          cp "$APK" dist/BlueStar_GrayFinals_0.3.0.apk
           cp README.md dist/
           cp ../../leptonica-upstream/leptonica-license.txt dist/Leptonica-LICENSE.txt
           sha256sum dist/*.apk > dist/SHA256SUMS.txt
@@ -115,7 +115,7 @@ jobs:
           path: experiments/image-compression-probe/dist/
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: bluestar-image-compression-finals-v020-20261130
-          name: BlueStar image compression finals v0.2.0
+          tag_name: bluestar-gray-finals-v030-20261130
+          name: BlueStar gray fidelity finals v0.3.0
           prerelease: true
           files: experiments/image-compression-probe/dist/*
