@@ -1,0 +1,116 @@
+name: Qwen GGUF independent Android lab
+on:
+  push:
+    branches: [exp/qwen-vl-gguf-control-20261130]
+    paths: ['qwen-gguf-lab/**', '.github/workflows/qwen-gguf-android-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: qwen-gguf-android-lab
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: 171527522610996f5f0acf12334e185156ca8f44
+          path: llama
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: qwen-vl-gguf-host-control
+          run-id: 46450615895
+          github-token: ${{ github.token }}
+          path: host-report
+      - name: Verify previous correctness gate and exact runtime
+        run: |
+          set -euo pipefail
+          test "$(git -C llama rev-parse HEAD)" = 171527522610996f5f0acf12334e185156ca8f44
+          test "$(cat host-report/runtime-revision.txt)" = "$(git -C llama rev-parse HEAD)"
+          jq -e '.pass == true and ([.checks[]] | all)' host-report/results.json
+          jq -e '.repo == "Qwen/Qwen3-VL-2B-Instruct-GGUF" and (.revision | test("^[0-9a-f]{40}$")) and (.files|length == 2) and .files[0].name == "Qwen3VL-2B-Instruct-Q4_K_M.gguf" and .files[1].name == "mmproj-Qwen3VL-2B-Instruct-F16.gguf" and ([.files[] | (.sha256 | test("^[0-9a-f]{64}$")) and (.bytes > 0)] | all)' host-report/weights.json
+          mkdir -p qwen-gguf-lab/app/src/main/assets
+          cp host-report/weights.json qwen-gguf-lab/app/src/main/assets/
+      - name: Cross compile official resident server for Android
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          test -f "$NDK/build/cmake/android.toolchain.cmake"
+          cmake -S llama -B android-build -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=ON
+          cmake --build android-build --target llama-server -j 2
+          mkdir -p qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a
+          cp android-build/bin/llama-server qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver.so
+          readelf -h android-build/bin/llama-server | tee server-elf.txt
+          grep -q AArch64 server-elf.txt
+          readelf -l android-build/bin/llama-server | tee server-program.txt
+          grep -q '/system/bin/linker64' server-program.txt
+          readelf -d android-build/bin/llama-server | tee server-deps.txt
+          ! grep -E 'NEEDED.*(libllama|libggml|libmtmd|libc\+\+_shared|libomp)' server-deps.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Install Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Compile isolated APK
+        working-directory: qwen-gguf-lab
+        run: gradle --no-daemon --max-workers=2 :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify package identity, signature and exact server binary
+        run: |
+          set -euo pipefail
+          APK=qwen-gguf-lab/app/build/outputs/apk/debug/app-debug.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$BT/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.qwengguflab' versionCode='1' versionName='0.1.0'" badging.txt
+          grep -F "launchable-activity: name='com.vobich.bluestar.qwengguflab.LabActivity'" badging.txt
+          python - "$APK" <<'PY'
+          import sys,zipfile,hashlib,pathlib
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              n='lib/arm64-v8a/libqwenserver.so'
+              assert n in z.namelist()
+              with z.open(n) as f: assert hashlib.file_digest(f,"sha256").hexdigest()==hashlib.sha256(pathlib.Path("android-build/bin/llama-server").read_bytes()).hexdigest()
+              assert z.read("assets/weights.json")==pathlib.Path("host-report/weights.json").read_bytes()
+              assert not any(n.endswith(".gguf") for n in z.namelist())
+          PY
+          mkdir -p release
+          cp "$APK" release/BlueStar_Qwen_GGUF_Lab_0.1.0.apk
+          cp qwen-gguf-lab/README.md host-report/weights.json host-report/results.json server-elf.txt server-deps.txt release/
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qwen-gguf-android-v010
+          path: release/
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: qwen-gguf-android-v010
+          path: release
+      - name: Publish verified experimental APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          TAG=bluestar-qwen-gguf-v010-20261130
+          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "蓝星千问视觉实验室 0.1.0" --notes-file release/README.md --prerelease
