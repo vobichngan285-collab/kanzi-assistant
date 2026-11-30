@@ -1,0 +1,95 @@
+name: Isolated PP-DocLayoutV2 pointer probe
+on:
+  push:
+    branches: ['exp/pp-doclayoutv2-pointer-20261130']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pointer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'transformers>=5.13,<6' safetensors pillow
+      - name: Extract and test pretrained pointer
+        shell: bash
+        run: |
+          mkdir -p pointer-out
+          python -u - <<'PY' | tee pointer-out/report.txt
+          import os, json, time, random, copy, statistics
+          import torch, transformers
+          from transformers import AutoModelForObjectDetection, AutoImageProcessor
+          from safetensors.torch import save_file, load_file
+          torch.set_num_threads(4)
+          torch.manual_seed(0)
+          repo = 'PaddlePaddle/PP-DocLayoutV2_safetensors'
+          print('VERSIONS', torch.__version__, transformers.__version__, flush=True)
+          full, info = AutoModelForObjectDetection.from_pretrained(repo, output_loading_info=True)
+          full.eval()
+          matches = [(n,m) for n,m in full.named_modules() if type(m).__name__ == 'PPDocLayoutV2ReadingOrder']
+          assert len(matches) == 1, [(n,type(m).__name__) for n,m in matches]
+          prefix, original = matches[0]
+          for k in ('missing_keys','mismatched_keys','error_msgs'):
+              print('LOAD',k,info.get(k,[]))
+              assert not any(prefix in str(x) for x in info.get(k,[])), (k, info[k])
+          assert not info.get('error_msgs'), info
+          sd = {k:v.detach().cpu().contiguous().clone() for k,v in original.state_dict().items()}
+          save_file(sd,'pointer-out/reading_order.safetensors')
+          original.config.to_json_file('pointer-out/config.json')
+          standalone = type(original)(copy.deepcopy(original.config)).eval()
+          standalone.load_state_dict(load_file('pointer-out/reading_order.safetensors'),strict=True)
+          count = sum(p.numel() for p in standalone.parameters())
+          print('EXTRACTED',prefix,'parameters',count,'bytes',os.path.getsize('pointer-out/reading_order.safetensors'))
+          proc = AutoImageProcessor.from_pretrained(repo)
+          text_id = full.config.class_order[22]
+          print('LABEL',text_id)
+          def infer(model, boxes, label):
+              mask=torch.ones(boxes.shape[:2],dtype=torch.bool)
+              labels=torch.full(boxes.shape[:2],text_id,dtype=torch.long) if label else None
+              return model(boxes,labels=labels,mask=mask)
+          def ranks(logits):
+              return proc._get_order_seqs(logits)
+          single = [[80,80+30*i,900,101+30*i] for i in range(20)]
+          dual = [[80+470*c,110+30*i,450+470*c,131+30*i] for c in range(2) for i in range(20)]
+          blocks = [[50,30,950,90],[50,130,460,400],[50,420,460,750],[540,130,950,400],[540,420,950,750]]
+          with torch.inference_mode():
+              for name, canonical in [('single_lines',single),('double_lines',dual),('double_blocks',blocks)]:
+                  for labeled in (True,False):
+                      scores=[]
+                      for seed in range(5):
+                          ids=list(range(len(canonical)))
+                          random.Random(seed).shuffle(ids)
+                          b=torch.tensor([[canonical[i] for i in ids]],dtype=torch.long)
+                          a=infer(original,b,labeled); z=infer(standalone,b,labeled)
+                          assert torch.allclose(a,z,atol=1e-5,rtol=1e-5), 'not equivalent'
+                          assert torch.isfinite(z).all(), 'nonfinite'
+                          r=ranks(z)[0].tolist()
+                          predicted=[ids[i] for i in sorted(range(len(ids)),key=lambda i:r[i])]
+                          assert sorted(predicted)==list(range(len(ids)))
+                          good=sum(predicted[i]<predicted[j] for i in range(len(ids)) for j in range(i+1,len(ids)))
+                          scores.append(good/(len(ids)*(len(ids)-1)/2))
+                          print('ORDER',name,'labels',labeled,'seed',seed,'pair_accuracy',round(scores[-1],4),'ids',predicted)
+                      print('MEAN',name,labeled,statistics.mean(scores))
+              del full, original
+              for n in (20,76,150,300):
+                  b=torch.tensor([[[60+450*(i%2),30+5*(i//2),420+450*(i%2),34+5*(i//2)] for i in range(n)]])
+                  for _ in range(3): infer(standalone,b,True)
+                  times=[]
+                  for _ in range(10):
+                      t=time.perf_counter(); infer(standalone,b,True); times.append((time.perf_counter()-t)*1000)
+                  print('CPU_4_THREADS',n,'median_ms',round(statistics.median(times),2),'max_ms',round(max(times),2))
+          print('SUCCESS: independent pretrained pointer verified; synthetic cases only; not mobile timing')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-pointer-probe
+          path: pointer-out/
+          if-no-files-found: warn
