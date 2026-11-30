@@ -1,0 +1,132 @@
+name: Qwen VL official GGUF control
+on:
+  push:
+    branches: [exp/qwen-vl-gguf-control-20261130]
+    paths: ['.github/workflows/qwen-vl-gguf-control.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qwen-vl-gguf-control
+  cancel-in-progress: false
+jobs:
+  host-control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Checkout pinned upstream
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: v1.1.0
+          path: llama
+          persist-credentials: false
+      - name: Build unmodified CPU runtime
+        run: |
+          mkdir -p report
+          git -C llama rev-parse HEAD | tee report/runtime-revision.txt
+          cmake -S llama -B build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=ON
+          cmake --build build --config Release --target llama-server -j 2
+      - name: Download verified official GGUF pair
+        run: |
+          python -m pip install huggingface_hub pillow
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk
+          python - <<'PY'
+          from huggingface_hub import HfApi, hf_hub_download
+          import hashlib, json, pathlib
+          repo = "Qwen/Qwen3-VL-2B-Instruct-GGUF"
+          info = HfApi().model_info(repo, revision="52d6c8f", files_metadata=True)
+          names = ["Qwen3VL-2B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-2B-Instruct-F16.gguf"]
+          out = {"repo":repo,"revision":info.sha,"files":[]}
+          for name in names:
+              meta = next(x for x in info.siblings if x.rfilename==name)
+              assert meta.lfs and meta.lfs.sha256 and meta.size
+              path = pathlib.Path(hf_hub_download(repo,name,revision=info.sha,local_dir="weights"))
+              with path.open("rb") as f:
+                  sha = hashlib.file_digest(f,"sha256").hexdigest()
+              assert path.stat().st_size==meta.size and sha==meta.lfs.sha256
+              out["files"].append({"name":name,"sha256":sha,"bytes":meta.size})
+          pathlib.Path("report/weights.json").write_text(json.dumps(out,indent=2))
+          PY
+      - name: Verify text, synthetic Chinese document and blank image
+        run: |
+          set -euo pipefail
+          build/bin/llama-server -m weights/Qwen3VL-2B-Instruct-Q4_K_M.gguf --mmproj weights/mmproj-Qwen3VL-2B-Instruct-F16.gguf --host 127.0.0.1 --port 8081 -ngl 0 --no-mmproj-offload -t 4 -c 4096 > report/server.log 2>&1 &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:8081/health >/dev/null; then break; fi
+            kill -0 "$SERVER" || exit 1
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8081/health
+          python - <<'PY'
+          import base64, io, json, pathlib, re, time, urllib.request
+          from PIL import Image, ImageDraw, ImageFont
+          font = ImageFont.truetype("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",48)
+          lines = ["服务价目表","肩颈护理 38元","足部护理 65元","编号 5931"]
+          image = Image.new("RGB",(896,640),"white")
+          d = ImageDraw.Draw(image)
+          for i,line in enumerate(lines):
+              d.text((70,65+i*120),line,font=font,fill="black")
+          blank = Image.new("RGB", (896,640),"white")
+          def image_part(im):
+              f=io.BytesIO(); im.save(f,format="PNG")
+              return {"type":"image_url","image_url":{"url":"data:image/png;base64,"+base64.b64encode(f.getvalue()).decode()}}
+          def ask(content):
+              body={"messages":[{"role":"user","content":content}],"temperature":0,"max_tokens":128,"stream":False,"cache_prompt":False}
+              t=time.monotonic()
+              req=urllib.request.Request("http://127.0.0.1:8081/v1/chat/completions",data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req,timeout=180) as r: obj=json.load(r)
+              choice=obj["choices"][0]
+              return {"answer":choice["message"]["content"],"finish_reason":choice.get("finish_reason"),"elapsed_s":round(time.monotonic()-t,3),"usage":obj.get("usage"),"timings":obj.get("timings")}
+          prompt="按从上到下的顺序逐字转录图片中的文字和数字，不要分析，不要补充。若没有文字，只输出无文字。"
+          greeting=ask("你好，请用一句中文回复。")
+          tests=[ask([image_part(image),{"type":"text","text":prompt}]),ask([image_part(blank),{"type":"text","text":prompt}]),ask([image_part(image),{"type":"text","text":prompt}])]
+          def norm(s): return re.sub(r"\s+","",s or "")
+          expected=norm("".join(lines))
+          checks={"greeting":bool(greeting["answer"]) and greeting["finish_reason"]=="stop" and len(greeting["answer"])<=100,
+                  "document1":norm(tests[0]["answer"])==expected and tests[0]["finish_reason"]=="stop",
+                  "blank":norm(tests[1]["answer"]).strip("。！!")=="无文字" and tests[1]["finish_reason"]=="stop",
+                  "document2":norm(tests[2]["answer"])==expected and tests[2]["finish_reason"]=="stop"}
+          report={"greeting":greeting,"document":tests[0],"blank":tests[1],"repeat_document":tests[2],"expected":lines,"checks":checks,"pass":all(checks.values()),"scope":"synthetic host CPU sanity check only; not Android performance or full OCR benchmark"}
+          pathlib.Path("report/results.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print(json.dumps(report,ensure_ascii=False,indent=2))
+          assert report["pass"], "Host correctness gate failed; inspect report before Android work"
+          PY
+      - name: Save report only (no model or private image)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen-vl-gguf-host-control
+          path: report/
+  android-probe:
+    needs: host-control
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: v1.1.0
+          path: llama
+          persist-credentials: false
+      - name: Cross compile official ARM64 CPU CLI
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          test -f "$NDK/build/cmake/android.toolchain.cmake"
+          cmake -S llama -B android-build -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF
+          cmake --build android-build --target llama-mtmd-cli -j 2
+          mkdir -p probe
+          cp android-build/bin/llama-mtmd-cli probe/
+          readelf -h probe/llama-mtmd-cli | tee probe/elf.txt
+          grep -q AArch64 probe/elf.txt
+          readelf -d probe/llama-mtmd-cli > probe/deps.txt
+          git -C llama rev-parse HEAD > probe/runtime-revision.txt
+          (cd probe && sha256sum llama-mtmd-cli > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qwen-vl-arm64-cpu-probe
+          path: probe/
