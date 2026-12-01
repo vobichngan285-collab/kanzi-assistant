@@ -14,7 +14,7 @@ import java.util.Locale;
  */
 final class IncrementalSpeechController {
     private final SharedPreferences prefs;
-    private final TextToSpeech engine;
+    private TextToSpeech engine;
     private final StringBuilder queuedPrefix=new StringBuilder();
     private String lastCandidate="";
     private long lastChangeMs;
@@ -29,7 +29,7 @@ final class IncrementalSpeechController {
             .putInt("speech_rewrite_pauses",0).putLong("speech_first_start_ms",-1L)
             .apply();
         engine=new TextToSpeech(context,status->{
-            if(closed)return;
+            if(closed || engine==null)return;
             if(status!=TextToSpeech.SUCCESS){
                 paused=true;
                 prefs.edit().putString("speech_status","TTS_INIT_ERROR_"+status).apply();
