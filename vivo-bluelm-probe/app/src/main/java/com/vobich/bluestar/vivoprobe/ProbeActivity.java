@@ -50,13 +50,13 @@ public final class ProbeActivity extends Activity {
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);body.setPadding(pad,pad,pad,pad);
         scroll.addView(body);setContentView(scroll);
-        TextView title=new TextView(this);title.setText("蓝星 vivo JoviKit 能力查询 0.0.5");title.setTextSize(22);body.addView(title);
-        TextView help=new TextView(this);help.setText("仅查询已验证的两个 JoviKit 服务。使用系统安装的原厂 Binder 代理（若存在），以本应用身份调用无参数 getServiceInfo。不是官方 SDK 集成；拒绝或代理不可用即停止对应查询。不发送图片、提示词、模型请求，不访问受保护服务。建议开启飞行模式并关闭 Wi-Fi。");help.setTextSize(16);body.addView(help);
+        TextView title=new TextView(this);title.setText("蓝星 vivo JoviKit 能力查询 0.0.6");title.setTextSize(22);body.addView(title);
+        TextView help=new TextView(this);help.setText("仅查询已验证的两个 JoviKit 服务。检查原厂 Stub 的公开方法声明，仅选取标准入口或唯一精确签名的公开静态工厂，以本应用身份调用无参数 getServiceInfo。不是官方 SDK 集成；拒绝或代理不可用即停止对应查询。不发送图片、提示词、模型请求，不访问受保护服务。建议开启飞行模式并关闭 Wi-Fi。");help.setTextSize(16);body.addView(help);
         scan=new Button(this);scan.setText("开始能力查询");body.addView(scan);
         save=new Button(this);save.setText("导出诊断日志");save.setEnabled(false);body.addView(save);
         output=new TextView(this);output.setText("尚未探测");output.setTextIsSelectable(true);output.setTextSize(14);body.addView(output);
         scan.setOnClickListener(v->startScan());
-        save.setOnClickListener(v->{exportSnapshot=report;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"BlueStar_Vivo_BlueLM_Probe_0.0.5.txt");startActivityForResult(i,SAVE);});
+        save.setOnClickListener(v->{exportSnapshot=report;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"BlueStar_Vivo_BlueLM_Probe_0.0.6.txt");startActivityForResult(i,SAVE);});
     }
     private void append(String s){trace.append(s).append('\n');output.setText(trace.toString());}
     private void startScan(){
@@ -64,9 +64,9 @@ public final class ProbeActivity extends Activity {
         startedOnce=true;
         running=true;index=0;trace=new StringBuilder();
         scan.setEnabled(false);save.setEnabled(false);
-        append("BLUESTAR_VIVO_JOVIKIT_PROBE=0.0.5");
+        append("BLUESTAR_VIVO_JOVIKIT_PROBE=0.0.6");
         append("MODEL="+clean(Build.MODEL)+" ANDROID="+clean(Build.VERSION.RELEASE)+" SDK="+Build.VERSION.SDK_INT);
-        append("OEM_PROXY_GETSERVICEINFO_ONLY; NO_MODEL_CALL; NO_PAYLOAD; NO_INTERNET_PERMISSION");
+        append("OEM_PUBLIC_FACTORY_SIGNATURE_CHECK_GETSERVICEINFO_ONLY; NO_MODEL_CALL; NO_PAYLOAD; NO_INTERNET_PERMISSION");
         try{
             PackageInfo p=getPackageManager().getPackageInfo(PKG,0);
             if((p.applicationInfo.flags&(ApplicationInfo.FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))==0){

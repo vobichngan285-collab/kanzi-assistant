@@ -21,6 +21,8 @@ final class CapabilityReader {
         if(app==null||!"com.vivo.aiservice".equals(app.packageName)
             ||(app.flags&(ApplicationInfo.FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))==0)
             return "REJECT_NOT_SYSTEM_PACKAGE";
+        String stage="APK_PATH";
+        StringBuilder details=new StringBuilder();
         try{
             List<String> files=new ArrayList<>();
             if(app.publicSourceDir!=null)files.add(app.publicSourceDir);
@@ -34,35 +36,58 @@ final class CapabilityReader {
             // The installed system APK is already readable, read-only and version-checked.
             // Resolve ONLY the two observed interfaces and their standard generated Stub.
             ClassLoader loader=new PathClassLoader(String.join(File.pathSeparator,files),CapabilityReader.class.getClassLoader());
+            stage="LOAD_INTERFACE";
             Class<?> iface=Class.forName(expected,false,loader);
+            stage="LOAD_STUB";
             Class<?> stub=Class.forName(expected+"$Stub",false,loader);
             if(iface.getClassLoader()!=loader||stub.getClassLoader()!=loader||!iface.isInterface()
                 ||!Modifier.isPublic(iface.getModifiers())||!Modifier.isPublic(stub.getModifiers())
                 ||!IInterface.class.isAssignableFrom(iface)||!android.os.Binder.class.isAssignableFrom(stub)
                 ||!iface.isAssignableFrom(stub))return "UNEXPECTED_PROXY_DECLARATION";
-            Method factory=stub.getMethod("asInterface",IBinder.class);
+            stage="LOOKUP_GET_SERVICE_INFO";
             Method info=iface.getMethod("getServiceInfo");
+            stage="INSPECT_PUBLIC_STUB";
+            Method[] declared=stub.getDeclaredMethods();
+            Arrays.sort(declared,Comparator.comparing(Method::getName).thenComparing(Method::toGenericString));
+            int listed=0;
+            for(Method m:declared){
+                if(!Modifier.isPublic(m.getModifiers())||++listed>64)continue;
+                details.append("\nSTUB_PUBLIC ").append(Modifier.toString(m.getModifiers())).append(" ")
+                    .append(m.getReturnType().getName()).append(" ").append(m.getName()).append("(");
+                for(int i=0;i<m.getParameterCount();i++){
+                    if(i>0)details.append(",");
+                    details.append(m.getParameterTypes()[i].getName());
+                }
+                details.append(")");
+            }
+            stage="SELECT_PUBLIC_FACTORY";
+            Method factory=PublicFactorySelector.select(stub,iface,IBinder.class);
+            if(factory==null)return "OEM_PUBLIC_FACTORY_MISSING_OR_AMBIGUOUS"+details;
+            details.append("\nFACTORY=").append(factory.getName());
+
             if(factory.getReturnType()!=iface||!Modifier.isStatic(factory.getModifiers())
                 ||info.getReturnType()!=Bundle.class||Modifier.isStatic(info.getModifiers()))
-                return "UNEXPECTED_METHOD_SIGNATURE";
+                return "UNEXPECTED_METHOD_SIGNATURE"+details;
             if(!active.getAsBoolean())return "CANCELLED";
+            stage="INVOKE_FACTORY";
             Object client=factory.invoke(null,binder);
             if(client==null||!iface.isInstance(client)||client.getClass().getClassLoader()!=loader
-                ||((IInterface)client).asBinder()!=binder)return "UNEXPECTED_PROXY_INSTANCE";
+                ||((IInterface)client).asBinder()!=binder)return "UNEXPECTED_PROXY_INSTANCE"+details;
             if(!active.getAsBoolean())return "CANCELLED";
             // Exactly one no-argument metadata call per service. Remote side checks our real UID.
+            stage="CALL_GET_SERVICE_INFO";
             Bundle result=(Bundle)info.invoke(client);
-            if(result==null)return "GET_SERVICE_INFO_RETURNED_NULL";
+            if(result==null)return "GET_SERVICE_INFO_RETURNED_NULL"+details;
             if(!active.getAsBoolean())return "CANCELLED";
-            try{return "GET_SERVICE_INFO_RETURNED_BUNDLE\n"+summarize(result);}
-            catch(RuntimeException e){return "GET_SERVICE_INFO_RETURNED_BUNDLE; CONTENT_UNREADABLE "+e.getClass().getSimpleName();}
+            try{return "GET_SERVICE_INFO_RETURNED_BUNDLE"+details+"\n"+summarize(result);}
+            catch(RuntimeException e){return "GET_SERVICE_INFO_RETURNED_BUNDLE; CONTENT_UNREADABLE "+e.getClass().getSimpleName()+details;}
         }catch(InvocationTargetException e){
             Throwable cause=e.getCause();
-            if(cause instanceof SecurityException)return "SECURITY_DENIED";
-            return "OEM_CALL_FAILED "+(cause==null?"unknown":cause.getClass().getSimpleName());
-        }catch(SecurityException e){return "SECURITY_DENIED";}
-        catch(ClassNotFoundException|NoSuchMethodException e){return "OEM_PUBLIC_PROXY_UNAVAILABLE "+e.getClass().getSimpleName();}
-        catch(ReflectiveOperationException|RuntimeException|LinkageError e){return "QUERY_FAILED "+e.getClass().getSimpleName();}
+            if(cause instanceof SecurityException)return "SECURITY_DENIED stage="+stage+details;
+            return "OEM_CALL_FAILED stage="+stage+" "+(cause==null?"unknown":cause.getClass().getSimpleName())+details;
+        }catch(SecurityException e){return "SECURITY_DENIED stage="+stage+details;}
+        catch(ClassNotFoundException|NoSuchMethodException e){return "OEM_PUBLIC_PROXY_UNAVAILABLE stage="+stage+" "+e.getClass().getSimpleName()+details;}
+        catch(ReflectiveOperationException|RuntimeException|LinkageError e){return "QUERY_FAILED stage="+stage+" "+e.getClass().getSimpleName()+details;}
     }
     // Keep only bounded capability metadata, not arbitrary object strings or identity fields.
     private static String summarize(Bundle b){

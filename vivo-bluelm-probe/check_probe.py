@@ -10,12 +10,17 @@ folder=p/"app/src/main/java/com/vobich/bluestar/vivoprobe"
 j=(folder/"ProbeActivity.java").read_text()
 r=(folder/"CapabilityReader.java").read_text()
 d=(folder/"DexDeclarations.java").read_text()
-assert "versionCode 5; versionName '0.0.5'" in (p/"app/build.gradle").read_text()
+assert "versionCode 6; versionName '0.0.6'" in (p/"app/build.gradle").read_text()
 assert j.count("bindService(new Intent().setComponent(component)")==1
 assert j.count("CapabilityReader.query(")==1 and "expected.equals(actual)" in j
 assert "2.3.65.52" in j and "TIMEOUT_STOP_NO_RETRY" in j and "startedOnce" in j
 assert r.count("info.invoke(client)")==1 and r.count('getMethod("getServiceInfo")')==1
-assert r.count('getMethod("asInterface",IBinder.class)')==1
+s=(folder/"PublicFactorySelector.java").read_text()
+assert r.count("PublicFactorySelector.select(stub,iface,IBinder.class)")==1
+assert "getDeclaredMethods()" in r and "LOOKUP_GET_SERVICE_INFO" in r and "CALL_GET_SERVICE_INFO" in r
+assert "Modifier.isPublic(f)" in s and "Modifier.isStatic(f)" in s and "m.getReturnType()!=iface" in s
+assert "count==1?only:null" in s
+assert "setAccessible(" not in s and ".invoke(" not in s
 assert "f.canWrite()" in r and "FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP" in r
 for term in [".transact(","setAccessible(","createPackageContext(","DexClassLoader","java.net.","Runtime.getRuntime(","visionDetectSyn(","visionDetectAsync(","parseTextSyn(","parseTextAsync("]:
     assert term not in j+r,term
@@ -83,3 +88,38 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["javac","-d",tmp,str(folder/"DexDeclarations.java"),str(src)],check=True)
     subprocess.run(["java","-cp",tmp,"com.vobich.bluestar.vivoprobe.StructureCheck",str(f)],check=True)
 print("DATA_CLASS_AND_CALLBACK_DECLARATION_REGRESSION=PASS")
+
+# Test selection against isolated synthetic declarations, not OEM code.
+with tempfile.TemporaryDirectory() as tmp:
+    src=Path(tmp)/"FactoryCheck.java"
+    src.write_text('''package com.vobich.bluestar.vivoprobe;
+    public class FactoryCheck {
+        public interface Request {}
+        public static class BinderArg {}
+        public static class Unique {
+            public static Request a(BinderArg b){throw new AssertionError("must not invoke");}
+            private static Request privateOne(BinderArg b){return null;}
+            public static Object wrong(BinderArg b){return null;}
+        }
+        public static class Ambiguous {
+            public static Request a(BinderArg b){return null;}
+            public static Request b(BinderArg b){return null;}
+        }
+        public static class Standard {
+            public static Request a(BinderArg b){return null;}
+            public static Request asInterface(BinderArg b){return null;}
+        }
+        public static class Missing {
+            private static Request a(BinderArg b){return null;}
+            public Request b(BinderArg b){return null;}
+        }
+        public static void main(String[] args){
+            if(!PublicFactorySelector.select(Unique.class,Request.class,BinderArg.class).getName().equals("a"))throw new AssertionError();
+            if(PublicFactorySelector.select(Ambiguous.class,Request.class,BinderArg.class)!=null)throw new AssertionError();
+            if(!PublicFactorySelector.select(Standard.class,Request.class,BinderArg.class).getName().equals("asInterface"))throw new AssertionError();
+            if(PublicFactorySelector.select(Missing.class,Request.class,BinderArg.class)!=null)throw new AssertionError();
+        }
+    }''')
+    subprocess.run(["javac","-d",tmp,str(folder/"PublicFactorySelector.java"),str(src)],check=True)
+    subprocess.run(["java","-cp",tmp,"com.vobich.bluestar.vivoprobe.FactoryCheck"],check=True)
+print("PUBLIC_FACTORY_SELECTION_REGRESSION=PASS")
