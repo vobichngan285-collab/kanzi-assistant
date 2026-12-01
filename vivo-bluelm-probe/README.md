@@ -1,2 +1,5 @@
-# 蓝星 vivo JoviKit 接口声明探测 v0.0.3
-基于 v0.0.2 成功连接基线及研究记录 7068be226f36a53ac37b1a04e06df0c4f70f35d2。公开网页仍未取得可验证的 SDK 文件或调用协议，VSM 插件市场未能直接获取。因此本版是新的只读声明研究，不是推理实验。通过公开 ApplicationInfo.publicSourceDir/splitPublicSourceDirs 读取本人设备正常可读的 AIService 安装包。仅分析 DEX 声明表中两个已知接口的 public 方法名、参数、返回类型，不读取指令实现、不导出原始安装包或模型权重、不检查私有数据、不执行代码、不连接服务、不发送请求、不申请权限、不绕过访问控制。支持常见 DEX 035–040；041/无 DEX/访问拒绝等记录失败，不能证明接口不存在。只读两个接口不等同公开 SDK 或授权。限制单 DEX 64MB、总192MB、32 DEX、12 APK；UI 和日志导出复用 v002。安装覆盖，点击开始接口声明探测，导出文本发回分析。正式版和历史 Release 不动。真实推理仍需确认正常授权的能力、请求/回调契约及图片输入、多轮会话、流式回复。
+# 蓝星 vivo JoviKit 请求结构探测 v0.0.4
+基于真机成功的 v0.0.3 (29e7d6d5465114fe54a8bbf5d27f03eb47375ddc)，复用原 DEX 声明解析、安装路径、UI/导出、构建和签名。v003 日志发现两个真实 request 接口：CV getServiceInfo()/visionDetectSyn(VisionInfo,String)/visionDetectAsync(VisionInfo,String,ICVResponse)，NLP getServiceInfo()/parseTextSyn(NlpInfo)/parseTextAsync(NlpInfo,INLPResponse)。未证明能力、字符串语义或授权。原日志不上传。
+此次仅新增 VisionInfo、NlpInfo、ICVResponse、INLPResponse 四个已知声明目标，记录公开方法签名、继承接口、数据类非合成实例字段及公开静态字段名称/类型/访问标记。静态字段不读取值，业务代码体不读取，不提取私有业务逻辑、模型或用户数据，不加载/执行第三方代码、不绑定、不发送请求、不绕过权限。不导出原始APK。限额沿用 v003。纯 Java 畸形输入及数据类/接口声明回归测试。
+getServiceInfo() 已确认方法签名但没有可靠的合法调用契约/SDK；本版不会尝试调用，不会伪造能力列表。根据实测结构判断视觉服务能否接受图片、指令及结果类型，之后仅在确认受支持的正常接口时开展真实模型能力实验。
+测试：覆盖安装，点击开始请求结构探测，导出日志。正式蓝星、千问实验、离线OCR与历史成功版本保持原样。自主研究优先，不申请、不联系官方。

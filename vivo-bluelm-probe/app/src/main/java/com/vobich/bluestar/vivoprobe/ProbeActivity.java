@@ -23,13 +23,13 @@ public final class ProbeActivity extends Activity {
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);body.setPadding(pad,pad,pad,pad);
         scroll.addView(body);setContentView(scroll);
-        TextView title=new TextView(this);title.setText("蓝星 vivo JoviKit 接口声明探测 0.0.3");title.setTextSize(22);body.addView(title);
-        TextView help=new TextView(this);help.setText("仅通过公开安装路径只读检查 AIService 安装包中的 ICVRequest 和 INLPRequest 接口声明。仅记录公开方法名、参数和返回类型，不读取业务实现、模型、用户数据，不绑定服务、不发送请求、不联网。如果系统不允许读取则停止。");help.setTextSize(16);body.addView(help);
-        scan=new Button(this);scan.setText("开始接口声明探测");body.addView(scan);
+        TextView title=new TextView(this);title.setText("蓝星 vivo JoviKit 请求结构探测 0.0.4");title.setTextSize(22);body.addView(title);
+        TextView help=new TextView(this);help.setText("仅通过公开安装路径只读检查已经确认的两个请求接口、两个请求数据类和两个结果回调接口。记录方法签名、字段名称与类型，不读取字段值、业务实现、模型、用户数据，不绑定服务、不发送请求、不联网。如果系统不允许读取则停止。");help.setTextSize(16);body.addView(help);
+        scan=new Button(this);scan.setText("开始请求结构探测");body.addView(scan);
         save=new Button(this);save.setText("导出诊断日志");save.setEnabled(false);body.addView(save);
         output=new TextView(this);output.setText("尚未探测");output.setTextIsSelectable(true);output.setTextSize(14);body.addView(output);
         scan.setOnClickListener(v->startScan());
-        save.setOnClickListener(v->{exportSnapshot=report;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"BlueStar_Vivo_BlueLM_Probe_0.0.3.txt");startActivityForResult(i,SAVE);});
+        save.setOnClickListener(v->{exportSnapshot=report;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"BlueStar_Vivo_BlueLM_Probe_0.0.4.txt");startActivityForResult(i,SAVE);});
     }
     private void startScan(){
         scan.setEnabled(false);save.setEnabled(false);output.setText("正在读取接口声明…");
@@ -43,7 +43,7 @@ public final class ProbeActivity extends Activity {
                 java.util.List<String> paths=new java.util.ArrayList<>();
                 if(a.publicSourceDir!=null)paths.add(a.publicSourceDir);
                 if(a.splitPublicSourceDirs!=null)java.util.Collections.addAll(paths,a.splitPublicSourceDirs);
-                result="BLUESTAR_VIVO_JOVIKIT_DECLARATIONS=0.0.3\nMODEL="+Build.MODEL+" SDK="+Build.VERSION.SDK_INT+" AISERVICE_VERSION="+p.versionName+"\n"+DexDeclarations.inspect(paths);
+                result="BLUESTAR_VIVO_JOVIKIT_DECLARATIONS=0.0.4\nMODEL="+Build.MODEL+" SDK="+Build.VERSION.SDK_INT+" AISERVICE_VERSION="+p.versionName+"\n"+DexDeclarations.inspect(paths);
             }catch(Exception e){result="SCAN_FAILED "+e.getClass().getSimpleName();}
             final String value=result;
             runOnUiThread(()->{if(isDestroyed())return;report=value;output.setText(value);scan.setEnabled(true);save.setEnabled(true);});
