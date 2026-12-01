@@ -42,6 +42,7 @@ public class LabActivity extends Activity {
     boolean pendingMultiple=false;
     android.view.accessibility.AccessibilityManager a11yManager;
     android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener touchListener;
+    android.view.accessibility.AccessibilityManager.AccessibilityStateChangeListener serviceStateListener;
     TextView webStatus;
     EditText shareLink;
     final Handler webHandler=new Handler(Looper.getMainLooper());
@@ -74,7 +75,7 @@ public class LabActivity extends Activity {
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
         mainRoot=root;
-        label(root,"蓝星千问通信实验室 0.1.9");
+        label(root,"蓝星千问通信实验室 0.1.10");
         label(root,"使用手机原有读屏；拍照或选图后在千问发送，完成后分享回来。");
         button(root,"拍照识别",()->cameraPrompt());
         button(root,"相册识别",()->pickPrompt());
@@ -99,7 +100,7 @@ public class LabActivity extends Activity {
         result=new EditText(this);result.setMinLines(4);result.setHint("等待文字分享，或长按粘贴");root.addView(result);
         // Restore native selectable log node and scroll geometry from the verified v0.1.7 UI.
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.9");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.10");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -128,7 +129,7 @@ public class LabActivity extends Activity {
     }
     @Override protected void onPause(){active=false;log("LIFECYCLE PAUSE");super.onPause();}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);if(photo!=null)b.putString("photo",photo.getAbsolutePath());if(cameraFile!=null)b.putString("camera",cameraFile.getAbsolutePath());b.putString("mime",mime);b.putLong("sentAt",sentAt);b.putInt("trial",trial);}
-    @Override protected void onDestroy(){if(a11yManager!=null&&touchListener!=null)a11yManager.removeTouchExplorationStateChangeListener(touchListener);webGeneration++;webHandler.removeCallbacksAndMessages(null);cancelHttp();httpExecutor.shutdownNow();if(shareWeb!=null){shareWeb.stopLoading();shareWeb.destroy();}if(tts!=null){tts.stop();tts.shutdown();}super.onDestroy();}
+    @Override protected void onDestroy(){if(a11yManager!=null){if(touchListener!=null)a11yManager.removeTouchExplorationStateChangeListener(touchListener);if(serviceStateListener!=null)a11yManager.removeAccessibilityStateChangeListener(serviceStateListener);}webGeneration++;webHandler.removeCallbacksAndMessages(null);cancelHttp();httpExecutor.shutdownNow();if(shareWeb!=null){shareWeb.stopLoading();shareWeb.destroy();}if(tts!=null){tts.stop();tts.shutdown();}super.onDestroy();}
     TextView label(LinearLayout root,String s){TextView t=new TextView(this);t.setTextSize(16);t.setText(s);root.addView(t);return t;}
     void button(LinearLayout root,String s,Runnable r){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener(v->{try{r.run();}catch(Exception e){log("ERROR "+e.getClass().getSimpleName()+": "+e.getMessage());Toast.makeText(this,"操作失败："+e.getMessage(),Toast.LENGTH_LONG).show();}});root.addView(b);}
     void log(String s){
@@ -144,6 +145,8 @@ public class LabActivity extends Activity {
         touchListener=enabled->runOnUiThread(()->{if(!isDestroyed())log("A11Y_TOUCH_STATE_CHANGED enabled="+enabled+" window_focus="+hasWindowFocus());});
         a11yManager.addTouchExplorationStateChangeListener(touchListener);
         log("A11Y_TOUCH_LISTENER initial="+a11yManager.isTouchExplorationEnabled());
+        serviceStateListener=enabled->runOnUiThread(()->{if(!isDestroyed())log("A11Y_SERVICE_STATE_CHANGED enabled="+enabled+" touch_exploration="+a11yManager.isTouchExplorationEnabled()+" window_focus="+hasWindowFocus());});
+        a11yManager.addAccessibilityStateChangeListener(serviceStateListener);
     }
 
     void logOwnAccessibility(String stage){
@@ -151,9 +154,25 @@ public class LabActivity extends Activity {
             android.view.accessibility.AccessibilityManager am=(android.view.accessibility.AccessibilityManager)getSystemService(ACCESSIBILITY_SERVICE);
             int spoken=am==null?0:am.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_SPOKEN).size();
             int enabled=am==null?0:am.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK).size();
+            // Input focus and accessibility focus differ; observe them without requesting focus.
             View f=getCurrentFocus();
+            String a11yFocusInRoot="unavailable", inputFocusInRoot="unavailable";
+            android.view.accessibility.AccessibilityNodeInfo parent=mainRoot.createAccessibilityNodeInfo();
+            if(parent!=null){
+                try{
+                    android.view.accessibility.AccessibilityNodeInfo af=parent.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+                    if(af!=null){try{a11yFocusInRoot=String.valueOf(af.getClassName());}finally{af.recycle();}}
+                    else a11yFocusInRoot="none_in_main_root";
+                    android.view.accessibility.AccessibilityNodeInfo inf=parent.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT);
+                    if(inf!=null){try{inputFocusInRoot=String.valueOf(inf.getClassName());}finally{inf.recycle();}}
+                    else inputFocusInRoot="none_in_main_root";
+                }catch(RuntimeException ex){
+                    a11yFocusInRoot="unavailable_"+ex.getClass().getSimpleName();
+                    inputFocusInRoot="unavailable_"+ex.getClass().getSimpleName();
+                }finally{parent.recycle();}
+            }
             int flags=getWindow().getAttributes().flags;
-            int buttons=0,labels=0,inputs=0,visible=0,nodeOk=0,nodeVisible=0,nodeText=0,nodeClickable=0;
+            int buttons=0,labels=0,inputs=0,visible=0,nodeOk=0,nodeVisible=0,nodeText=0,nodeClickable=0,nodeA11yFocused=0,nodeInputFocused=0;
             StringBuilder sample=new StringBuilder();
             for(int k=0;k<mainRoot.getChildCount();k++){
                 View x=mainRoot.getChildAt(k);
@@ -169,12 +188,14 @@ public class LabActivity extends Activity {
                     if(n.isVisibleToUser())nodeVisible++;
                     if(n.getText()!=null&&n.getText().length()>0)nodeText++;
                     if(n.isClickable())nodeClickable++;
+                    if(n.isAccessibilityFocused())nodeA11yFocused++;
+                    if(n.isFocused())nodeInputFocused++;
                     if(onscreen&&sample.length()<2000){
                         sample.append("[").append(k).append(":").append(n.getClassName()).append(",text_len=").append(n.getText()==null?0:n.getText().length()).append(",visible=").append(n.isVisibleToUser()).append(",clickable=").append(n.isClickable()).append(",focusable=").append(n.isFocusable()).append(",important=").append(x.getImportantForAccessibility()).append("]");
                     }
                 }finally{n.recycle();}
             }
-            log("A11Y_OWN stage="+stage+" enabled="+(am!=null&&am.isEnabled())+" touch_exploration="+(am!=null&&am.isTouchExplorationEnabled())+" enabled_services="+enabled+" spoken_services="+spoken+" window_focus="+hasWindowFocus()+" window_flags=0x"+Integer.toHexString(flags)+" focus="+(f==null?"none":f.getClass().getSimpleName())+" native_buttons="+buttons+" labels="+labels+" inputs="+inputs+" onscreen="+visible+" nodes="+nodeOk+" visible_nodes="+nodeVisible+" text_nodes="+nodeText+" clickable_nodes="+nodeClickable+" sample="+sample);
+            log("A11Y_OWN stage="+stage+" enabled="+(am!=null&&am.isEnabled())+" touch_exploration="+(am!=null&&am.isTouchExplorationEnabled())+" enabled_services="+enabled+" spoken_services="+spoken+" window_focus="+hasWindowFocus()+" window_flags=0x"+Integer.toHexString(flags)+" focus="+(f==null?"none":f.getClass().getSimpleName())+" focus_kind=input_view a11y_focus_in_root="+a11yFocusInRoot+" input_focus_in_root="+inputFocusInRoot+" direct_a11y_focused="+nodeA11yFocused+" direct_input_focused="+nodeInputFocused+" native_buttons="+buttons+" labels="+labels+" inputs="+inputs+" onscreen="+visible+" nodes="+nodeOk+" visible_nodes="+nodeVisible+" text_nodes="+nodeText+" clickable_nodes="+nodeClickable+" sample="+sample);
         }catch(Exception e){log("A11Y_OWN_ERROR "+e.getClass().getSimpleName());}
     }
 
