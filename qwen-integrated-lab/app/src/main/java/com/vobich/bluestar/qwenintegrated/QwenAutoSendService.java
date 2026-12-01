@@ -20,6 +20,7 @@ public final class QwenAutoSendService extends AccessibilityService {
     private static final long SAMPLE_EVERY_MS = 900;
     private static final int MAX_NODES = 400;
     private final Handler answerHandler=new Handler(Looper.getMainLooper());
+    private IncrementalSpeechController incrementalSpeech;
     private long lastSample;
     private final Runnable answerPoll=new Runnable(){
         @Override public void run(){
@@ -28,8 +29,11 @@ public final class QwenAutoSendService extends AccessibilityService {
             AccessibilityNodeInfo window=null;
             try{
                 window=getRootInActiveWindow();
-                if(window!=null && window.getPackageName()!=null && TARGET.contentEquals(window.getPackageName()))
-                    QwenAnswerObserver.sample(window,prefs);
+                if(!prefs.getBoolean("voice_enabled",true) && incrementalSpeech!=null)incrementalSpeech.stop();
+                if(window!=null && window.getPackageName()!=null && TARGET.contentEquals(window.getPackageName())){
+                    String candidate=QwenAnswerObserver.sample(window,prefs);
+                    if(incrementalSpeech!=null)incrementalSpeech.onCandidate(candidate);
+                }
             }catch(Exception e){prefs.edit().putString("answer_observer_status","OBSERVE_EXCEPTION_"+e.getClass().getSimpleName()).apply();}
             finally{if(window!=null)window.recycle();}
             answerHandler.postDelayed(this,350L);
@@ -164,6 +168,9 @@ public final class QwenAutoSendService extends AccessibilityService {
                 prefs.edit().putLong("observe_start_elapsed",SystemClock.elapsedRealtime())
                     .putLong("observe_until_wall",System.currentTimeMillis()+90000L)
                     .putString("answer_observer_status","MONITORING_QWEN_90_SECONDS").apply();
+                if(incrementalSpeech!=null)incrementalSpeech.shutdown();
+                incrementalSpeech=prefs.getBoolean("voice_enabled",true)
+                    ?new IncrementalSpeechController(this,prefs):null;
                 answerHandler.removeCallbacks(answerPoll);
                 answerHandler.postDelayed(answerPoll,350L);
             }
@@ -197,7 +204,7 @@ public final class QwenAutoSendService extends AccessibilityService {
             Finding f = new Finding();
             traverse(root, f, 0, "0");
             StringBuilder out = new StringBuilder();
-            out.append("version=integrated-0.1.1\n");
+            out.append("version=integrated-0.1.2\n");
             out.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
             out.append("mode=").append(mode == 1 ? "SEND_COMPOSER" : mode == 2 ? "ANSWER_SCREEN" : "GENERAL").append('\n');
             out.append("sample=").append(++serial).append('\n');
@@ -298,6 +305,13 @@ public final class QwenAutoSendService extends AccessibilityService {
         } catch (Exception e) { f.errors++; }
     }
 
-    @Override public void onInterrupt() { answerHandler.removeCallbacks(answerPoll); }
-    @Override public void onDestroy(){answerHandler.removeCallbacks(answerPoll);super.onDestroy();}
+    @Override public void onInterrupt() {
+        answerHandler.removeCallbacks(answerPoll);
+        if(incrementalSpeech!=null)incrementalSpeech.stop();
+    }
+    @Override public void onDestroy(){
+        answerHandler.removeCallbacks(answerPoll);
+        if(incrementalSpeech!=null)incrementalSpeech.shutdown();
+        super.onDestroy();
+    }
 }

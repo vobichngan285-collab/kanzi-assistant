@@ -66,14 +66,14 @@ final class QwenAnswerObserver {
         if(bits.length<4)return "";
         return bits[0]+"."+bits[1]+"."+bits[2]+"."+bits[3]+".";
     }
-    static void sample(AccessibilityNodeInfo root,SharedPreferences prefs) {
-        if(System.currentTimeMillis()>prefs.getLong("observe_until_wall",0L))return;
+    static String sample(AccessibilityNodeInfo root,SharedPreferences prefs) {
+        if(System.currentTimeMillis()>prefs.getLong("observe_until_wall",0L))return null;
         Scan s=new Scan();
         walk(root,"0",s,0);
         if(s.lastImagePath.isEmpty()){
             prefs.edit().putString("answer_observer_status","WAITING_LAST_USER_IMAGE")
                 .apply();
-            return;
+            return null;
         }
         String prefix=conversationPrefix(s.lastImagePath);
         StringBuilder body=new StringBuilder();
@@ -90,11 +90,11 @@ final class QwenAnswerObserver {
         if(count==0) {
             prefs.edit().putString("answer_observer_status","WAITING_ASSISTANT_TEXT_AFTER_IMAGE")
                 .putString("answer_anchor_path",s.lastImagePath).apply();
-            return;
+            return null;
         }
         String text=body.toString();
         String previous=prefs.getString("answer_candidate","");
-        if(text.equals(previous))return;
+        if(text.equals(previous))return text;
         long elapsed=SystemClock.elapsedRealtime()-prefs.getLong("observe_start_elapsed",SystemClock.elapsedRealtime());
         int events=prefs.getInt("answer_change_count",0)+1;
         String type=text.startsWith(previous)?"APPEND":previous.isEmpty()?"FIRST":"REWRITE_OR_REORDER";
@@ -109,5 +109,6 @@ final class QwenAnswerObserver {
             .putString("answer_trace",history+line)
             .putLong("answer_latest_elapsed_ms",elapsed)
             .apply();
+        return text;
     }
 }
