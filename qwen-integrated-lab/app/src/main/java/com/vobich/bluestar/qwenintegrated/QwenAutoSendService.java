@@ -109,8 +109,13 @@ public final class QwenAutoSendService extends AccessibilityService {
         String parent = c.photoPath.substring(0, c.photoPath.length() - photoSuffix.length());
         // Both screenshots show identical inner layout. Only the outer sibling
         // index changes as conversation content grows.
+        // The send button can move among siblings as Qwen adds composer controls.
+        // Keep the unique visible photo, editor and semantic send checks, and
+        // require the send node to be a direct child of the same action row.
+        String actionRow = parent + ".1.1.";
         return c.editPath.equals(parent + ".1.0.0")
-                && c.sendPath.equals(parent + ".1.1.1");
+                && c.sendPath.startsWith(actionRow)
+                && c.sendPath.substring(actionRow.length()).matches("[0-9]+");
     }
 
     /**

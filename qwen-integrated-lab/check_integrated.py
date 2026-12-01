@@ -6,7 +6,7 @@ s=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenAutoSendService.j
 m=(b/"app/src/main/AndroidManifest.xml").read_text()
 x=(b/"app/src/main/res/xml/probe_accessibility.xml").read_text()
 g=(b/"app/build.gradle").read_text()
-assert "versionName '0.1.2'" in g and "versionCode 3" in g
+assert "versionName '0.1.4'" in g and "versionCode 5" in g
 assert "com.vobich.bluestar.qwenintegrated" in g
 assert m.count("android.intent.category.LAUNCHER")==1
 assert "QwenAutoSendService" in m and "BIND_ACCESSIBILITY_SERVICE" in m
@@ -34,3 +34,36 @@ assert 'PAUSED_ALREADY_QUEUED_PREFIX_REWRITTEN' in voice
 assert 'voice_enabled' in s and 'incrementalSpeech.onCandidate(candidate)' in s
 assert 'speech_first_start_ms' in j and '停止本次自动朗读' in j
 print("INCREMENTAL_TTS_STATIC_GUARD=PASS")
+
+# Compile and exercise the actual pure Java composer validator on recorded paths.
+import subprocess, tempfile
+start=s.index("private static boolean inSameComposer(")
+end=s.index("\n    }",start)+len("\n    }")
+method=s[start:end]
+harness='''public class ComposerRegression {
+    static class SendCandidates {
+        int photoCount=1, editCount=1, sendCount=1;
+        String photoPath, editPath, sendPath;
+    }
+    '''+method+'''
+    static void test(String parent, String send, int count, boolean expected) {
+        SendCandidates c=new SendCandidates();
+        c.photoPath=parent+".0.0.0.0"; c.editPath=parent+".1.0.0";
+        c.sendPath=send; c.sendCount=count;
+        if(inSameComposer(c)!=expected) throw new AssertionError(send);
+    }
+    public static void main(String[] args) {
+        test("0.0.0.8","0.0.0.8.1.1.1",1,true);
+        test("0.0.0.8","0.0.0.8.1.1.2",1,true);
+        test("0.0.0.9","0.0.0.9.1.1.2",1,true);
+        test("0.0.0.8","0.0.0.9.1.1.2",1,false);
+        test("0.0.0.8","0.0.0.8.1.1.2.0",1,false);
+        test("0.0.0.8","0.0.0.8.1.1.2",2,false);
+    }
+}'''
+with tempfile.TemporaryDirectory() as d:
+    f=Path(d)/"ComposerRegression.java"; f.write_text(harness)
+    subprocess.run(["javac",str(f)],check=True)
+    subprocess.run(["java","-cp",d,"ComposerRegression"],check=True)
+assert '.putString("speech_status","WAITING_AUTO_SEND")' in j
+print("COMPOSER_RECORDED_PATH_REGRESSION=PASS")

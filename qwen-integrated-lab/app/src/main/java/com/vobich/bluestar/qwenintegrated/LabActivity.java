@@ -74,7 +74,7 @@ public class LabActivity extends Activity {
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
         mainRoot=root;
-        label(root,"蓝星千问拍照与增量自动朗读实验 0.1.2");
+        label(root,"蓝星千问拍照与增量自动朗读实验 0.1.4");
         label(root,"新实验：拍照确认后，自动传图、发送并在千问生成回答时尝试朗读新增句子。默认启用朗读，可手动停止；原来成功的拍照发送逻辑不变。");
         button(root,"拍照识别（自动传图并发送）",()->cameraPrompt());
         button(root,"打开系统无障碍设置（启用整合实验服务）",()->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
@@ -121,7 +121,7 @@ public class LabActivity extends Activity {
         answerCandidateView.setTextIsSelectable(true);
         // Restore native selectable log node and scroll geometry from the verified v0.1.7 UI.
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.2");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.4");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -334,6 +334,9 @@ public class LabActivity extends Activity {
             .remove("answer_candidate").remove("answer_trace")
             .remove("answer_change_count").remove("observe_until_wall")
             .putString("answer_observer_status","WAITING_AUTO_SEND")
+            .putString("speech_status","WAITING_AUTO_SEND")
+            .putInt("speech_chunks",0).putInt("speech_queued_chars",0)
+            .putInt("speech_rewrite_pauses",0).putLong("speech_first_start_ms",-1L)
             .putBoolean("click_pending",true)
             .putLong("click_expires_wall",System.currentTimeMillis()+20000L)
             .putString("click_status","PHOTO_SHARE_ARMED_WAITING_FOR_QWEN").commit();
@@ -865,7 +868,7 @@ public class LabActivity extends Activity {
         int max=Math.min(1800,TextToSpeech.getMaxSpeechInputLength());int n=0;
         for(int p=0;p<t.length();){int e=Math.min(t.length(),p+max);if(e<t.length()&&Character.isHighSurrogate(t.charAt(e-1)))e--;String chunk=t.substring(p,e);int code=tts.speak(chunk,n==0?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD,null,"qwen-"+trial+"-"+n);log("TTS_ENQUEUE chunk="+n+" chars="+chunk.length()+" code="+code);n++;p=e;}
     }
-    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Incremental_Speech_v012.txt");startActivityForResult(i,EXPORT);}
+    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Send_Recovery_v014.txt");startActivityForResult(i,EXPORT);}
     static String readText(InputStream in,int limit)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] a=new byte[8192];int n;while(b.size()<limit&&(n=in.read(a,0,Math.min(a.length,limit-b.size())))!=-1)b.write(a,0,n);return new String(b.toByteArray(),StandardCharsets.UTF_8);}
     @Override protected void onActivityResult(int req,int code,Intent data){
         super.onActivityResult(req,code,data);log("ACTIVITY_RESULT request="+req+" result="+code+" has_data="+(data!=null));
