@@ -18,4 +18,6 @@ for banned in ("setScreenReaderFocusable(", "IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE
         raise SystemExit("Accessibility-sensitive override requires separate review: " + banned)
 if ".ReaderCheckActivity" not in m or "Theme.Material.Light.NoActionBar" not in m or "BIND_ACCESSIBILITY_SERVICE" in m:
     raise SystemExit("Baseline app manifest changed")
+if m.count('android.intent.category.LAUNCHER') != 1:
+    raise SystemExit("Expected exactly one launcher entry")
 print("Static accessibility baseline guard passed; physical screen-reader validation remains mandatory.")
