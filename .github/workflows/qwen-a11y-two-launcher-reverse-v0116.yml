@@ -1,0 +1,101 @@
+name: BlueStar v0.1.16 v0.1.7 two-launcher reverse verification
+on:
+  push:
+    branches: [exp/qwen-a11y-two-launcher-reverse-v0116-20261201]
+    paths: ['qwen-bridge-lab/**', '.github/workflows/qwen-a11y-two-launcher-reverse-v0116.yml']
+  workflow_dispatch:
+concurrency:
+  group: qwen-v0116-two-launcher-reverse-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prove v0.1.7 original app source and manifest are unchanged
+        run: |
+          set -euo pipefail
+          test "$(git hash-object qwen-bridge-lab/app/src/main/java/com/vobich/bluestar/qwenbridge/LabActivity.java)" = 85e8b4645669bd35fc033337d2eb00e1c79771b9
+          test "$(git hash-object qwen-bridge-lab/app/src/main/java/com/vobich/bluestar/qwenbridge/ReaderCheckActivity.java)" = 6a38e78370c5bcd1a9c5d5526f216360f1c3afca
+          test "$(git hash-object qwen-bridge-lab/app/src/main/AndroidManifest.xml)" = 9ca5d5cb197ee396b7aa350162003855cabc4d7e
+          test "$(git hash-object qwen-bridge-lab/check_accessibility_baseline.py)" = b26f91672268ded2a0286c60f9e0a9982bfaa92f
+          git diff --exit-code 398af8fd37d93f53a469b4f57cecb5fcb1acd30e -- qwen-bridge-lab/app/src/main qwen-bridge-lab/check_accessibility_baseline.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+      - name: Check accessibility baseline before build
+        run: python3 qwen-bridge-lab/check_accessibility_baseline.py
+      - name: Build independent experimental APK
+        run: |
+          set -euxo pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+          for attempt in 1 2 3; do
+            if gradle -p qwen-bridge-lab :app:assembleDebug --no-daemon --max-workers=2; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 15
+          done
+      - name: Sign with repository fixed certificate (never publish random debug signatures)
+        env:
+          KANZI_KEYSTORE_BASE64: ${{ secrets.KANZI_KEYSTORE_BASE64 }}
+          KANZI_KEYSTORE_PASSWORD: ${{ secrets.KANZI_KEYSTORE_PASSWORD }}
+          KANZI_KEY_ALIAS: ${{ secrets.KANZI_KEY_ALIAS }}
+          KANZI_KEY_PASSWORD: ${{ secrets.KANZI_KEY_PASSWORD || secrets.KANZIKEYPASSWORD || secrets.KANZI_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KANZI_KEYSTORE_BASE64"
+          test -n "$KANZI_KEYSTORE_PASSWORD"
+          test -n "$KANZI_KEY_ALIAS"
+          KS="$RUNNER_TEMP/qwen-bridge-signing.jks"
+          trap 'rm -f "$KS"' EXIT
+          printf '%s' "$KANZI_KEYSTORE_BASE64" | base64 --decode > "$KS"
+          APK=qwen-bridge-lab/app/build/outputs/apk/debug/app-debug.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KANZI_KEY_ALIAS" --ks-pass env:KANZI_KEYSTORE_PASSWORD --key-pass env:KANZI_KEY_PASSWORD --out "$APK.fixed" "$APK"
+          mv "$APK.fixed" "$APK"
+          "$BT/apksigner" verify --print-certs "$APK" | tee certificate-check.txt
+          grep -qi 'certificate SHA-256 digest: bb39562d03f819bcad66902404ed7a5839d6ea781d21f0294fc174ad375e8422' certificate-check.txt
+      - name: Verify fixed signature and package
+        run: |
+          set -euo pipefail
+          APK=qwen-bridge-lab/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.qwenbridge' versionCode='17' versionName='0.1.16-v017-reverse'" badging.txt
+          mkdir -p release
+          cp "$APK" release/BlueStar_Qwen_Bridge_0.1.16_V017Reverse.apk
+          cp badging.txt certificate-check.txt qwen-bridge-lab/README.md release/
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+          cat > release/REBUILD_NOTES.md <<'EOF'
+          # BlueStar v0.1.16 — restore working v0.1.14 two-launcher configuration
+          This is a reverse-verification experiment after v0.1.14 (two launcher icons, screen reading worked) and v0.1.15 (one launcher icon, reading failed).
+          **Application Java source and AndroidManifest.xml are byte-for-byte identical to successful v0.1.14** and original v0.1.7. Only Gradle versionCode/versionName changed to 17/0.1.16-v017-reverse for in-place installation, with the same application ID and fixed signing certificate. The original two desktop MAIN/LAUNCHER entries remain; this is temporary and intentionally not the product's final icon design.
+          Please install normally **without uninstalling or clearing app data**, then press the phone installer dialog's **Open / 打开** button, just as with v0.1.14. Test system screen-reading on the opened page. Record whether it is the BlueStar main interface or the native screen-reader control. If helpful, separately test both launcher icons afterward.
+          The in-app title/session still says 0.1.7 on purpose; Settings reports 0.1.16-v017-reverse.
+          Read-screen working in this experiment would strengthen, but not fully prove, an Android Manifest / launcher interaction. Do not use OCR as the acceptance criterion.
+          BlueStar Guide 1.0.98, v0.1.14 verified baseline, original Qwen bridge and frozen OpenOCR remain untouched.
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluestar-qwen-v0116-two-launcher-reverse
+          path: release/
+      - name: Publish only after verified APK build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create bluestar-qwen-v0116-two-launcher-reverse-20261201 release/* --target "$GITHUB_SHA" --title "蓝星千问通信实验室 0.1.16 双入口反向验证" --notes-file release/REBUILD_NOTES.md --prerelease
