@@ -4,6 +4,9 @@ on:
     branches: [exp/got-ocr-mobile-20261201]
     paths: ['got-ocr-lab/**', '.github/workflows/got-ocr-mobile.yml']
   workflow_dispatch:
+concurrency:
+  group: got-ocr-mobile-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -52,7 +55,13 @@ jobs:
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
           test -x "$SDKMANAGER"
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
-          gradle -p got-ocr-lab :app:assembleDebug --no-daemon
+          for attempt in 1 2 3; do
+            if gradle -p got-ocr-lab :app:assembleDebug --no-daemon --max-workers=2 --refresh-dependencies; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 15
+          done
       - name: Sign with repository fixed certificate (never publish random debug signatures)
         env:
           KANZI_KEYSTORE_BASE64: ${{ secrets.KANZI_KEYSTORE_BASE64 }}
