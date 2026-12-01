@@ -3,11 +3,14 @@
     <queries>
         <package android:name="com.vivo.visionaid"/>
         <package android:name="com.vivo.visionaid.builtin"/>
+        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE"/></intent>
     </queries>
     <application android:label="蓝星 vivo 视觉实验" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:supportsRtl="true">
         <activity android:name=".ProbeActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
-        <activity android:name=".OcrActivity" android:process=":ocr" android:exported="false"/>
+        <activity android:name=".OcrActivity" android:process=":ocr" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
+        <provider android:name=".CaptureProvider" android:authorities="com.vobich.bluestar.vivovisionprobe.capture" android:exported="false" android:grantUriPermissions="true" android:process=":ocr"/>
     </application>
 </manifest>

@@ -1,0 +1,80 @@
+name: BlueStar Vivo Vision OCR Probe 0.0.2
+on:
+  push:
+    branches: [exp/vivo-vision-ocr-v002-20261202]
+    paths: ['vivo-bluelm-probe/**', '.github/workflows/vivo-vision-ocr-v002.yml']
+  workflow_dispatch:
+concurrency:
+  group: vivo-bluelm-probe-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+      - name: Static privacy and accessibility checks
+        run: python3 vivo-bluelm-probe/check_probe.py
+      - name: Install Android SDK and build
+        run: |
+          set -euxo pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+          gradle -p vivo-bluelm-probe :app:assembleDebug --no-daemon --max-workers=2
+      - name: Sign with existing repository fixed certificate
+        env:
+          KANZI_KEYSTORE_BASE64: ${{ secrets.KANZI_KEYSTORE_BASE64 }}
+          KANZI_KEYSTORE_PASSWORD: ${{ secrets.KANZI_KEYSTORE_PASSWORD }}
+          KANZI_KEY_ALIAS: ${{ secrets.KANZI_KEY_ALIAS }}
+          KANZI_KEY_PASSWORD: ${{ secrets.KANZI_KEY_PASSWORD || secrets.KANZIKEYPASSWORD || secrets.KANZI_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KANZI_KEYSTORE_BASE64"
+          test -n "$KANZI_KEYSTORE_PASSWORD"
+          test -n "$KANZI_KEY_ALIAS"
+          KS="$RUNNER_TEMP/vivo-bluelm-probe.jks"
+          trap 'rm -f "$KS"' EXIT
+          printf '%s' "$KANZI_KEYSTORE_BASE64" | base64 --decode > "$KS"
+          APK=vivo-bluelm-probe/app/build/outputs/apk/debug/app-debug.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KANZI_KEY_ALIAS" --ks-pass env:KANZI_KEYSTORE_PASSWORD --key-pass env:KANZI_KEY_PASSWORD --out "$APK.fixed" "$APK"
+          mv "$APK.fixed" "$APK"
+          "$BT/apksigner" verify --print-certs "$APK" | tee certificate-check.txt
+          grep -qi 'certificate SHA-256 digest: bb39562d03f819bcad66902404ed7a5839d6ea781d21f0294fc174ad375e8422' certificate-check.txt
+      - name: Verify package, signing and release assets
+        run: |
+          set -euo pipefail
+          APK=vivo-bluelm-probe/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.vivovisionprobe' versionCode='2' versionName='0.0.2'" badging.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml | tee manifest-inspection.txt
+          grep -F 'ProbeActivity' manifest-inspection.txt
+          mkdir -p release
+          cp "$APK" release/BlueStar_Vivo_Vision_Probe_0.0.2.apk
+          cp badging.txt certificate-check.txt manifest-inspection.txt vivo-bluelm-probe/README.md release/
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluestar-vivo-vision-ocr-v002
+          path: release/
+      - name: Publish only after verified APK build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create bluestar-vivo-vision-ocr-v002-20261202 release/* --target "$GITHUB_SHA" --title "蓝星 vivo 视觉实验 v0.0.2" --notes-file release/README.md --prerelease
