@@ -1,0 +1,83 @@
+name: BlueStar Qwen v0.1.12 accessibility control experiment
+on:
+  push:
+    branches: [exp/qwen-a11y-control-v0112-20261201]
+    paths: ['qwen-bridge-lab/**', '.github/workflows/qwen-a11y-control-v0112.yml']
+  workflow_dispatch:
+concurrency:
+  group: qwen-a11y-control-v0112-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+      - name: Check accessibility baseline before build
+        run: python3 qwen-bridge-lab/check_accessibility_baseline.py
+      - name: Build independent experimental APK
+        run: |
+          set -euxo pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+          for attempt in 1 2 3; do
+            if gradle -p qwen-bridge-lab :app:assembleDebug --no-daemon --max-workers=2; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 15
+          done
+      - name: Sign with repository fixed certificate (never publish random debug signatures)
+        env:
+          KANZI_KEYSTORE_BASE64: ${{ secrets.KANZI_KEYSTORE_BASE64 }}
+          KANZI_KEYSTORE_PASSWORD: ${{ secrets.KANZI_KEYSTORE_PASSWORD }}
+          KANZI_KEY_ALIAS: ${{ secrets.KANZI_KEY_ALIAS }}
+          KANZI_KEY_PASSWORD: ${{ secrets.KANZI_KEY_PASSWORD || secrets.KANZIKEYPASSWORD || secrets.KANZI_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KANZI_KEYSTORE_BASE64"
+          test -n "$KANZI_KEYSTORE_PASSWORD"
+          test -n "$KANZI_KEY_ALIAS"
+          KS="$RUNNER_TEMP/qwen-bridge-signing.jks"
+          trap 'rm -f "$KS"' EXIT
+          printf '%s' "$KANZI_KEYSTORE_BASE64" | base64 --decode > "$KS"
+          APK=qwen-bridge-lab/app/build/outputs/apk/debug/app-debug.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KANZI_KEY_ALIAS" --ks-pass env:KANZI_KEYSTORE_PASSWORD --key-pass env:KANZI_KEY_PASSWORD --out "$APK.fixed" "$APK"
+          mv "$APK.fixed" "$APK"
+          "$BT/apksigner" verify --print-certs "$APK" | tee certificate-check.txt
+          grep -qi 'certificate SHA-256 digest: bb39562d03f819bcad66902404ed7a5839d6ea781d21f0294fc174ad375e8422' certificate-check.txt
+      - name: Verify fixed signature and package
+        run: |
+          set -euo pipefail
+          APK=qwen-bridge-lab/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.qwenbridge' versionCode='13' versionName='0.1.12'" badging.txt
+          mkdir -p release
+          cp "$APK" release/BlueStar_Qwen_Bridge_0.1.12.apk
+          cp badging.txt certificate-check.txt qwen-bridge-lab/README.md release/
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluestar-qwen-bridge-v0112-a11y-control
+          path: release/
+      - name: Publish only after verified APK build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create bluestar-qwen-bridge-v0112-a11y-control-20261201 release/* --target "$GITHUB_SHA" --title "蓝星千问通信实验室 0.1.12 无障碍对照" --notes-file release/README.md --prerelease

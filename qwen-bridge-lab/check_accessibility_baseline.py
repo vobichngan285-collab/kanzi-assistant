@@ -9,6 +9,7 @@ checks = [
     "Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener",
     "shareWeb=new WebView(this);",
     "logOwnAccessibility(",
+    "读屏对照（实验）",
     "root.addView(shareLink);",
     "root.addView(target);",
     "root.addView(prompt);",
@@ -25,3 +26,8 @@ if ".ReaderCheckActivity" not in m or "Theme.Material.Light.NoActionBar" not in 
 if m.count('android.intent.category.LAUNCHER') != 1:
     raise SystemExit("Expected exactly one launcher entry")
 print("Static accessibility baseline guard passed; physical screen-reader validation remains mandatory.")
+
+if '<activity android:name=".ReaderCheckActivity" android:exported="false"' not in m:
+    raise SystemExit("Control activity must stay internal and non-exported")
+if "ACTION_SEND_MULTIPLE" not in s or "WEB_EXTRACTED" not in s or "void speak(String t)" not in s:
+    raise SystemExit("Qwen bridge or TTS baseline was changed")
