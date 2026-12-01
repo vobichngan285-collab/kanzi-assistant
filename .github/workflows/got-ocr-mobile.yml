@@ -17,7 +17,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Restore compiled native GOT decoder
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            got-ocr-lab/app/src/main/jniLibs/arm64-v8a/libgot_worker.so
+            native-elf.txt
+            native-deps.txt
+          key: got-native-v1-${{ runner.os }}-91a955c-${{ hashFiles('got-ocr-lab/runner.cpp', 'got-ocr-lab/patch_upstream.py') }}
       - uses: actions/checkout@v4
+        if: steps.native-cache.outputs.cache-hit != 'true'
         with:
           repository: MosRat/got.cpp
           ref: 91a955c0ab828e9fb9410a5c7dd31b1a0e5bf174
@@ -25,6 +35,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - name: Instrument and cross compile ARM64 CPU decoder
+        if: steps.native-cache.outputs.cache-hit != 'true'
         run: |
           set -euxo pipefail
           git -C upstream-got submodule status --recursive
@@ -42,6 +53,21 @@ jobs:
           readelf -d "$EXE" | tee native-deps.txt
           ! grep -E 'NEEDED.*(libc\+\+_shared|libomp|libllama|libggml)' native-deps.txt
           cp "$EXE" got-ocr-lab/app/src/main/jniLibs/arm64-v8a/libgot_worker.so
+      - name: Save compiled native decoder before Android build
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            got-ocr-lab/app/src/main/jniLibs/arm64-v8a/libgot_worker.so
+            native-elf.txt
+            native-deps.txt
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Verify native decoder available
+        run: |
+          set -euo pipefail
+          test -s got-ocr-lab/app/src/main/jniLibs/arm64-v8a/libgot_worker.so
+          readelf -h got-ocr-lab/app/src/main/jniLibs/arm64-v8a/libgot_worker.so | grep -q AArch64
+          test -s native-deps.txt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -49,6 +75,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+          cache-read-only: false
       - name: Build independent experimental APK
         run: |
           set -euxo pipefail
@@ -56,7 +83,7 @@ jobs:
           test -x "$SDKMANAGER"
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
           for attempt in 1 2 3; do
-            if gradle -p got-ocr-lab :app:assembleDebug --no-daemon --max-workers=2 --refresh-dependencies; then
+            if gradle -p got-ocr-lab :app:assembleDebug --no-daemon --max-workers=2; then
               break
             fi
             if [ "$attempt" = 3 ]; then exit 1; fi
