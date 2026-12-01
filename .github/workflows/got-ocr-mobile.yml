@@ -1,0 +1,72 @@
+name: BlueStar GOT OCR CPU baseline
+on:
+  push:
+    branches: [exp/got-ocr-mobile-20261201]
+    paths: ['got-ocr-lab/**', '.github/workflows/got-ocr-mobile.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: MosRat/got.cpp
+          ref: 91a955c0ab828e9fb9410a5c7dd31b1a0e5bf174
+          path: upstream-got
+          submodules: recursive
+          persist-credentials: false
+      - name: Instrument and cross compile ARM64 CPU decoder
+        run: |
+          set -euxo pipefail
+          git -C upstream-got submodule status --recursive
+          python got-ocr-lab/patch_upstream.py upstream-got
+          cp got-ocr-lab/runner.cpp upstream-got/cpp/
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          test -f "$NDK/build/cmake/android.toolchain.cmake"
+          cmake -S upstream-got/cpp -B got-build -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DGGML_VULKAN=OFF -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build got-build --target got_worker -j 2
+          EXE=$(find got-build -type f -name got_worker -print -quit)
+          test -s "$EXE"
+          mkdir -p got-ocr-lab/app/src/main/jniLibs/arm64-v8a
+          readelf -h "$EXE" | tee native-elf.txt
+          grep -q AArch64 native-elf.txt
+          readelf -d "$EXE" | tee native-deps.txt
+          ! grep -E 'NEEDED.*(libc\+\+_shared|libomp|libllama|libggml)' native-deps.txt
+          cp "$EXE" got-ocr-lab/app/src/main/jniLibs/arm64-v8a/libgot_worker.so
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Build independent debug-signed experimental APK
+        run: |
+          set -euxo pipefail
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          gradle -p got-ocr-lab :app:assembleDebug --no-daemon
+          APK=got-ocr-lab/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.gotlab' versionCode='1' versionName='0.1.0'" badging.txt
+          unzip -l "$APK" | grep 'lib/arm64-v8a/libgot_worker.so'
+          mkdir -p release
+          cp "$APK" release/BlueStar_GOT_Lab_0.1.0.apk
+          cp native-elf.txt native-deps.txt badging.txt got-ocr-lab/README.md release/
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluestar-got-lab-v010
+          path: release/
+      - name: Publish only after verified APK build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create bluestar-got-lab-v010-20261201 release/* --target "$GITHUB_SHA" --title "蓝星 GOT-OCR 实验室 0.1.0" --notes-file release/README.md --prerelease
