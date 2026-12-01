@@ -74,7 +74,7 @@ public class LabActivity extends Activity {
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
         mainRoot=root;
-        label(root,"蓝星千问拍照与增量自动朗读实验 0.1.7");
+        label(root,"蓝星千问拍照与增量自动朗读实验 0.1.8");
         label(root,"新实验：拍照确认后，自动传图、发送并在千问生成回答时尝试朗读新增句子。默认启用朗读，可手动停止；原来成功的拍照发送逻辑不变。");
         button(root,"开启快捷拍照悬浮按钮",()->enableQuickCamera());
         button(root,"关闭快捷拍照",()->{stopService(new Intent(this,QuickCameraService.class));log("QUICK_CAMERA_STOP_REQUESTED");});
@@ -123,7 +123,7 @@ public class LabActivity extends Activity {
         answerCandidateView.setTextIsSelectable(true);
         // Restore native selectable log node and scroll geometry from the verified v0.1.7 UI.
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.7");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.8");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -253,7 +253,7 @@ public class LabActivity extends Activity {
                         if(!authorizeCapturedPhotoSend())throw new IllegalStateException("自动发送服务未准备好");
                         trial++;sentAt=SystemClock.elapsedRealtime();receivedAt=0;
                         log("PROMPT_IMAGE_SEND width="+ow+" height="+oh+" photo_width="+w+" photo_height="+h+" header="+head+" bytes="+generated.length()+" prep_ms="+(sentAt-start)+" extra_text=false clipboard_write=false");
-                        startActivity(i);log("PROMPT_IMAGE_LAUNCHED auto_send_armed=true");
+                        startActivity(i);log("PROMPT_IMAGE_LAUNCHED auto_send_armed=true");QwenAutoSendService.onPhotoShareLaunched(this);
                     }catch(Exception e){disarmCapturedPhoto("PHOTO_HANDOFF_FAILED");log("PROMPT_IMAGE_LAUNCH_ERROR "+e.getClass().getSimpleName());Toast.makeText(this,"图片发送失败",Toast.LENGTH_LONG).show();}
                 });
             }catch(Exception|OutOfMemoryError e){
@@ -324,6 +324,7 @@ public class LabActivity extends Activity {
         }
     }
     private void logQuickCamera(){
+        log("A11Y_SETTING_ENABLED="+sendServiceEnabled());
         log("QUICK_CAMERA camera="+sendPrefs().getString("quick_camera_status","NOT_STARTED")
             +" overlay="+sendPrefs().getString("quick_status","NOT_STARTED"));
     }
@@ -902,7 +903,7 @@ public class LabActivity extends Activity {
         int max=Math.min(1800,TextToSpeech.getMaxSpeechInputLength());int n=0;
         for(int p=0;p<t.length();){int e=Math.min(t.length(),p+max);if(e<t.length()&&Character.isHighSurrogate(t.charAt(e-1)))e--;String chunk=t.substring(p,e);int code=tts.speak(chunk,n==0?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD,null,"qwen-"+trial+"-"+n);log("TTS_ENQUEUE chunk="+n+" chars="+chunk.length()+" code="+code);n++;p=e;}
     }
-    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Quick_Foreground_v017.txt");startActivityForResult(i,EXPORT);}
+    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Small_Window_v018.txt");startActivityForResult(i,EXPORT);}
     static String readText(InputStream in,int limit)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] a=new byte[8192];int n;while(b.size()<limit&&(n=in.read(a,0,Math.min(a.length,limit-b.size())))!=-1)b.write(a,0,n);return new String(b.toByteArray(),StandardCharsets.UTF_8);}
     @Override protected void onActivityResult(int req,int code,Intent data){
         super.onActivityResult(req,code,data);log("ACTIVITY_RESULT request="+req+" result="+code+" has_data="+(data!=null));

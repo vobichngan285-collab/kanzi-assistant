@@ -23,13 +23,15 @@ public final class QwenAutoSendService extends AccessibilityService {
     private final Handler answerHandler=new Handler(Looper.getMainLooper());
     private IncrementalSpeechController incrementalSpeech;
     private long lastSample;
+    private final QwenWindowLocator windowLocator=new QwenWindowLocator();
+    private AccessibilityNodeInfo locateQwenWindow(){return windowLocator.locate(this);}
     private final Runnable answerPoll=new Runnable(){
         @Override public void run(){
             SharedPreferences prefs=getSharedPreferences("probe",MODE_PRIVATE);
             if(System.currentTimeMillis()>prefs.getLong("observe_until_wall",0L))return;
             AccessibilityNodeInfo window=null;
             try{
-                window=getRootInActiveWindow();
+                window=locateQwenWindow();
                 if(!prefs.getBoolean("voice_enabled",true) && incrementalSpeech!=null)incrementalSpeech.stop();
                 if(window!=null && window.getPackageName()!=null && TARGET.contentEquals(window.getPackageName())){
                     String candidate=QwenAnswerObserver.sample(window,prefs);
@@ -41,6 +43,58 @@ public final class QwenAutoSendService extends AccessibilityService {
         }
     };
 
+    // Bounded polling for user-authorized photo shares: inactive mini-windows
+    // may not generate accessibility events. Never grant a new permit or retry a click.
+    private long polledPermit;
+    private String previousComposer="";
+    private final Runnable sendWindowPoll=new Runnable(){
+        @Override public void run(){
+            if(quickInstance!=QwenAutoSendService.this)return;
+            SharedPreferences p=getSharedPreferences("probe",MODE_PRIVATE);
+            long permit=p.getLong("click_expires_wall",0L);
+            if(permit!=polledPermit)return;
+            if(!p.getBoolean("click_pending",false)){
+                QuickTrace.add(QwenAutoSendService.this,"WINDOW_SEND_END "+p.getString("click_status","UNKNOWN"));return;
+            }
+            long now=System.currentTimeMillis();
+            if(permit<=now||permit-now>CLICK_TTL_MS){
+                p.edit().putBoolean("click_pending",false).putString("click_status","EXPIRED_WINDOW_NO_CLICK").commit();
+                QuickTrace.add(QwenAutoSendService.this,"WINDOW_SEND_EXPIRED_NO_CLICK");return;
+            }
+            AccessibilityNodeInfo root=null;
+            try{
+                root=locateQwenWindow();
+                if(root!=null){
+                    logWindowComposer(root);
+                    maybeClickOnce(p,root);
+                }
+            }catch(Exception e){QuickTrace.add(QwenAutoSendService.this,"WINDOW_SEND_ERROR_"+e.getClass().getSimpleName());}
+            finally{if(root!=null)root.recycle();}
+            if(p.getBoolean("click_pending",false))answerHandler.postDelayed(this,500L);
+            else QuickTrace.add(QwenAutoSendService.this,"WINDOW_SEND_END "+p.getString("click_status","UNKNOWN"));
+        }
+    };
+    private void logWindowComposer(AccessibilityNodeInfo root){
+        SendCandidates c=new SendCandidates();
+        try{
+            findSafeSend(root,"0",c,0);
+            Rect b=new Rect();if(c.send!=null)c.send.getBoundsInScreen(b);
+            String state="photo="+c.photoCount+" edit="+c.editCount+" send="+c.sendCount
+                +" same="+inSameComposer(c)+" errors="+c.errors+" nodes="+c.visited
+                +" send_size="+b.width()+"x"+b.height()+" photoPath="+c.photoPath
+                +" editPath="+c.editPath+" sendPath="+c.sendPath;
+            if(!state.equals(previousComposer)){previousComposer=state;QuickTrace.add(this,"WINDOW_COMPOSER "+state);}
+        }finally{if(c.send!=null)c.send.recycle();}
+    }
+    static void onPhotoShareLaunched(android.content.Context context){
+        QwenAutoSendService s=quickInstance;
+        if(s==null){QuickTrace.add(context,"A11Y_SHARE_SERVICE_MISSING");return;}
+        s.answerHandler.removeCallbacks(s.sendWindowPoll);
+        s.polledPermit=s.getSharedPreferences("probe",MODE_PRIVATE).getLong("click_expires_wall",0L);
+        s.previousComposer="";
+        QuickTrace.add(s,"WINDOW_SEND_POLL_START");
+        s.answerHandler.postDelayed(s.sendWindowPoll,500L);
+    }
     private static QwenAutoSendService quickInstance;
     private android.widget.Button quickButton;
     private boolean quickBusy;
@@ -50,7 +104,7 @@ public final class QwenAutoSendService extends AccessibilityService {
         if(s!=null)s.answerHandler.post(()->s.updateQuickOverlay());
     }
     @Override protected void onServiceConnected(){
-        super.onServiceConnected();quickInstance=this;updateQuickOverlay();
+        super.onServiceConnected();quickInstance=this;QuickTrace.add(this,"A11Y_SERVICE_CONNECTED");updateQuickOverlay();
     }
     private void updateQuickOverlay(){
         if(quickInstance!=this)return;
@@ -85,7 +139,7 @@ public final class QwenAutoSendService extends AccessibilityService {
     private boolean quickQwenReady(boolean checkDraft){
         android.app.KeyguardManager km=getSystemService(android.app.KeyguardManager.class);
         if(km!=null&&km.isKeyguardLocked())return false;
-        AccessibilityNodeInfo root=getRootInActiveWindow();
+        AccessibilityNodeInfo root=locateQwenWindow();
         if(root==null)return false;
         try{
             if(root.getPackageName()==null||!TARGET.contentEquals(root.getPackageName()))return false;
@@ -243,6 +297,7 @@ public final class QwenAutoSendService extends AccessibilityService {
             quickStatus("HANDOFF_ACTIVITY_SHARE_ARMED");
             activity.startActivity(i);
             quickStatus("HANDOFF_ACTIVITY_SHARE_REQUESTED");
+            onPhotoShareLaunched(activity);
             // Read-only monitor; do not alter the validated semantic click or retry it.
             monitorQuickSend(permit,"",0);
         }catch(Exception e){
@@ -257,7 +312,7 @@ public final class QwenAutoSendService extends AccessibilityService {
             if(p.getLong("click_expires_wall",0L)!=permit){quickDone("HANDOFF_SUPERSEDED",false);return;}
             String status=p.getString("click_status","UNKNOWN");
             String rootPkg="none";String composer="";
-            AccessibilityNodeInfo root=getRootInActiveWindow();
+            AccessibilityNodeInfo root=locateQwenWindow();
             if(root!=null)try{
                 CharSequence pkg=root.getPackageName();
                 rootPkg=pkg==null?"none":TARGET.contentEquals(pkg)?"QWEN":getPackageName().contentEquals(pkg)?"BLUESTAR":"OTHER";
@@ -443,15 +498,16 @@ public final class QwenAutoSendService extends AccessibilityService {
         int mode = prefs.getInt("mode", 0);
         AccessibilityNodeInfo root = null;
         try {
-            root = getRootInActiveWindow();
+            root = locateQwenWindow();
             if (root == null || root.getPackageName() == null
                     || !TARGET.contentEquals(root.getPackageName())) return;
+            if(prefs.getBoolean("click_pending",false))logWindowComposer(root);
             maybeClickOnce(prefs, root);
             if (!prefs.getBoolean("armed", false) || !shouldSample) return;
             Finding f = new Finding();
             traverse(root, f, 0, "0");
             StringBuilder out = new StringBuilder();
-            out.append("version=integrated-0.1.7\n");
+            out.append("version=integrated-0.1.8\n");
             out.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
             out.append("mode=").append(mode == 1 ? "SEND_COMPOSER" : mode == 2 ? "ANSWER_SCREEN" : "GENERAL").append('\n');
             out.append("sample=").append(++serial).append('\n');
@@ -553,10 +609,19 @@ public final class QwenAutoSendService extends AccessibilityService {
     }
 
     @Override public void onInterrupt() {
+        QuickTrace.add(this,"A11Y_SERVICE_INTERRUPT");
+        answerHandler.removeCallbacks(sendWindowPoll);
         answerHandler.removeCallbacks(answerPoll);
         if(incrementalSpeech!=null)incrementalSpeech.stop();
     }
+    @Override public boolean onUnbind(android.content.Intent intent){
+        QuickTrace.add(this,"A11Y_SERVICE_UNBOUND");
+        answerHandler.removeCallbacks(sendWindowPoll);
+        return super.onUnbind(intent);
+    }
     @Override public void onDestroy(){
+        QuickTrace.add(this,"A11Y_SERVICE_DESTROYED");
+        answerHandler.removeCallbacks(sendWindowPoll);
         if(quickInstance==this){clearQuickTicket(true);quickInstance=null;removeQuickOverlay();stopService(new android.content.Intent(this,QuickCameraService.class));}
         quickWorker.shutdownNow();
         answerHandler.removeCallbacks(answerPoll);

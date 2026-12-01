@@ -6,7 +6,7 @@ s=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenAutoSendService.j
 m=(b/"app/src/main/AndroidManifest.xml").read_text()
 x=(b/"app/src/main/res/xml/probe_accessibility.xml").read_text()
 g=(b/"app/build.gradle").read_text()
-assert "versionName '0.1.7'" in g and "versionCode 8" in g
+assert "versionName '0.1.8'" in g and "versionCode 9" in g
 assert "com.vobich.bluestar.qwenintegrated" in g
 assert m.count("android.intent.category.LAUNCHER")==1
 assert "QwenAutoSendService" in m and "BIND_ACCESSIBILITY_SERVICE" in m
@@ -89,7 +89,7 @@ folder="qwen-integrated-lab/app/src/main/java/com/vobich/bluestar/qwenintegrated
 def old(name):return subprocess.check_output(["git","show",base+":"+folder+name],text=True)
 def section(t,a,b):return t[t.index(a):t.index(b,t.index(a))]
 assert section(s,"private static boolean inSameComposer(","@Override public void onAccessibilityEvent") == section(old("QwenAutoSendService.java"),"private static boolean inSameComposer(","@Override public void onAccessibilityEvent")
-assert section(j,"void sharePromptImage(){","String pkg()") == section(old("LabActivity.java"),"void sharePromptImage(){","String pkg()")
+assert section(j,"void sharePromptImage(){","String pkg()").replace("QwenAutoSendService.onPhotoShareLaunched(this);","") == section(old("LabActivity.java"),"void sharePromptImage(){","String pkg()")
 assert quick.replace('        QuickTrace.add(this,"CAMERA "+value);\n','')==old("QuickCameraService.java")
 for n in ["QwenAnswerObserver.java","IncrementalSpeechController.java","QuickPromptImage.java"]:
     assert (b/"app/src/main/java/com/vobich/bluestar/qwenintegrated"/n).read_text()==old(n),n
@@ -102,3 +102,13 @@ assert 'ticketValid(activity,token)' in s and 'QwenAutoSendService.onQuickLabFoc
 assert 'new android.content.Intent(this,QuickHandoffActivity.class)' not in s
 assert 'LEGACY_HANDOFF_DISABLED' in bridge
 print("FOREGROUND_FIRST_EXISTING_ACTIVITY_GUARD=PASS")
+
+locator=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenWindowLocator.java").read_text()
+assert 'flagRetrieveInteractiveWindows' in x and 'typeWindowsChanged' in x
+assert 'service.getWindows()' in locator and 'qwen==1&&visible==1&&errors==0' in locator
+assert 'getRootInActiveWindow()' not in s and 'window=locateQwenWindow()' in s
+assert 'maybeClickOnce(p,root)' in s and 'permit!=polledPermit' in s and 'EXPIRED_WINDOW_NO_CLICK' in s
+assert 'WINDOW_COMPOSER' in s and 'send_size=' in s and 'A11Y_SERVICE_DESTROYED' in s
+assert s.count('onPhotoShareLaunched(activity);')==1 and j.count('QwenAutoSendService.onPhotoShareLaunched(this);')==1
+assert 'width() > 20 && sendBounds.height() > 20' in s
+print("VISIBLE_MULTIWINDOW_SINGLE_PERMIT_GUARD=PASS")
