@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <queries>
+  <package android:name="com.aliyun.tongyi"/>
+  <intent><action android:name="android.intent.action.SEND"/><data android:mimeType="image/*"/></intent>
+  <intent><action android:name="android.media.action.IMAGE_CAPTURE"/></intent>
+  <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+ </queries>
+ <application android:label="蓝星重做版" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light">
+  <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+   <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
+  </activity>
+  <provider android:name="androidx.core.content.FileProvider" android:authorities="com.vobich.bluestar.freshreader.files" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths"/></provider>
+ </application>
+</manifest>
