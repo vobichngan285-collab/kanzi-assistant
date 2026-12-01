@@ -55,7 +55,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(18), dp(18), dp(18), dp(22));
         scroll.addView(root);
         setContentView(scroll);
-        label(root, "蓝星千问客户端无障碍只读实验 0.1.0", 20);
+        label(root, "蓝星千问客户端无障碍只读实验 0.1.1", 20);
         label(root, "保益悦听继续负责读屏。本实验包不接管触摸探索、不自动点击、不朗读、不记录或导出聊天正文。\n先在系统无障碍设置中手动启用“蓝星千问诊断（只读）”，然后按“开始观察”并打开千问。返回本页查看计数。", 16);
         button(root, "打开系统无障碍设置", () -> {
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
@@ -78,12 +78,18 @@ public final class MainActivity extends Activity {
                 catch (Exception e) { Toast.makeText(this, "打开千问失败", Toast.LENGTH_LONG).show(); }
             }
         });
+        button(root, "观察发送界面（先点此按钮）", () -> {
+            preferences.edit().putInt("mode", 1).apply(); refresh();
+        });
+        button(root, "观察回答界面（先点此按钮）", () -> {
+            preferences.edit().putInt("mode", 2).apply(); refresh();
+        });
         button(root, "刷新只读结果", this::refresh);
         button(root, "导出脱敏诊断文本", () -> {
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.setType("text/plain");
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.putExtra(Intent.EXTRA_TITLE, "BlueStar_Qwen_A11y_ReadOnly.txt");
+            intent.putExtra(Intent.EXTRA_TITLE, "BlueStar_Qwen_A11y_Structure_v011.txt");
             startActivityForResult(intent, SAVE_REPORT);
         });
         report = label(root, "", 17);
@@ -111,7 +117,9 @@ public final class MainActivity extends Activity {
             + "\n只读观察：" + (armed ? "已开始" : "未开始")
             + "\n监测对象：" + TARGET
             + "\n最新快照：\n" + preferences.getString("snapshot", "尚无千问界面记录。请启用诊断、开始观察、打开千问，再返回刷新。")
-            + "\n\n说明：发送候选和可读文本节点是结构性线索，不代表已实现自动发送或取得答案。";
+            + "\n发送页快照：\n" + preferences.getString("send_snapshot", "尚未采集")
+            + "\n回答页快照：\n" + preferences.getString("answer_snapshot", "尚未采集")
+            + "\n\n说明：仅采集节点位置、类型、长度和控件标识，不保存正文。";
         report.setText(status);
     }
 
@@ -123,11 +131,11 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != SAVE_REPORT || resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        String output = "BlueStar Qwen read-only accessibility probe 0.1.0\n"
+        String output = "BlueStar Qwen read-only accessibility probe 0.1.1\n"
             + "target=" + TARGET
             + "\nservice_enabled=" + enabled()
             + "\narmed=" + preferences.getBoolean("armed", false)
-            + "\n" + preferences.getString("snapshot", "no_snapshot")
+            + "\nSEND_SCREEN:\n" + preferences.getString("send_snapshot", "not_captured") + "\nANSWER_SCREEN:\n" + preferences.getString("answer_snapshot", "not_captured") + "\nLATEST:\n" + preferences.getString("snapshot", "no_snapshot")
             + "\nNO_CHAT_TEXT_SAVED_OR_EXPORTED\n";
         try (OutputStream stream = getContentResolver().openOutputStream(data.getData())) {
             if (stream == null) throw new IllegalStateException("no_stream");

@@ -32,6 +32,6 @@ assert not any(key in java for key in [
 assert 'getRootInActiveWindow()' in java
 assert 'armed' in java
 assert "com.vobich.bluestar.qwenprobe" in gradle
-assert "versionName '0.1.0'" in gradle
+assert "versionName '0.1.1'" in gradle
 assert 'com.vobich.bluestar.freshreader' not in gradle+manifest
 print("READ_ONLY_GUARD=PASS; A11Y and Qwen nodes require vivo on-device testing")
