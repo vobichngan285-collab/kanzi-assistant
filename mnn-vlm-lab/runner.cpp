@@ -79,6 +79,7 @@ static int run_main(int argc,char** argv,int strict){
         auto c=llm->getContext();
         bd_report(1);bd_report(2);bd_report(3);bd_require(3);
         printf("BD_METRICS vision_us=%lld prefill_us=%lld decode_us=%lld sample_us=%lld prompt_tokens=%d output_tokens=%d pixels_mp=%.6f status=%d native_total_ms=%lld\n",(long long)c->vision_us,(long long)c->prefill_us,(long long)c->decode_us,(long long)c->sample_us,c->prompt_len,c->gen_seq_len,c->pixels_mp,int(c->status),ms()-start);
+        if(strict>=2){auto cacheStart=ms();puts("BD_CACHE_SAVE_BEGIN");llm->bdSaveGpuCache();printf("BD_CACHE_SAVE_END ms=%lld\n",ms()-cacheStart);}
         puts("BD_END");
         if(c->status==LlmStatus::INTERNAL_ERROR||c->status==LlmStatus::TIMEOUT)return 4;
     }

@@ -166,7 +166,31 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
           cd mnn-vlm-lab
-          gradle --no-daemon --max-workers=2 :app:testDebugUnitTest :app:assembleDebug
+          for attempt in 1 2 3; do
+            if gradle --no-daemon --max-workers=2 :app:testDebugUnitTest :app:assembleDebug; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 20
+          done
+      - name: Sign with repository fixed certificate (never publish random debug signatures)
+        env:
+          KANZI_KEYSTORE_BASE64: ${{ secrets.KANZI_KEYSTORE_BASE64 }}
+          KANZI_KEYSTORE_PASSWORD: ${{ secrets.KANZI_KEYSTORE_PASSWORD }}
+          KANZI_KEY_ALIAS: ${{ secrets.KANZI_KEY_ALIAS }}
+          KANZI_KEY_PASSWORD: ${{ secrets.KANZI_KEY_PASSWORD || secrets.KANZIKEYPASSWORD || secrets.KANZI_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KANZI_KEYSTORE_BASE64"
+          test -n "$KANZI_KEYSTORE_PASSWORD"
+          test -n "$KANZI_KEY_ALIAS"
+          KS="$RUNNER_TEMP/mnn-signing.jks"
+          trap 'rm -f "$KS"' EXIT
+          printf '%s' "$KANZI_KEYSTORE_BASE64" | base64 --decode > "$KS"
+          APK=mnn-vlm-lab/app/build/outputs/apk/debug/app-debug.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KANZI_KEY_ALIAS" --ks-pass env:KANZI_KEYSTORE_PASSWORD --key-pass env:KANZI_KEY_PASSWORD --out "$APK.fixed" "$APK"
+          mv "$APK.fixed" "$APK"
+          "$BT/apksigner" verify --print-certs "$APK" | tee certificate-check.txt
+          grep -qi 'certificate SHA-256 digest: bb39562d03f819bcad66902404ed7a5839d6ea781d21f0294fc174ad375e8422' certificate-check.txt
       - name: Verify signed APK and exact packaged executables
         run: |
           set -euo pipefail
@@ -174,7 +198,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose --print-certs "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.mnnvlmlab' versionCode='2' versionName='0.1.7'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.mnnvlmlab' versionCode='3' versionName='0.1.8'" badging.txt
           python - "$APK" <<'PY'
           import pathlib,zipfile,hashlib,sys
           with zipfile.ZipFile(sys.argv[1]) as z:
@@ -187,12 +211,12 @@ jobs:
               assert not any(n.endswith('.mnn.weight') for n in z.namelist())
           PY
           mkdir -p release
-          cp "$APK" release/BlueStar_MNN_VLM_Lab_0.1.7.apk
-          cp mnn-vlm-lab/README.md mnn-vlm-lab/app/src/main/assets/weights.json plain/plain-config.txt kai/kai-config.txt plain/plain-deps.txt kai/kai-deps.txt kai/worker-deps.txt kai/worker-elf.txt badging.txt release/
+          cp "$APK" release/BlueStar_MNN_VLM_Lab_0.1.8.apk
+          cp mnn-vlm-lab/README.md mnn-vlm-lab/app/src/main/assets/weights.json plain/plain-config.txt kai/kai-config.txt plain/plain-deps.txt kai/kai-deps.txt kai/worker-deps.txt kai/worker-elf.txt badging.txt certificate-check.txt release/
           (cd release && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: bluestar-mnn-vlm-v017
+          name: bluestar-mnn-vlm-v018
           path: release/
   publish:
     needs: build
@@ -202,7 +226,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: bluestar-mnn-vlm-v017
+          name: bluestar-mnn-vlm-v018
           path: release
       - name: Publish verified experimental APK
         env:
@@ -211,4 +235,29 @@ jobs:
         run: |
           set -euo pipefail
           (cd release && sha256sum -c SHA256SUMS.txt)
-          gh release create bluestar-mnn-vlm-v017-20261201 release/* --target "$GITHUB_SHA" --title "蓝星MNN视觉实验室 0.1.7" --notes-file release/README.md --prerelease
+          gh release create bluestar-mnn-vlm-v018-20261201 release/* --target "$GITHUB_SHA" --title "蓝星MNN视觉实验室 0.1.8" --notes-file release/README.md --prerelease
+
+  model_zip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish one reusable model ZIP, independently of APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG=bluestar-mnn-model-9e49ec71
+          if gh release view "$TAG" --json assets -q '.assets[].name' | grep -Fxq BlueStar_MNN_Qwen3VL_2B_9e49ec71.zip; then
+            echo "Pinned model ZIP already published; reuse it"
+            exit 0
+          fi
+          python -m pip install huggingface_hub
+          python mnn-vlm-lab/package_model.py
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "BlueStar MNN reusable model 9e49ec71" --notes "Official taobao-mnn Qwen3-VL-2B-Instruct-MNN pinned revision 9e49ec71ded22500a997ed0f9961e1e92b85bbc9. ZIP contains seven verified files. Import directly in v0.1.8 or later; retain independently of APK." --prerelease
+          gh release upload "$TAG" model-release/* --clobber

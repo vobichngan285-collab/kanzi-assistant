@@ -81,4 +81,35 @@ patch('source/backend/cpu/compute/KleidiAIDenseConvolution.cpp',kai)
 def cl(s):
     return '#include <cstdio>\n'+once(s,'mDriverInfo = deviceName + " " + deviceVersion + " " + driverVersion;','mDriverInfo = deviceName + " " + deviceVersion + " " + driverVersion;\n            fprintf(stderr,"BD_CL_DEVICE name=%s version=%s driver=%s\\n",deviceName.c_str(),deviceVersion.c_str(),driverVersion.c_str()); fflush(stderr);')
 patch('source/backend/opencl/core/runtime/OpenCLRuntime.cpp',cl)
+# In MNN OpenCL the schedule's numThread is a bitmask, not a CPU count.
+# Do not combine CPU thread count (6 => HEAVY|WIDE) with BUFFER.
+def gpu_policy(s,vision):
+    old='config.numThread |= 64;'
+    new='config.numThread = mConfig->config_.value("bd_gpu_mode", 65);\n        if(config.numThread != 65 && config.numThread != 80) { fprintf(stderr,"BD_ERROR INVALID_GPU_MODE=%d\\n",config.numThread); fflush(stderr); _exit(5); }\n        fprintf(stderr,"BD_GPU_MODE role='+('vision' if vision else 'llm')+' mask=%d cpu_threads=%d\\n",config.numThread,mConfig->thread_num()); fflush(stderr);'
+    return '#include <unistd.h>\n'+once(s,old,new)
+def gpu_llm(s):
+    s=gpu_policy(s,False)
+    # The common hint method previously reused one cache path for both runtimes.
+    s=once(s,'    if (backend_type_convert(mConfig->backend_type()) != 0) { // not cpu\n        std::string cacheFilePath = tmpPath.length() != 0 ? tmpPath : ".";\n        rtg->setCache(cacheFilePath + "/mnn_cachefile.bin");\n    }\n','')
+    s=once(s,'    setRuntimeHint(mRuntimeManager);','    setRuntimeHint(mRuntimeManager);\n    if(config.type==3) { std::string p=mConfig->tmp_path()+"/llm-opencl.bin"; fprintf(stderr,"BD_CACHE_OPEN role=llm path=%s\\n",p.c_str()); mRuntimeManager->setCache(p); }')
+    # RuntimeManager::updateCache is the upstream API for first and resized inference.
+    s=once(s,'void Llm::reset() {','void Llm::bdSaveGpuCache(){\n    if(mRuntimeManager && backend_type_convert(mConfig->backend_type())==3) mRuntimeManager->updateCache();\n    if(mProcessorRuntimeManager && mProcessorRuntimeManager!=mRuntimeManager && backend_type_convert(mConfig->backend_type(true))==3) mProcessorRuntimeManager->updateCache();\n}\nvoid Llm::reset() {')
+    return s
+def gpu_vision(s):
+    s=gpu_policy(s,True)
+    s=once(s,'        setRuntimeHint(mProcessorRuntimeManager);','        setRuntimeHint(mProcessorRuntimeManager);\n        if(config.type==3) { std::string p=mConfig->tmp_path()+"/vision-opencl.bin"; fprintf(stderr,"BD_CACHE_OPEN role=vision path=%s\\n",p.c_str()); mProcessorRuntimeManager->setCache(p); }')
+    s=once(s,'    auto outputs = mVisionModule->onForward(moduleInputs);','    fprintf(stderr,"BD_VISION_FORWARD_BEGIN\\n"); fflush(stderr);\n    auto outputs = mVisionModule->onForward(moduleInputs);\n    fprintf(stderr,"BD_VISION_FORWARD_RETURN\\n"); fflush(stderr);')
+    return s
+patch('transformers/llm/engine/src/llm.cpp',gpu_llm)
+patch('transformers/llm/engine/src/omni.cpp',gpu_vision)
+patch('transformers/llm/engine/include/llm/llm.hpp',lambda s:once(s,'    void reset();','    void reset();\n    void bdSaveGpuCache();'))
+def cl_compile(s):
+    old='    cl_int ret = program->build({*mFirstGPUDevicePtr}, buildOptionsStr.c_str());'
+    return '#include <chrono>\n'+once(s,old,'    auto bd_start=std::chrono::steady_clock::now();\n    fprintf(stderr,"BD_CL_BUILD_BEGIN\\n"); fflush(stderr);\n'+old+'\n    fprintf(stderr,"BD_CL_BUILD_END ms=%lld rc=%d\\n",(long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-bd_start).count(),ret); fflush(stderr);')
+patch('source/backend/opencl/core/runtime/OpenCLRuntime.cpp',cl_compile)
+def resize_trace(s):
+    a='auto code = iter.execution->onResize(iter.workInputs, iter.workOutputs);'
+    b='auto bd_t=std::chrono::steady_clock::now();\n                '+a+'\n                auto bd_ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-bd_t).count();\n                if(bd_ms>=100 && bd_strict.load()>=2) { fprintf(stderr,"BD_RESIZE_SLOW backend=%d ms=%lld\\n",int(iter.execution->backend()->type()),(long long)bd_ms); fflush(stderr); }'
+    return '#include <chrono>\n'+once(s,a,b)
+patch('source/core/Pipeline.cpp',resize_trace)
 print("BD exact upstream instrumentation anchors passed")

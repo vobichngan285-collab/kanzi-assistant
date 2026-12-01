@@ -10,3 +10,8 @@
 - Direct OpenCL GPU platform/device preflight, MNN device logging, phase heavy-op proof, and explicit failure if selected GPU phase has zero OpenCL heavy ops. Mixed CPU ops are reported, not hidden. Driver fallback is rejected; no automatic CPU retry.
 - 480/720/1080/1536/original resolution options; explicit preload button; repeated same-image requests reuse the loaded runtime. Check PRELOAD_DONE, SERVER_REUSED, BD_CL_PROBE, BD_CL_DEVICE, BD_STRICT_GPU_PASS, BD_ACTUAL, FIRST_TEXT, TTS_ON_START and RESULT. Timing starts at recognition request, not shutter. Service exit code is transport status, not a real OS wait status.
 - Model revision/weights unchanged. Test same high-resolution source, same thread and token limits, at least three warm runs per mode. No changes outside the independent MNN experiment and its build workflow. Device verification still required.
+
+
+## v0.1.8
+
+Fixed certificate signing (repository secret, verified pinned SHA-256; old randomly signed v0.1.7 needs one uninstall). Separate model ZIP release bluestar-mnn-model-9e49ec71; import/export via SAF, seven pinned entries, streamed SHA-256 and length validation, no extraction outside app model directory. GPU NONE+BUFFER (65) and FAST+BUFFER (80) independent of CPU threads; explicit mode logs, separate persistent cache per runtime and tuning, cache save after completed request, build and slow resize timing, real muted same-image warmup. Keep GPU JNI and strict phase checks. No change to stable branches. Test cold vs same-image warm at 480 and 720 first. APK signing/compile and actual device performance require verification.
