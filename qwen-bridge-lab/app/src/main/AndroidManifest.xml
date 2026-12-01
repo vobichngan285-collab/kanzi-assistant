@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<uses-permission android:name="android.permission.INTERNET"/>
 <queries>
  <package android:name="com.aliyun.tongyi"/>
  <intent><action android:name="android.intent.action.SEND"/><data android:mimeType="image/*"/></intent>
@@ -6,7 +7,7 @@
  <intent><action android:name="android.media.action.IMAGE_CAPTURE"/></intent>
  <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
 </queries>
-<application android:label="蓝星千问通信实验室" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+<application android:label="蓝星千问通信实验室" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
  <activity android:name=".LabActivity" android:exported="true" android:launchMode="singleTop">
   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>

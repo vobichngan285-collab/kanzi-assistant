@@ -1,6 +1,11 @@
 package com.vobich.bluestar.qwenbridge;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.webkit.*;
+import android.os.Handler;
+import android.os.Looper;
+import org.json.*;
 import android.os.Bundle;
 import android.os.Build;
 import android.os.SystemClock;
@@ -30,6 +35,15 @@ public class LabActivity extends Activity {
     long sentAt=0, receivedAt=0;
     int trial=0;
     boolean active=false;
+    WebView shareWeb;
+    TextView webStatus;
+    EditText shareLink;
+    final Handler webHandler=new Handler(Looper.getMainLooper());
+    int webGeneration=0, pollCount=0, stableCount=0;
+    long webStart=0, inboundAt=0;
+    String lastCandidate="", pageText="";
+    JSONArray pageCandidates=new JSONArray();
+    boolean webDelivered=false, webFailed=false;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         if(b!=null){
@@ -43,8 +57,19 @@ public class LabActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
-        label(root,"蓝星千问通信实验室 0.1.1");
-        label(root,"独立实验 · 无无障碍 · 无网络权限 · 不读取后台剪贴板");
+        label(root,"蓝星千问通信实验室 0.1.2");
+        label(root,"独立实验 · 无无障碍 · 仅读取主动分享的公开千问网页 · 不读取后台剪贴板");
+        label(root,"本轮主实验：千问回复生成结束后分享给本实验室，自动加载公开网页。");
+        webStatus=label(root,"网页回传：等待分享链接");
+        shareLink=new EditText(this);shareLink.setSingleLine(true);shareLink.setHint("也可手动粘贴千问公开分享链接");root.addView(shareLink);
+        button(root,"重新读取分享网页",()->loadSharedPage(shareLink.getText().toString()));
+        button(root,"选择网页中的候选回复",()->chooseCandidate());
+        button(root,"查看网页可见文本（诊断，不自动朗读）",()->showPageText());
+        button(root,"停止网页读取",()->stopWeb());
+        shareWeb=new WebView(this);
+        shareWeb.setVisibility(View.GONE);
+        root.addView(shareWeb,new LinearLayout.LayoutParams(-1,(int)(320*getResources().getDisplayMetrics().density)));
+        configureWeb();
         label(root,"目标应用包名");
         target=new EditText(this);target.setSingleLine(true);target.setText(getPreferences(0).getString("target",DEFAULT_PKG));root.addView(target);
         button(root,"1. 检查千问公开接口",()->probe());
@@ -63,7 +88,7 @@ public class LabActivity extends Activity {
         button(root,"3G. 纯文字 + 标准 ClipData",()->shareVariant("TEXT_CLIP"));
         button(root,"3H. 图片 + 提示词，系统分享面板",()->shareVariant("CHOOSER"));
         button(root,"3I. 仅图片（测试返回回调）",()->share(false,true));
-        button(root,"3J. 复制提示词 + 仅传图（需在千问手动粘贴）",()->copyAndShare());
+        button(root,"3J. 复制提示词 + 仅传图（本轮推荐，需在千问手动粘贴）",()->copyAndShare());
         button(root,"3K. 固定对话测试：复制长期指令并打开千问",()->fixedChat());
         label(root,"3K：在千问粘贴并发送长期指令，返回本工具后用3A传图；确认是否仍在同一对话，并尝试发送。");
         label(root,"回复回传：千问生成结束后使用其分享功能选本工具，或复制回复再返回点击4A。");
@@ -77,7 +102,7 @@ public class LabActivity extends Activity {
         button(root,"5. 导出完整诊断 TXT",()->export());
         button(root,"清空诊断记录",()->{history.setLength(0);log("LOG_RESET");});
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.1");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.2");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -95,7 +120,7 @@ public class LabActivity extends Activity {
     @Override protected void onResume(){super.onResume();active=true;log("LIFECYCLE RESUME");}
     @Override protected void onPause(){active=false;log("LIFECYCLE PAUSE");super.onPause();}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);if(photo!=null)b.putString("photo",photo.getAbsolutePath());if(cameraFile!=null)b.putString("camera",cameraFile.getAbsolutePath());b.putString("mime",mime);b.putLong("sentAt",sentAt);b.putInt("trial",trial);}
-    @Override protected void onDestroy(){if(tts!=null){tts.stop();tts.shutdown();}super.onDestroy();}
+    @Override protected void onDestroy(){webGeneration++;webHandler.removeCallbacksAndMessages(null);if(shareWeb!=null){shareWeb.stopLoading();shareWeb.destroy();}if(tts!=null){tts.stop();tts.shutdown();}super.onDestroy();}
     TextView label(LinearLayout root,String s){TextView t=new TextView(this);t.setTextSize(16);t.setText(s);root.addView(t);return t;}
     void button(LinearLayout root,String s,Runnable r){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener(v->{try{r.run();}catch(Exception e){log("ERROR "+e.getClass().getSimpleName()+": "+e.getMessage());Toast.makeText(this,"操作失败："+e.getMessage(),Toast.LENGTH_LONG).show();}});root.addView(b);}
     void log(String s){
@@ -209,8 +234,7 @@ public class LabActivity extends Activity {
         String t=cs==null?"":cs.toString();
         log("INBOUND_SHARE source="+source+" mime="+i.getType()+" chars="+t.length()+" has_stream="+i.hasExtra(Intent.EXTRA_STREAM));
         if(!t.isEmpty()){
-            if(t.trim().matches("(?is)https?://[^\\s]+"))log("INBOUND_LINK_ONLY no network access");
-            accept(t,"ACTION_SEND");
+            handleInbound(t,"ACTION_SEND");
         }else{
             ClipData clip=i.getClipData();
             if(clip!=null){
@@ -219,12 +243,147 @@ public class LabActivity extends Activity {
                     CharSequence piece=clip.getItemAt(n).getText();
                     if(piece!=null){if(plain.length()>0)plain.append('\n');plain.append(piece);}
                 }
-                if(plain.length()>0){log("INBOUND_CLIP_TEXT chars="+plain.length());accept(plain.toString(),"SHARE_CLIP_TEXT");}
+                if(plain.length()>0){log("INBOUND_CLIP_TEXT chars="+plain.length());handleInbound(plain.toString(),"SHARE_CLIP_TEXT");}
                 else log("INBOUND_NO_TEXT uri_or_file_only=true");
             }else log("INBOUND_NO_TEXT (link/file-only shares are not automatically fetched)");
         }
         setIntent(new Intent(this,LabActivity.class));
     }
+
+    static String publicShareLink(String raw){
+        if(raw==null)return "";
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("https://qianwen\\.my\\.cn/share/chat/[A-Za-z0-9_-]+(?:\\?[^\\s<>\\\"']*)?").matcher(raw);
+        if(!m.find())return "";
+        String link=m.group();
+        return validShare(Uri.parse(link))?link:"";
+    }
+    static boolean validShare(Uri u){
+        return u!=null&&"https".equalsIgnoreCase(u.getScheme())&&"qianwen.my.cn".equalsIgnoreCase(u.getHost())&&u.getUserInfo()==null&&(u.getPort()==-1||u.getPort()==443)&&u.getPath()!=null&&u.getPath().matches("/share/chat/[A-Za-z0-9_-]+/?");
+    }
+    void handleInbound(String t,String source){
+        String link=publicShareLink(t);
+        if(!link.isEmpty()){
+            inboundAt=SystemClock.elapsedRealtime();
+            log("INBOUND_QWEN_PUBLIC_LINK source="+source+" chars="+t.length()+" link_redacted=true");
+            shareLink.setText(link);loadSharedPage(link);return;
+        }
+        if(t.trim().matches("(?is)https?://[^\\s]+")){log("INBOUND_OTHER_LINK not opened or spoken");result.setText("");return;}
+        accept(t,source);
+    }
+    void configureWeb(){
+        WebSettings s=shareWeb.getSettings();
+        s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);s.setAllowContentAccess(false);
+        s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);
+        s.setGeolocationEnabled(false);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(shareWeb,false);
+        shareWeb.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){
+                if(!req.isForMainFrame())return !"https".equalsIgnoreCase(req.getUrl().getScheme());
+                if(validShare(req.getUrl()))return false;
+                log("WEB_NAV_BLOCKED host="+req.getUrl().getHost()+" scheme="+req.getUrl().getScheme());
+                return true;
+            }
+            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){
+                if(!validShare(Uri.parse(url))&&!"about:blank".equals(url)){v.stopLoading();webFailed=true;log("WEB_INVALID_MAIN_PAGE");return;}
+                log("WEB_PAGE_STARTED after_load_ms="+(SystemClock.elapsedRealtime()-webStart));
+            }
+            @Override public void onPageFinished(WebView v,String url){
+                if(!validShare(Uri.parse(url))||webFailed||webDelivered)return;
+                log("WEB_PAGE_FINISHED after_load_ms="+(SystemClock.elapsedRealtime()-webStart));
+            }
+            @Override public void onReceivedError(WebView v,WebResourceRequest req,WebResourceError error){
+                if(req.isForMainFrame()){webFailed=true;webStatus.setText("网页加载失败："+error.getErrorCode());log("WEB_MAIN_ERROR code="+error.getErrorCode());}
+            }
+            @Override public void onReceivedHttpError(WebView v,WebResourceRequest req,WebResourceResponse error){
+                if(req.isForMainFrame()){webFailed=true;webStatus.setText("网页HTTP错误："+error.getStatusCode());log("WEB_MAIN_HTTP_ERROR status="+error.getStatusCode());}
+            }
+            @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){h.cancel();webFailed=true;webStatus.setText("网页证书验证失败");log("WEB_SSL_ERROR blocked");}
+        });
+        shareWeb.setWebChromeClient(new WebChromeClient(){
+            @Override public void onPermissionRequest(PermissionRequest req){req.deny();}
+        });
+    }
+    void loadSharedPage(String raw){
+        String link=publicShareLink(raw);
+        if(link.isEmpty()){webStatus.setText("仅支持千问公开对话分享链接");log("WEB_REJECTED_LINK");return;}
+        webGeneration++;webHandler.removeCallbacksAndMessages(null);
+        shareWeb.stopLoading();if(tts!=null)tts.stop();
+        pollCount=0;stableCount=0;lastCandidate="";pageText="";pageCandidates=new JSONArray();webDelivered=false;webFailed=false;
+        result.setText("");receivedAt=0;webStart=SystemClock.elapsedRealtime();
+        shareLink.setText(link);shareWeb.setVisibility(View.VISIBLE);
+        webStatus.setText("正在读取千问公开分享网页，不自动登录");
+        log("WEB_LOAD_BEGIN host=qianwen.my.cn link_redacted=true");
+        shareWeb.loadUrl(link);
+        scheduleSnapshot(webGeneration,500);
+    }
+    void scheduleSnapshot(int generation,long delay){
+        webHandler.postDelayed(()->snapshot(generation),delay);
+    }
+    void snapshot(int generation){
+        if(generation!=webGeneration||webDelivered||webFailed||isDestroyed())return;
+        if(++pollCount>30){
+            webStatus.setText("未确认回复结构，请查看网页候选文本");
+            log("WEB_TIMEOUT candidates="+pageCandidates.length()+" page_chars="+pageText.length());
+            return;
+        }
+        String url=shareWeb.getUrl();
+        if(url==null||!validShare(Uri.parse(url))){scheduleSnapshot(generation,700);return;}
+        shareWeb.evaluateJavascript("(function(){\nconst body=document.body;\nif(!body)return JSON.stringify({ready:document.readyState,body:\"\",candidates:[],title:document.title});\nconst visible=e=>{if(!e||!e.getClientRects().length)return false;const s=getComputedStyle(e);return s.display!==\"none\"&&s.visibility!==\"hidden\"};\nconst tx=e=>(e.innerText||\"\").trim().slice(0,80000);\nconst result=[],seen=new Set();\nfunction add(e,kind,confidence){\n if(!visible(e))return;\n const t=tx(e);\n if(t.length<12||seen.has(t))return;\n if(result.length>=40)return;\n seen.add(t);result.push({kind,confidence,text:t});\n}\nconst semantic='[data-message-author-role=\"assistant\"],[data-role=\"assistant\"],[data-message-role=\"assistant\"],[data-author=\"assistant\"],[data-message-author=\"assistant\"]';\nfor(const e of document.querySelectorAll(semantic)){\n const content=e.querySelector('[data-message-content],.markdown-body,.markdown-content,[class*=\"markdown\"],[class*=\"message-content\"]');\n add(content||e,'assistant-role',content?3:2);\n}\nfor(const e of document.querySelectorAll('[class*=\"assistant\" i],[class*=\"answer\" i],[class*=\"response\" i],[class*=\"markdown\" i],[data-testid*=\"assistant\" i],[data-testid*=\"answer\" i]')){\n if(e.querySelector('[class*=\"markdown\" i]')&&!(e.className+\"\").includes(\"markdown\"))continue;\n add(e,'class-heuristic',1);\n}\nreturn JSON.stringify({ready:document.readyState,title:document.title,body:(body.innerText||\"\").slice(0,80000),candidates:result});\n})()",raw->{
+            if(generation!=webGeneration||webFailed||isDestroyed())return;
+            try{
+                Object outer=new JSONTokener(raw==null?"null":raw).nextValue();
+                if(!(outer instanceof String)){log("WEB_DOM_EMPTY poll="+pollCount);scheduleSnapshot(generation,700);return;}
+                JSONObject doc=new JSONObject((String)outer);
+                pageText=doc.optString("body","");
+                pageCandidates=doc.optJSONArray("candidates");if(pageCandidates==null)pageCandidates=new JSONArray();
+                String candidate="";int strong=0;
+                for(int n=0;n<pageCandidates.length();n++){
+                    JSONObject c=pageCandidates.optJSONObject(n);if(c==null)continue;
+                    if(c.optInt("confidence")>=3){candidate=c.optString("text","");strong++;}
+                }
+                log("WEB_DOM poll="+pollCount+" ready="+doc.optString("ready")+" body_chars="+pageText.length()+" candidates="+pageCandidates.length()+" strong="+strong+" after_load_ms="+(SystemClock.elapsedRealtime()-webStart));
+                if(strong==1&&candidate.length()>=12&&"complete".equals(doc.optString("ready"))){
+                    if(candidate.equals(lastCandidate))stableCount++;else stableCount=1;
+                    lastCandidate=candidate;
+                    if(stableCount>=3){deliverWeb(candidate,"SEMANTIC_ASSISTANT");return;}
+                }else{stableCount=0;lastCandidate="";}
+                webStatus.setText("网页文字 "+pageText.length()+" 字，候选 "+pageCandidates.length()+" 项；等待确认回复");
+            }catch(Exception e){log("WEB_DOM_PARSE_ERROR "+e.getClass().getSimpleName());}
+            scheduleSnapshot(generation,700);
+        });
+    }
+    void deliverWeb(String text,String mode){
+        if(text.trim().isEmpty())return;
+        webDelivered=true;webHandler.removeCallbacksAndMessages(null);
+        log("WEB_EXTRACTED mode="+mode+" chars="+text.length()+" after_load_ms="+(SystemClock.elapsedRealtime()-webStart)+" after_link_ms="+(inboundAt>0?SystemClock.elapsedRealtime()-inboundAt:-1));
+        webStatus.setText("已提取 "+text.length()+" 字："+mode);
+        accept(text,"PUBLIC_SHARE_WEB_"+mode);
+    }
+    void chooseCandidate(){
+        if(pageCandidates.length()==0){Toast.makeText(this,"暂无候选，试查看网页可见文本",Toast.LENGTH_LONG).show();return;}
+        String[] labels=new String[pageCandidates.length()];
+        for(int n=0;n<labels.length;n++){
+            JSONObject c=pageCandidates.optJSONObject(n);String t=c==null?"":c.optString("text","");
+            labels[n]=(n+1)+". "+(c==null?"":c.optString("kind"))+" "+t.length()+"字："+t.substring(0,Math.min(t.length(),100));
+        }
+        final JSONArray snapshot=pageCandidates;
+        new AlertDialog.Builder(this).setTitle("选择实际千问回复").setItems(labels,(d,which)->{
+            JSONObject c=snapshot.optJSONObject(which);if(c!=null)deliverWeb(c.optString("text",""),"USER_CONFIRMED_CANDIDATE");
+        }).setNegativeButton("取消",null).show();
+    }
+    void showPageText(){
+        if(pageText.trim().isEmpty()){Toast.makeText(this,"尚未读取网页文字",Toast.LENGTH_SHORT).show();return;}
+        final EditText edit=new EditText(this);edit.setText(pageText);edit.setMinLines(6);edit.setMaxLines(12);
+        new AlertDialog.Builder(this).setTitle("网页可见文本（请删除非回复部分）").setView(edit)
+            .setPositiveButton("确认剩余文字并朗读",(d,w)->deliverWeb(edit.getText().toString(),"USER_CONFIRMED_PAGE_TEXT"))
+            .setNegativeButton("关闭",null).show();
+        log("WEB_PAGE_TEXT_REVIEW chars="+pageText.length());
+    }
+    void stopWeb(){webGeneration++;webHandler.removeCallbacksAndMessages(null);shareWeb.stopLoading();webStatus.setText("网页读取已停止");log("WEB_STOP");}
+
     void accept(String t,String source){
         receivedAt=SystemClock.elapsedRealtime();result.setText(t);
         log("REPLY_RECEIVED source="+source+" chars="+t.length()+" preview="+t.substring(0,Math.min(180,t.length())).replace("\n"," "));
@@ -234,7 +393,7 @@ public class LabActivity extends Activity {
         if(!active||!hasWindowFocus()){log("CLIPBOARD_BLOCKED_NOT_FOREGROUND");return;}
         ClipboardManager c=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
         ClipData d=c.getPrimaryClip();if(d==null||d.getItemCount()==0){log("CLIPBOARD_EMPTY");return;}
-        CharSequence t=d.getItemAt(0).getText();if(t==null){log("CLIPBOARD_NO_PLAIN_TEXT");return;}accept(t.toString(),"USER_PASTE");
+        CharSequence t=d.getItemAt(0).getText();if(t==null){log("CLIPBOARD_NO_PLAIN_TEXT");return;}handleInbound(t.toString(),"USER_PASTE");
     }
     void speak(String t){
         if(t.trim().isEmpty()){log("TTS_EMPTY");return;}
@@ -249,7 +408,7 @@ public class LabActivity extends Activity {
         try{
             if(req==SHARE_RESULT){
                 CharSequence t=data==null?null:data.getCharSequenceExtra(Intent.EXTRA_TEXT);log("SHARE_CALLBACK chars="+(t==null?0:t.length())+" action="+(data==null?"none":data.getAction())+" type="+(data==null?"none":data.getType())+" has_uri="+(data!=null&&data.getData()!=null)+" result_code="+code);
-                if(t!=null&&t.length()>0)accept(t.toString(),"ACTIVITY_RESULT");return;
+                if(t!=null&&t.length()>0)handleInbound(t.toString(),"ACTIVITY_RESULT");return;
             }
             if(code!=RESULT_OK)return;
             if(req==PICK&&data!=null&&data.getData()!=null)importPhoto(data.getData());
