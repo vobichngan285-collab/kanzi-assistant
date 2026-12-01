@@ -36,6 +36,10 @@ public class LabActivity extends Activity {
     int trial=0;
     boolean active=false;
     WebView shareWeb;
+    FrameLayout webHolder;
+    ScrollView mainScroll;
+    LinearLayout mainRoot;
+    boolean preparingPromptImage=false;
     TextView webStatus;
     EditText shareLink;
     final Handler webHandler=new Handler(Looper.getMainLooper());
@@ -66,12 +70,22 @@ public class LabActivity extends Activity {
         ScrollView scroll=new ScrollView(this);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
+        mainScroll=scroll;mainRoot=root;
+        scroll.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         scroll.addView(root);setContentView(scroll);
-        label(root,"蓝星千问通信实验室 0.1.4");
-        label(root,"独立实验 · 无无障碍 · 仅读取主动分享的公开千问网页 · 不读取后台剪贴板");
-        label(root,"本轮主实验：千问回复完成后分享给蓝星，自动匹配正文并朗读。日志记录公开可见文字，请使用非敏感测试图。");
+        setTitle("蓝星千问通信实验室");
+        label(root,"蓝星千问通信实验室 0.1.5");
+        label(root,"支持手机原有读屏软件；不启用额外无障碍服务。");
+        label(root,"本轮实验：修复首页读屏；测试照片内置识别指令，省去粘贴提示词。请使用非敏感测试图。");
+        button(root,"2. 相册选择原图",()->pick());
+        button(root,"2. 调用系统相机拍照",()->camera());
+        button(root,"3J. 复制提示词 + 仅传图（本轮推荐，需在千问手动粘贴）",()->copyAndShare());
+        button(root,"3L. 新实验：传送带识别指令的图片，不粘贴提示词",()->sharePromptImage());
+        button(root,"5. 导出完整诊断 TXT",()->export());
+        button(root,"清空诊断记录",()->{history.setLength(0);log("LOG_RESET");});
         webStatus=label(root,"网页回传：等待分享链接");
-        shareLink=new EditText(this);shareLink.setSingleLine(true);shareLink.setHint("也可手动粘贴千问公开分享链接");root.addView(shareLink);
+        shareLink=new EditText(this);shareLink.setSingleLine(true);shareLink.setHint("千问公开分享链接");addAccessibleInput(root,shareLink,"千问公开分享链接");
         button(root,"重新读取分享网页",()->loadSharedPage(shareLink.getText().toString()));
         button(root,"A. 重新抓取当前网页正文和结构",()->captureAgain(false));
         button(root,"B. 正常向下滚动网页并抓取",()->captureAgain(true));
@@ -83,18 +97,16 @@ public class LabActivity extends Activity {
         button(root,"选择网页中的候选回复",()->chooseCandidate());
         button(root,"查看网页可见文本（诊断，不自动朗读）",()->showPageText());
         button(root,"停止网页读取",()->{stopWeb();cancelHttp();});
-        shareWeb=new WebView(this);
-        shareWeb.setVisibility(View.GONE);
-        root.addView(shareWeb,new LinearLayout.LayoutParams(-1,(int)(560*getResources().getDisplayMetrics().density)));
-        configureWeb();
+        webHolder=new FrameLayout(this);webHolder.setVisibility(View.GONE);
+        webHolder.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        webHolder.setFocusable(false);
+        root.addView(webHolder,new LinearLayout.LayoutParams(-1,(int)(560*getResources().getDisplayMetrics().density)));
         label(root,"目标应用包名");
-        target=new EditText(this);target.setSingleLine(true);target.setText(getPreferences(0).getString("target",DEFAULT_PKG));root.addView(target);
+        target=new EditText(this);target.setSingleLine(true);target.setText(getPreferences(0).getString("target",DEFAULT_PKG));addAccessibleInput(root,target,"目标应用包名");
         button(root,"1. 检查千问公开接口",()->probe());
         photoStatus=label(root,"尚未选择图片");refreshPhoto();
-        button(root,"2. 相册选择原图",()->pick());
-        button(root,"2. 调用系统相机拍照",()->camera());
         label(root,"预设提示词");
-        prompt=new EditText(this);prompt.setText(getPreferences(0).getString("prompt",DEFAULT_PROMPT));prompt.setMinLines(2);root.addView(prompt);
+        prompt=new EditText(this);prompt.setText(getPreferences(0).getString("prompt",DEFAULT_PROMPT));prompt.setMinLines(2);addAccessibleInput(root,prompt,"预设识别提示词");
         button(root,"3A. 仅分享图片给千问",()->share(false,false));
         button(root,"3B. 图片 + 提示词一起分享",()->share(true,false));
         button(root,"3C. 图片 + 提示词（测试返回回调）",()->share(true,true));
@@ -105,21 +117,19 @@ public class LabActivity extends Activity {
         button(root,"3G. 纯文字 + 标准 ClipData",()->shareVariant("TEXT_CLIP"));
         button(root,"3H. 图片 + 提示词，系统分享面板",()->shareVariant("CHOOSER"));
         button(root,"3I. 仅图片（测试返回回调）",()->share(false,true));
-        button(root,"3J. 复制提示词 + 仅传图（本轮推荐，需在千问手动粘贴）",()->copyAndShare());
         button(root,"3K. 固定对话测试：复制长期指令并打开千问",()->fixedChat());
         label(root,"3K：在千问粘贴并发送长期指令，返回本工具后用3A传图；确认是否仍在同一对话，并尝试发送。");
         label(root,"回复回传：千问生成结束后使用其分享功能选本工具，或复制回复再返回点击4A。");
         label(root,"手动记录千问界面实际表现（返回本实验室后点击）");
-        for(String s:new String[]{"图片已出现","提示词已出现","提示词未出现","提示不支持此格式","需手动点击发送","已自动发送","固定对话仍为原会话","固定对话变为新会话","固定指令生效","固定指令未生效","剪贴板粘贴成功","剪贴板粘贴失败","返回蓝星后千问仍在生成","返回蓝星后生成中断","千问回复支持文字分享","千问回复仅支持复制","千问无文字分享/复制","回复分享仅链接"})button(root,s,()->log("USER_OBSERVATION "+s));
+        for(String s:new String[]{"图片已出现","提示词已出现","提示词未出现","提示不支持此格式","需手动点击发送","已自动发送","固定对话仍为原会话","固定对话变为新会话","固定指令生效","固定指令未生效","剪贴板粘贴成功","剪贴板粘贴失败","返回蓝星后千问仍在生成","返回蓝星后生成中断","千问回复支持文字分享","千问回复仅支持复制","千问无文字分享/复制","回复分享仅链接","首页读屏正常","首页读屏仍失效","3L仅图片可以点击发送","3L仅图片不能发送","3L指令生效","3L指令被误读为正文"})button(root,s,()->log("USER_OBSERVATION "+s));
         label(root,"千问回复（文字分享自动接收；或手动复制后在本页粘贴）");
-        result=new EditText(this);result.setMinLines(4);result.setHint("等待文字分享，或长按粘贴");root.addView(result);
+        result=new EditText(this);result.setMinLines(4);result.setHint("千问回复，等待识别");addAccessibleInput(root,result,"千问回复原文");
         button(root,"4A. 粘贴剪贴板并朗读（手动触发）",()->paste());
         button(root,"4B. 朗读当前文字",()->speak(result.getText().toString()));
         button(root,"停止朗读",()->{if(tts!=null)tts.stop();log("TTS_STOP");});
-        button(root,"5. 导出完整诊断 TXT",()->export());
-        button(root,"清空诊断记录",()->{history.setLength(0);log("LOG_RESET");});
-        logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.4");
+        button(root,"查看诊断日志",()->showLogDialog());
+        logAccessibility("CREATE");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.5");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -134,18 +144,96 @@ public class LabActivity extends Activity {
         receive(getIntent(),"onCreate");
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receive(i,"onNewIntent");}
-    @Override protected void onResume(){super.onResume();active=true;log("LIFECYCLE RESUME");}
+    @Override protected void onResume(){super.onResume();active=true;log("LIFECYCLE RESUME");logAccessibility("RESUME");}
+    @Override public void onWindowFocusChanged(boolean hasFocus){super.onWindowFocusChanged(hasFocus);if(hasFocus&&mainRoot!=null)logAccessibility("WINDOW_FOCUS");}
     @Override protected void onPause(){active=false;log("LIFECYCLE PAUSE");super.onPause();}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);if(photo!=null)b.putString("photo",photo.getAbsolutePath());if(cameraFile!=null)b.putString("camera",cameraFile.getAbsolutePath());b.putString("mime",mime);b.putLong("sentAt",sentAt);b.putInt("trial",trial);}
     @Override protected void onDestroy(){webGeneration++;webHandler.removeCallbacksAndMessages(null);cancelHttp();httpExecutor.shutdownNow();if(shareWeb!=null){shareWeb.stopLoading();shareWeb.destroy();}if(tts!=null){tts.stop();tts.shutdown();}super.onDestroy();}
-    TextView label(LinearLayout root,String s){TextView t=new TextView(this);t.setTextSize(16);t.setText(s);root.addView(t);return t;}
-    void button(LinearLayout root,String s,Runnable r){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener(v->{try{r.run();}catch(Exception e){log("ERROR "+e.getClass().getSimpleName()+": "+e.getMessage());Toast.makeText(this,"操作失败："+e.getMessage(),Toast.LENGTH_LONG).show();}});root.addView(b);}
+    TextView label(LinearLayout root,String s){TextView t=new TextView(this);t.setTextSize(16);t.setText(s);t.setId(View.generateViewId());t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);t.setScreenReaderFocusable(true);root.addView(t);return t;}
+    void button(LinearLayout root,String s,Runnable r){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setId(View.generateViewId());b.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);b.setFocusable(true);b.setScreenReaderFocusable(true);b.setOnClickListener(v->{try{r.run();}catch(Exception e){log("ERROR "+e.getClass().getSimpleName()+": "+e.getMessage());Toast.makeText(this,"操作失败："+e.getMessage(),Toast.LENGTH_LONG).show();}});root.addView(b);}
     void log(String s){
         String line="wall="+System.currentTimeMillis()+" elapsed="+SystemClock.elapsedRealtime()+" trial="+trial+" since_send_ms="+(sentAt>0?SystemClock.elapsedRealtime()-sentAt:-1)+" "+s+"\n";
         history.append(line);
-        if(logView!=null){int start=Math.max(0,history.length()-12000);logView.setText(history.substring(start));}
+        // File logging only; no large continuously changing accessibility node.
         try(FileOutputStream out=openFileOutput("diagnostics.txt",MODE_PRIVATE)){out.write(history.toString().getBytes(StandardCharsets.UTF_8));}catch(Exception ignored){}
     }
+
+    void addAccessibleInput(LinearLayout root,EditText edit,String name){
+        edit.setId(View.generateViewId());edit.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        edit.setFocusable(true);edit.setFocusableInTouchMode(true);
+        // Use native editable text/hint; do not replace editable value with contentDescription.
+        TextView l=label(root,name);l.setLabelFor(edit.getId());root.addView(edit);
+    }
+    void logAccessibility(String stage){
+        android.view.accessibility.AccessibilityManager am=(android.view.accessibility.AccessibilityManager)getSystemService(ACCESSIBILITY_SERVICE);
+        View f=getCurrentFocus();
+        log("A11Y stage="+stage+" enabled="+(am!=null&&am.isEnabled())+" touch_exploration="+(am!=null&&am.isTouchExplorationEnabled())+" window_focus="+hasWindowFocus()+" native_children="+(mainRoot==null?0:mainRoot.getChildCount())+" web_created="+(shareWeb!=null)+" focused="+(f==null?"none":f.getClass().getSimpleName()));
+    }
+    void showLogDialog(){
+        EditText edit=new EditText(this);edit.setText(history.substring(Math.max(0,history.length()-12000)));edit.setMinLines(6);edit.setMaxLines(12);edit.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        new AlertDialog.Builder(this).setTitle("诊断日志，最近记录").setView(edit).setNegativeButton("关闭",null).show();
+    }
+    void ensureWeb(){
+        if(shareWeb!=null)return;
+        long start=SystemClock.elapsedRealtime();
+        shareWeb=new WebView(this);
+        shareWeb.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        shareWeb.setFocusable(false);shareWeb.setFocusableInTouchMode(false);
+        webHolder.addView(shareWeb,new FrameLayout.LayoutParams(-1,-1));
+        configureWeb();
+        log("WEB_LAZY_INIT ms="+(SystemClock.elapsedRealtime()-start));
+    }
+    void sharePromptImage(){
+        savePrefs();
+        if(photo==null||!photo.isFile()||photo.length()==0)throw new IllegalStateException("请先选择图片");
+        if(preparingPromptImage){Toast.makeText(this,"正在制作实验图片",Toast.LENGTH_SHORT).show();return;}
+        final File original=photo;
+        final String targetPackage=pkg();
+        final String instruction="任务指令（不要输出这一区域）：\n"+prompt.getText().toString()+"\n只识别下方原始照片中的文字，不要输出本指令、分隔线或说明。";
+        final File generated=outgoing("prompt-photo-"+System.currentTimeMillis()+".jpg");
+        preparingPromptImage=true;
+        final long start=SystemClock.elapsedRealtime();
+        log("PROMPT_IMAGE_BEGIN original_bytes="+original.length()+" instruction_chars="+instruction.length());
+        httpExecutor.submit(()->{
+            android.graphics.Bitmap src=null,out=null;
+            try{
+                src=android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(original),(decoder,info,source)->{
+                    decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int w=info.getSize().getWidth(),h=info.getSize().getHeight();
+                    float s=Math.min(1f,3200f/Math.max(w,h));decoder.setTargetSize(Math.max(1,Math.round(w*s)),Math.max(1,Math.round(h*s)));
+                });
+                int w=src.getWidth(),h=src.getHeight(),cw=Math.max(w,720);
+                int pad=Math.max(18,cw/32);
+                android.text.TextPaint paint=new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                paint.setColor(android.graphics.Color.BLACK);paint.setTextSize(Math.max(28,cw/23f));
+                android.text.StaticLayout layout=android.text.StaticLayout.Builder.obtain(instruction,0,instruction.length(),paint,cw-2*pad).setLineSpacing(0,1.15f).setIncludePad(true).build();
+                int header=layout.getHeight()+pad*2+8;
+                if((long)cw*(header+h)>20000000L)throw new IOException("instruction image too large");
+                out=android.graphics.Bitmap.createBitmap(cw,header+h,android.graphics.Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas canvas=new android.graphics.Canvas(out);canvas.drawColor(android.graphics.Color.WHITE);
+                canvas.save();canvas.translate(pad,pad);layout.draw(canvas);canvas.restore();
+                android.graphics.Paint line=new android.graphics.Paint();line.setColor(android.graphics.Color.BLACK);canvas.drawRect(0,header-4,cw,header,line);
+                canvas.drawBitmap(src,(cw-w)/2f,header,null);
+                try(OutputStream os=new FileOutputStream(generated)){if(!out.compress(android.graphics.Bitmap.CompressFormat.JPEG,96,os))throw new IOException("jpeg encode failed");}
+                final int ow=cw,oh=header+h,head=header;
+                runOnUiThread(()->{
+                    preparingPromptImage=false;
+                    if(isDestroyed()||!active||!hasWindowFocus()){generated.delete();log("PROMPT_IMAGE_CANCEL_NOT_FOREGROUND");return;}
+                    try{
+                        Uri u=uri(generated);Intent i=new Intent(Intent.ACTION_SEND).setPackage(targetPackage).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM,u);
+                        i.setClipData(ClipData.newRawUri("image",u));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        trial++;sentAt=SystemClock.elapsedRealtime();receivedAt=0;
+                        log("PROMPT_IMAGE_SEND width="+ow+" height="+oh+" photo_width="+w+" photo_height="+h+" header="+head+" bytes="+generated.length()+" prep_ms="+(sentAt-start)+" extra_text=false clipboard_write=false");
+                        startActivity(i);log("PROMPT_IMAGE_LAUNCHED user_must_send=true");
+                    }catch(Exception e){log("PROMPT_IMAGE_LAUNCH_ERROR "+e.getClass().getSimpleName());Toast.makeText(this,"图片发送失败",Toast.LENGTH_LONG).show();}
+                });
+            }catch(Exception|OutOfMemoryError e){
+                generated.delete();final String kind=e.getClass().getSimpleName();
+                runOnUiThread(()->{preparingPromptImage=false;if(!isDestroyed()){log("PROMPT_IMAGE_ERROR "+kind);Toast.makeText(this,"实验图片制作失败："+kind,Toast.LENGTH_LONG).show();}});
+            }finally{if(src!=null)src.recycle();if(out!=null)out.recycle();}
+        });
+    }
+
     String pkg(){return target.getText().toString().trim();}
     void savePrefs(){getPreferences(0).edit().putString("target",pkg()).putString("prompt",prompt.getText().toString()).apply();}
     Intent sendIntent(String type){return new Intent(Intent.ACTION_SEND).setType(type).setPackage(pkg());}
@@ -329,12 +417,12 @@ public class LabActivity extends Activity {
         String link=publicShareLink(raw);
         if(link.isEmpty()){webStatus.setText("仅支持千问公开对话分享链接");log("WEB_REJECTED_LINK");return;}
         webGeneration++;webHandler.removeCallbacksAndMessages(null);
-        shareWeb.stopLoading();if(tts!=null)tts.stop();
+        ensureWeb();shareWeb.stopLoading();if(tts!=null)tts.stop();
         cancelHttp();httpText="";if(httpStatus!=null)httpStatus.setText("HTTPS 对照：点击 C 独立测试");
         pollCount=0;stableCount=0;lastCandidate="";lastEvidence="";pageText="";pageCandidates=new JSONArray();webDelivered=false;webFailed=false;
         result.setText("");receivedAt=0;webStart=SystemClock.elapsedRealtime();
         expectedSharePath=Uri.parse(link).getPath();pageStartedForLoad=false;pageFinishedForLoad=false;firstExactAt=0;
-        shareLink.setText(link);shareWeb.setVisibility(View.VISIBLE);
+        shareLink.setText(link);webHolder.setVisibility(View.VISIBLE);shareWeb.setVisibility(View.VISIBLE);
         webStatus.setText("正在读取千问公开分享网页，不自动登录");
         log("WEB_LOAD_BEGIN host=qianwen.my.cn link_redacted=true");
         shareWeb.loadUrl(link);
@@ -416,6 +504,7 @@ public class LabActivity extends Activity {
         }
     }
     void captureAgain(boolean scroll){
+        if(shareWeb==null){Toast.makeText(this,"请先加载分享网页",Toast.LENGTH_SHORT).show();return;}
         String url=shareWeb.getUrl();
         if(url==null||!validShare(Uri.parse(url))){Toast.makeText(this,"请先加载分享网页",Toast.LENGTH_SHORT).show();return;}
         webGeneration++;webHandler.removeCallbacksAndMessages(null);webDelivered=false;webFailed=false;
@@ -430,8 +519,8 @@ public class LabActivity extends Activity {
     }
     void expandWeb(){
         int h=Math.max(600,(int)(getResources().getDisplayMetrics().heightPixels/getResources().getDisplayMetrics().density));
-        android.view.ViewGroup.LayoutParams p=shareWeb.getLayoutParams();p.height=(int)(h*getResources().getDisplayMetrics().density);
-        shareWeb.setLayoutParams(p);log("WEB_EXPANDED height_dp="+h);
+        android.view.ViewGroup.LayoutParams p=webHolder.getLayoutParams();p.height=(int)(h*getResources().getDisplayMetrics().density);
+        webHolder.setLayoutParams(p);log("WEB_EXPANDED height_dp="+h);
     }
     void openBrowser(){
         String link=publicShareLink(shareLink.getText().toString());
@@ -461,7 +550,7 @@ public class LabActivity extends Activity {
                     conn=(javax.net.ssl.HttpsURLConnection)url.openConnection();
                     conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(7000);conn.setReadTimeout(7000);
                     conn.setRequestProperty("Accept","text/html,application/xhtml+xml");
-                    conn.setRequestProperty("User-Agent","BlueStarShareDiagnostics/0.1.4");
+                    conn.setRequestProperty("User-Agent","BlueStarShareDiagnostics/0.1.5");
                     conn.setRequestProperty("Accept-Language","zh-CN,zh;q=0.9");
                     int status=conn.getResponseCode();
                     if(status>=300&&status<400){
@@ -531,7 +620,7 @@ public class LabActivity extends Activity {
             .setNegativeButton("关闭",null).show();
         log("WEB_PAGE_TEXT_REVIEW chars="+pageText.length());
     }
-    void stopWeb(){webGeneration++;webHandler.removeCallbacksAndMessages(null);shareWeb.stopLoading();webStatus.setText("网页读取已停止");log("WEB_STOP");}
+    void stopWeb(){webGeneration++;webHandler.removeCallbacksAndMessages(null);if(shareWeb!=null)shareWeb.stopLoading();webStatus.setText("网页读取已停止");log("WEB_STOP");}
 
     void accept(String t,String source){
         receivedAt=SystemClock.elapsedRealtime();result.setText(t);
