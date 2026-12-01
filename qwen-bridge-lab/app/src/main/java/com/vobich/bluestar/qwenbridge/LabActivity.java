@@ -22,7 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public class LabActivity extends Activity {
-    static final int PICK=101, CAMERA=102, EXPORT=103, SHARE_RESULT=104, CAMERA_PROMPT=105, SEARCH_TEST=106, WEB_SEARCH_TEST=107, PICK_PROMPT=108;
+    static final int PICK=101, CAMERA=102, EXPORT=103, SHARE_RESULT=104, CAMERA_PROMPT=105, SEARCH_TEST=106, WEB_SEARCH_TEST=107, PICK_PROMPT=108, PICK_MULTI=109, MULTI_RESULT=110;
     static final String DEFAULT_PKG="com.aliyun.tongyi";
     static final String DEFAULT_PROMPT="请准确识别图片中的全部可见文字，按自然阅读顺序原样输出，不要解释、总结、补写或添加标题。";
     final StringBuilder history=new StringBuilder();
@@ -39,6 +39,9 @@ public class LabActivity extends Activity {
     LinearLayout mainRoot;
     boolean preparingPromptImage=false;
     long cameraSendDeadline=0;
+    boolean pendingMultiple=false;
+    android.view.accessibility.AccessibilityManager a11yManager;
+    android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener touchListener;
     TextView webStatus;
     EditText shareLink;
     final Handler webHandler=new Handler(Looper.getMainLooper());
@@ -71,30 +74,32 @@ public class LabActivity extends Activity {
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
         mainRoot=root;
-        label(root,"蓝星千问通信实验室 0.1.8");
+        label(root,"蓝星千问通信实验室 0.1.9");
+        label(root,"使用手机原有读屏；拍照或选图后在千问发送，完成后分享回来。");
         button(root,"拍照识别",()->cameraPrompt());
         button(root,"相册识别",()->pickPrompt());
-        button(root,"实验一：千问 SEARCH 搜索入口",()->testSearchRoute(Intent.ACTION_SEARCH,SEARCH_TEST));
-        button(root,"实验二：千问 WEB_SEARCH 网页搜索入口",()->testSearchRoute(Intent.ACTION_WEB_SEARCH,WEB_SEARCH_TEST));
+        button(root,"新实验：双图指令识别",()->pickMultiplePrompt());
+        button(root,"重试读取分享回复",()->loadSharedPage(shareLink.getText().toString()));
         button(root,"停止朗读",()->{if(tts!=null)tts.stop();log("TTS_STOP");});
         button(root,"导出诊断日志",()->export());
         button(root,"清空诊断日志",()->{history.setLength(0);log("LOG_RESET");});
-        webStatus=label(root,"等待千问回复分享");
-        photoStatus=label(root,"尚未选择图片");refreshPhoto();
-        label(root,"识别结果");
-        result=new EditText(this);result.setMinLines(4);result.setHint("等待千问回复");root.addView(result);
-        // Preserve the original native WebView construction and extraction path.
+        webStatus=label(root,"网页回传：等待分享链接");
+        shareLink=new EditText(this);shareLink.setSingleLine(true);shareLink.setHint("也可手动粘贴千问公开分享链接");root.addView(shareLink);
+        httpStatus=label(root,"HTTPS 对照：等待测试");
         shareWeb=new WebView(this);
         shareWeb.setVisibility(View.GONE);
         root.addView(shareWeb,new LinearLayout.LayoutParams(-1,(int)(560*getResources().getDisplayMetrics().density)));
         configureWeb();
-        // Retain internal state objects used by the already-tested transport.
-        shareLink=new EditText(this);shareLink.setSingleLine(true);
-        target=new EditText(this);target.setSingleLine(true);target.setText(DEFAULT_PKG);
-        prompt=new EditText(this);prompt.setText(DEFAULT_PROMPT);prompt.setMinLines(2);
-        httpStatus=new TextView(this);
-        // No historical test buttons or live log text in the main screen.
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.8");
+        label(root,"目标应用包名");
+        target=new EditText(this);target.setSingleLine(true);target.setText(DEFAULT_PKG);root.addView(target);
+        photoStatus=label(root,"尚未选择图片");refreshPhoto();
+        label(root,"预设提示词");
+        prompt=new EditText(this);prompt.setText(getPreferences(0).getString("prompt",DEFAULT_PROMPT));prompt.setMinLines(2);root.addView(prompt);
+        label(root,"识别结果");
+        result=new EditText(this);result.setMinLines(4);result.setHint("等待文字分享，或长按粘贴");root.addView(result);
+        // Restore native selectable log node and scroll geometry from the verified v0.1.7 UI.
+        logView=label(root,"");logView.setTextIsSelectable(true);
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.9");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -107,6 +112,7 @@ public class LabActivity extends Activity {
             public void onError(String id){runOnUiThread(()->log("TTS_ON_ERROR id="+id));}
         });
         receive(getIntent(),"onCreate");
+        installReaderDiagnostics();
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receive(i,"onNewIntent");}
     @Override protected void onResume(){super.onResume();active=true;log("LIFECYCLE RESUME");maybeSendCameraPrompt();}
@@ -117,11 +123,12 @@ public class LabActivity extends Activity {
             final View decor=getWindow().getDecorView();
             decor.postDelayed(()->{if(!isDestroyed()&&hasWindowFocus())logOwnAccessibility("FOCUS_500");},500);
             decor.postDelayed(()->{if(!isDestroyed()&&hasWindowFocus())logOwnAccessibility("FOCUS_1500");},1500);
+            decor.postDelayed(()->{if(!isDestroyed()&&hasWindowFocus())logOwnAccessibility("FOCUS_4000");},4000);
         }
     }
     @Override protected void onPause(){active=false;log("LIFECYCLE PAUSE");super.onPause();}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);if(photo!=null)b.putString("photo",photo.getAbsolutePath());if(cameraFile!=null)b.putString("camera",cameraFile.getAbsolutePath());b.putString("mime",mime);b.putLong("sentAt",sentAt);b.putInt("trial",trial);}
-    @Override protected void onDestroy(){webGeneration++;webHandler.removeCallbacksAndMessages(null);cancelHttp();httpExecutor.shutdownNow();if(shareWeb!=null){shareWeb.stopLoading();shareWeb.destroy();}if(tts!=null){tts.stop();tts.shutdown();}super.onDestroy();}
+    @Override protected void onDestroy(){if(a11yManager!=null&&touchListener!=null)a11yManager.removeTouchExplorationStateChangeListener(touchListener);webGeneration++;webHandler.removeCallbacksAndMessages(null);cancelHttp();httpExecutor.shutdownNow();if(shareWeb!=null){shareWeb.stopLoading();shareWeb.destroy();}if(tts!=null){tts.stop();tts.shutdown();}super.onDestroy();}
     TextView label(LinearLayout root,String s){TextView t=new TextView(this);t.setTextSize(16);t.setText(s);root.addView(t);return t;}
     void button(LinearLayout root,String s,Runnable r){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener(v->{try{r.run();}catch(Exception e){log("ERROR "+e.getClass().getSimpleName()+": "+e.getMessage());Toast.makeText(this,"操作失败："+e.getMessage(),Toast.LENGTH_LONG).show();}});root.addView(b);}
     void log(String s){
@@ -129,6 +136,14 @@ public class LabActivity extends Activity {
         history.append(line);
         if(logView!=null){int start=Math.max(0,history.length()-12000);logView.setText(history.substring(start));}
         try(FileOutputStream out=openFileOutput("diagnostics.txt",MODE_PRIVATE)){out.write(history.toString().getBytes(StandardCharsets.UTF_8));}catch(Exception ignored){}
+    }
+
+    void installReaderDiagnostics(){
+        a11yManager=(android.view.accessibility.AccessibilityManager)getSystemService(ACCESSIBILITY_SERVICE);
+        if(a11yManager==null)return;
+        touchListener=enabled->runOnUiThread(()->{if(!isDestroyed())log("A11Y_TOUCH_STATE_CHANGED enabled="+enabled+" window_focus="+hasWindowFocus());});
+        a11yManager.addTouchExplorationStateChangeListener(touchListener);
+        log("A11Y_TOUCH_LISTENER initial="+a11yManager.isTouchExplorationEnabled());
     }
 
     void logOwnAccessibility(String stage){
@@ -261,12 +276,13 @@ public class LabActivity extends Activity {
     void maybeSendCameraPrompt(){
         if(cameraSendDeadline==0)return;
         if(SystemClock.elapsedRealtime()>cameraSendDeadline){
-            cameraSendDeadline=0;log("CAMERA_PROMPT_CANCEL expired=true");return;
+            cameraSendDeadline=0;pendingMultiple=false;log("CAMERA_PROMPT_CANCEL expired=true");return;
         }
         if(!active||!hasWindowFocus()||isDestroyed())return;
         cameraSendDeadline=0;
-        log("CAMERA_PROMPT_HANDOFF foreground=true");
-        try{sharePromptImage();}catch(Exception e){log("CAMERA_PROMPT_ERROR "+e.getClass().getSimpleName());Toast.makeText(this,"传图失败，请重新拍照或选择照片",Toast.LENGTH_LONG).show();}
+        boolean multiple=pendingMultiple;pendingMultiple=false;
+        log("CAMERA_PROMPT_HANDOFF foreground=true multiple="+multiple);
+        try{if(multiple)shareMultiplePrompt();else sharePromptImage();}catch(Exception e){log("CAMERA_PROMPT_ERROR "+e.getClass().getSimpleName());Toast.makeText(this,"传图失败，请重新拍照或选择照片",Toast.LENGTH_LONG).show();}
     }
 
     void pickPrompt(){
@@ -275,6 +291,62 @@ public class LabActivity extends Activity {
         log("ALBUM_PROMPT_OPEN user_requested=true");
         startActivityForResult(i,PICK_PROMPT);
     }
+
+    void pickMultiplePrompt(){
+        if(preparingPromptImage||cameraSendDeadline>0)throw new IllegalStateException("已有图片任务");
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
+        log("MULTI_PICK_OPEN user_requested=true");
+        startActivityForResult(i,PICK_MULTI);
+    }
+    void shareMultiplePrompt(){
+        if(photo==null||!photo.isFile()||photo.length()==0)throw new IllegalStateException("请先选择图片");
+        if(preparingPromptImage)throw new IllegalStateException("正在制作图片");
+        final File original=photo;
+        final String originalMime=mime;
+        final String targetPackage=pkg();
+        final String instruction="识别任务：\n"+prompt.getText().toString()+"\n只输出另一张照片里的文字，不要输出本指令图片中的任何文字，不要解释。";
+        final File card=outgoing("instruction-card-"+System.currentTimeMillis()+".png");
+        preparingPromptImage=true;
+        final long start=SystemClock.elapsedRealtime();
+        log("MULTI_PREP_BEGIN original_bytes="+original.length()+" mime="+originalMime+" instruction_chars="+instruction.length());
+        httpExecutor.submit(()->{
+            android.graphics.Bitmap bmp=null;
+            try{
+                int width=1200,pad=60;
+                android.text.TextPaint paint=new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                paint.setColor(android.graphics.Color.BLACK);paint.setTextSize(58f);
+                android.text.StaticLayout layout=android.text.StaticLayout.Builder.obtain(instruction,0,instruction.length(),paint,width-2*pad).setLineSpacing(0,1.15f).setIncludePad(true).build();
+                int height=layout.getHeight()+2*pad;
+                if(height>4000)throw new IOException("instruction too long");
+                bmp=android.graphics.Bitmap.createBitmap(width,height,android.graphics.Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas canvas=new android.graphics.Canvas(bmp);canvas.drawColor(android.graphics.Color.WHITE);canvas.translate(pad,pad);layout.draw(canvas);
+                try(OutputStream out=new FileOutputStream(card)){if(!bmp.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out))throw new IOException("encode failed");}
+                runOnUiThread(()->{
+                    preparingPromptImage=false;
+                    if(isDestroyed()||!active||!hasWindowFocus()){card.delete();log("MULTI_CANCEL_NOT_FOREGROUND");return;}
+                    try{
+                        Uri first=uri(card),second=uri(original);
+                        ArrayList<Uri> images=new ArrayList<>();images.add(first);images.add(second);
+                        Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE).setPackage(targetPackage).setType("image/*");
+                        i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,images);
+                        ClipData clip=new ClipData("instruction and original",new String[]{"image/png",originalMime},new ClipData.Item(first));clip.addItem(new ClipData.Item(second));i.setClipData(clip);
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        List<ResolveInfo> matches=getPackageManager().queryIntentActivities(i,PackageManager.MATCH_DEFAULT_ONLY);
+                        log("MULTI_RESOLVE count="+matches.size());
+                        if(matches.isEmpty()){card.delete();Toast.makeText(this,"千问不支持此双图入口",Toast.LENGTH_LONG).show();return;}
+                        trial++;sentAt=SystemClock.elapsedRealtime();receivedAt=0;
+                        log("MULTI_SEND count=2 card_bytes="+card.length()+" original_bytes="+original.length()+" original_unchanged=true prep_ms="+(sentAt-start)+" extra_text=false");
+                        startActivityForResult(i,MULTI_RESULT);
+                        log("MULTI_LAUNCHED user_must_send=true");
+                    }catch(Exception e){log("MULTI_LAUNCH_ERROR "+e.getClass().getSimpleName());Toast.makeText(this,"双图发送失败",Toast.LENGTH_LONG).show();}
+                });
+            }catch(Exception|OutOfMemoryError e){
+                card.delete();final String kind=e.getClass().getSimpleName();
+                runOnUiThread(()->{preparingPromptImage=false;if(!isDestroyed()){log("MULTI_PREP_ERROR "+kind);Toast.makeText(this,"双图准备失败",Toast.LENGTH_LONG).show();}});
+            }finally{if(bmp!=null)bmp.recycle();}
+        });
+    }
+
     void testSearchRoute(String action,int request){
         if(!Intent.ACTION_SEARCH.equals(action)&&!Intent.ACTION_WEB_SEARCH.equals(action))throw new IllegalArgumentException("unsupported action");
         // Benign fixed text only: test whether standard public Android search
@@ -612,7 +684,7 @@ public class LabActivity extends Activity {
                     conn=(javax.net.ssl.HttpsURLConnection)url.openConnection();
                     conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(7000);conn.setReadTimeout(7000);
                     conn.setRequestProperty("Accept","text/html,application/xhtml+xml");
-                    conn.setRequestProperty("User-Agent","BlueStarShareDiagnostics/0.1.8");
+                    conn.setRequestProperty("User-Agent","BlueStarShareDiagnostics/0.1.9");
                     conn.setRequestProperty("Accept-Language","zh-CN,zh;q=0.9");
                     int status=conn.getResponseCode();
                     if(status>=300&&status<400){
@@ -710,6 +782,15 @@ public class LabActivity extends Activity {
                 CharSequence t=data==null?null:data.getCharSequenceExtra(Intent.EXTRA_TEXT);
                 log("SEARCH_TEST_CALLBACK request="+req+" result="+code+" has_data="+(data!=null)+" text_chars="+(t==null?0:t.length()));
                 return;
+            }
+            if(req==MULTI_RESULT){
+                CharSequence t=data==null?null:data.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                log("MULTI_CALLBACK result="+code+" has_data="+(data!=null)+" text_chars="+(t==null?0:t.length()));
+                if(t!=null&&t.length()>0)handleInbound(t.toString(),"MULTI_ACTIVITY_RESULT");return;
+            }
+            if(req==PICK_MULTI){
+                if(code!=RESULT_OK||data==null||data.getData()==null){cameraSendDeadline=0;pendingMultiple=false;log("MULTI_PICK_CANCEL");return;}
+                importPhoto(data.getData());pendingMultiple=true;cameraSendDeadline=SystemClock.elapsedRealtime()+5000;maybeSendCameraPrompt();return;
             }
             if(req==PICK_PROMPT){
                 if(code!=RESULT_OK||data==null||data.getData()==null){cameraSendDeadline=0;log("ALBUM_PROMPT_CANCEL");return;}

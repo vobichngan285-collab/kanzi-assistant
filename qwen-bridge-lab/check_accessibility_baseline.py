@@ -9,6 +9,10 @@ checks = [
     "Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener",
     "shareWeb=new WebView(this);",
     "logOwnAccessibility(",
+    "root.addView(shareLink);",
+    "root.addView(target);",
+    "root.addView(prompt);",
+    "logView=label(root,\"\");logView.setTextIsSelectable(true);",
 ]
 for check in checks:
     if check not in s:
