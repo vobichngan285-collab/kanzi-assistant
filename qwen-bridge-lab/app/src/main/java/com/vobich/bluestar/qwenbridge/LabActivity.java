@@ -44,6 +44,13 @@ public class LabActivity extends Activity {
     String lastCandidate="", pageText="";
     JSONArray pageCandidates=new JSONArray();
     boolean webDelivered=false, webFailed=false;
+    String lastEvidence="";
+    boolean httpRunning=false;
+    TextView httpStatus;
+    String httpText="";
+    int httpGeneration=0;
+    final java.util.concurrent.ExecutorService httpExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
+    java.util.concurrent.Future<?> httpTask;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         if(b!=null){
@@ -57,18 +64,25 @@ public class LabActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
-        label(root,"蓝星千问通信实验室 0.1.2");
+        label(root,"蓝星千问通信实验室 0.1.3");
         label(root,"独立实验 · 无无障碍 · 仅读取主动分享的公开千问网页 · 不读取后台剪贴板");
-        label(root,"本轮主实验：千问回复生成结束后分享给本实验室，自动加载公开网页。");
+        label(root,"本轮主实验：千问回复分享后，对照网页正文、直接 HTTPS 与系统浏览器。日志会记录公开可见文字，请使用非敏感测试图。");
         webStatus=label(root,"网页回传：等待分享链接");
         shareLink=new EditText(this);shareLink.setSingleLine(true);shareLink.setHint("也可手动粘贴千问公开分享链接");root.addView(shareLink);
         button(root,"重新读取分享网页",()->loadSharedPage(shareLink.getText().toString()));
+        button(root,"A. 重新抓取当前网页正文和结构",()->captureAgain(false));
+        button(root,"B. 正常向下滚动网页并抓取",()->captureAgain(true));
+        button(root,"C. 直接 HTTPS 请求公开网页",()->httpFetch());
+        httpStatus=label(root,"HTTPS 对照：等待测试");
+        button(root,"查看 HTTPS 静态文本（不自动朗读）",()->showHttpText());
+        button(root,"D. 在系统浏览器打开同一分享链接",()->openBrowser());
+        button(root,"展开网页显示区域",()->expandWeb());
         button(root,"选择网页中的候选回复",()->chooseCandidate());
         button(root,"查看网页可见文本（诊断，不自动朗读）",()->showPageText());
-        button(root,"停止网页读取",()->stopWeb());
+        button(root,"停止网页读取",()->{stopWeb();cancelHttp();});
         shareWeb=new WebView(this);
         shareWeb.setVisibility(View.GONE);
-        root.addView(shareWeb,new LinearLayout.LayoutParams(-1,(int)(320*getResources().getDisplayMetrics().density)));
+        root.addView(shareWeb,new LinearLayout.LayoutParams(-1,(int)(560*getResources().getDisplayMetrics().density)));
         configureWeb();
         label(root,"目标应用包名");
         target=new EditText(this);target.setSingleLine(true);target.setText(getPreferences(0).getString("target",DEFAULT_PKG));root.addView(target);
@@ -102,7 +116,7 @@ public class LabActivity extends Activity {
         button(root,"5. 导出完整诊断 TXT",()->export());
         button(root,"清空诊断记录",()->{history.setLength(0);log("LOG_RESET");});
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.2");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.3");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -120,7 +134,7 @@ public class LabActivity extends Activity {
     @Override protected void onResume(){super.onResume();active=true;log("LIFECYCLE RESUME");}
     @Override protected void onPause(){active=false;log("LIFECYCLE PAUSE");super.onPause();}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);if(photo!=null)b.putString("photo",photo.getAbsolutePath());if(cameraFile!=null)b.putString("camera",cameraFile.getAbsolutePath());b.putString("mime",mime);b.putLong("sentAt",sentAt);b.putInt("trial",trial);}
-    @Override protected void onDestroy(){webGeneration++;webHandler.removeCallbacksAndMessages(null);if(shareWeb!=null){shareWeb.stopLoading();shareWeb.destroy();}if(tts!=null){tts.stop();tts.shutdown();}super.onDestroy();}
+    @Override protected void onDestroy(){webGeneration++;webHandler.removeCallbacksAndMessages(null);cancelHttp();httpExecutor.shutdownNow();if(shareWeb!=null){shareWeb.stopLoading();shareWeb.destroy();}if(tts!=null){tts.stop();tts.shutdown();}super.onDestroy();}
     TextView label(LinearLayout root,String s){TextView t=new TextView(this);t.setTextSize(16);t.setText(s);root.addView(t);return t;}
     void button(LinearLayout root,String s,Runnable r){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener(v->{try{r.run();}catch(Exception e){log("ERROR "+e.getClass().getSimpleName()+": "+e.getMessage());Toast.makeText(this,"操作失败："+e.getMessage(),Toast.LENGTH_LONG).show();}});root.addView(b);}
     void log(String s){
@@ -311,27 +325,28 @@ public class LabActivity extends Activity {
         if(link.isEmpty()){webStatus.setText("仅支持千问公开对话分享链接");log("WEB_REJECTED_LINK");return;}
         webGeneration++;webHandler.removeCallbacksAndMessages(null);
         shareWeb.stopLoading();if(tts!=null)tts.stop();
-        pollCount=0;stableCount=0;lastCandidate="";pageText="";pageCandidates=new JSONArray();webDelivered=false;webFailed=false;
+        cancelHttp();httpText="";if(httpStatus!=null)httpStatus.setText("HTTPS 对照：点击 C 独立测试");
+        pollCount=0;stableCount=0;lastCandidate="";lastEvidence="";pageText="";pageCandidates=new JSONArray();webDelivered=false;webFailed=false;
         result.setText("");receivedAt=0;webStart=SystemClock.elapsedRealtime();
         shareLink.setText(link);shareWeb.setVisibility(View.VISIBLE);
         webStatus.setText("正在读取千问公开分享网页，不自动登录");
         log("WEB_LOAD_BEGIN host=qianwen.my.cn link_redacted=true");
         shareWeb.loadUrl(link);
-        scheduleSnapshot(webGeneration,500);
+        scheduleSnapshot(webGeneration,250);
     }
     void scheduleSnapshot(int generation,long delay){
         webHandler.postDelayed(()->snapshot(generation),delay);
     }
     void snapshot(int generation){
         if(generation!=webGeneration||webDelivered||webFailed||isDestroyed())return;
-        if(++pollCount>30){
-            webStatus.setText("未确认回复结构，请查看网页候选文本");
+        if(++pollCount>40){
+            webStatus.setText("未确认回复结构；正文与候选已记入日志，可点击 A/B/C/D 对照");
             log("WEB_TIMEOUT candidates="+pageCandidates.length()+" page_chars="+pageText.length());
             return;
         }
         String url=shareWeb.getUrl();
         if(url==null||!validShare(Uri.parse(url))){scheduleSnapshot(generation,700);return;}
-        shareWeb.evaluateJavascript("(function(){\nconst body=document.body;\nif(!body)return JSON.stringify({ready:document.readyState,body:\"\",candidates:[],title:document.title});\nconst visible=e=>{if(!e||!e.getClientRects().length)return false;const s=getComputedStyle(e);return s.display!==\"none\"&&s.visibility!==\"hidden\"};\nconst tx=e=>(e.innerText||\"\").trim().slice(0,80000);\nconst result=[],seen=new Set();\nfunction add(e,kind,confidence){\n if(!visible(e))return;\n const t=tx(e);\n if(t.length<12||seen.has(t))return;\n if(result.length>=40)return;\n seen.add(t);result.push({kind,confidence,text:t});\n}\nconst semantic='[data-message-author-role=\"assistant\"],[data-role=\"assistant\"],[data-message-role=\"assistant\"],[data-author=\"assistant\"],[data-message-author=\"assistant\"]';\nfor(const e of document.querySelectorAll(semantic)){\n const content=e.querySelector('[data-message-content],.markdown-body,.markdown-content,[class*=\"markdown\"],[class*=\"message-content\"]');\n add(content||e,'assistant-role',content?3:2);\n}\nfor(const e of document.querySelectorAll('[class*=\"assistant\" i],[class*=\"answer\" i],[class*=\"response\" i],[class*=\"markdown\" i],[data-testid*=\"assistant\" i],[data-testid*=\"answer\" i]')){\n if(e.querySelector('[class*=\"markdown\" i]')&&!(e.className+\"\").includes(\"markdown\"))continue;\n add(e,'class-heuristic',1);\n}\nreturn JSON.stringify({ready:document.readyState,title:document.title,body:(body.innerText||\"\").slice(0,80000),candidates:result});\n})()",raw->{
+        shareWeb.evaluateJavascript("(function(){\nconst body=document.body;\nif(!body)return JSON.stringify({ready:document.readyState,body:\"\",candidates:[],title:document.title,metrics:{}});\nconst visible=e=>{if(!e||!e.getClientRects().length)return false;const s=getComputedStyle(e);return s.display!==\"none\"&&s.visibility!==\"hidden\"};\nconst tx=e=>(e.innerText||\"\").trim().slice(0,24000);\nconst cls=e=>typeof e.className===\"string\"?e.className.slice(0,180):\"\";\nconst result=[],seen=new Set();\nfunction add(e,kind,confidence){\n if(!visible(e))return;\n const t=tx(e);\n if(t.length<8||seen.has(t)||result.length>=30)return;\n seen.add(t);result.push({kind,confidence,text:t,tag:e.tagName,cls:cls(e),parent:cls(e.parentElement||e),role:e.getAttribute(\"data-role\")||e.getAttribute(\"data-message-role\")||e.getAttribute(\"data-message-author-role\")||\"\"});\n}\nconst semantic='[data-message-author-role=\"assistant\"],[data-role=\"assistant\"],[data-message-role=\"assistant\"],[data-author=\"assistant\"],[data-message-author=\"assistant\"]';\nfor(const e of document.querySelectorAll(semantic)){\n const content=e.querySelector('[data-message-content],.markdown-body,.markdown-content,[class*=\"markdown\"],[class*=\"message-content\"]');\n add(content||e,'assistant-role',content?3:2);\n}\nfor(const e of document.querySelectorAll('[class*=\"assistant\" i],[class*=\"answer\" i],[class*=\"response\" i],[class*=\"markdown\" i],[class*=\"message\" i],[class*=\"bubble\" i],[data-testid*=\"assistant\" i],[data-testid*=\"answer\" i]')){\n if(e.querySelector('[class*=\"markdown\" i]')&&!(cls(e)).includes(\"markdown\"))continue;\n add(e,'class-heuristic',1);\n}\nconst blocks=[];\nfor(const e of document.querySelectorAll('p,pre,blockquote,article,[role=\"article\"]')){\n if(!visible(e))continue;\n const t=tx(e);if(t.length<8||blocks.length>=40)continue;\n blocks.push({tag:e.tagName,cls:cls(e),parent:cls(e.parentElement||e),text:t.slice(0,3000)});\n}\nconst scrolls=[];\nfor(const e of document.querySelectorAll('body,main,section,div')){\n if(!visible(e)||e.clientHeight<80||e.scrollHeight-e.clientHeight<30)continue;\n const o=getComputedStyle(e).overflowY;\n if(o!==\"auto\"&&o!==\"scroll\"&&e!==body)continue;\n if(scrolls.length<12)scrolls.push({tag:e.tagName,cls:cls(e),height:e.clientHeight,scrollHeight:e.scrollHeight,top:e.scrollTop});\n}\nconst links=[];\nfor(const e of document.querySelectorAll('a[href],button,[role=\"button\"]')){\n const t=tx(e);if(!visible(e)||!/(千问|继续聊|立即打开)/.test(t)||links.length>=12)continue;\n const href=e.getAttribute(\"href\")||\"\";let type=\"\",host=\"\";\n try{const u=new URL(href,location.href);type=u.protocol;host=u.hostname}catch(_){}\n links.push({text:t.slice(0,100),tag:e.tagName,cls:cls(e),scheme:href?type:\"\",host:href?host:\"\",hasHref:!!href});\n}\nreturn JSON.stringify({ready:document.readyState,title:document.title,body:tx(body),candidates:result,blocks,links,metrics:{viewport:innerHeight,documentHeight:document.documentElement.scrollHeight,scrollY:scrollY,bodyHeight:body.scrollHeight,scrolls,iframes:document.querySelectorAll(\"iframe\").length}});\n})()",raw->{
             if(generation!=webGeneration||webFailed||isDestroyed())return;
             try{
                 Object outer=new JSONTokener(raw==null?"null":raw).nextValue();
@@ -339,6 +354,7 @@ public class LabActivity extends Activity {
                 JSONObject doc=new JSONObject((String)outer);
                 pageText=doc.optString("body","");
                 pageCandidates=doc.optJSONArray("candidates");if(pageCandidates==null)pageCandidates=new JSONArray();
+                recordEvidence(doc);
                 String candidate="";int strong=0;
                 for(int n=0;n<pageCandidates.length();n++){
                     JSONObject c=pageCandidates.optJSONObject(n);if(c==null)continue;
@@ -348,13 +364,123 @@ public class LabActivity extends Activity {
                 if(strong==1&&candidate.length()>=12&&"complete".equals(doc.optString("ready"))){
                     if(candidate.equals(lastCandidate))stableCount++;else stableCount=1;
                     lastCandidate=candidate;
-                    if(stableCount>=3){deliverWeb(candidate,"SEMANTIC_ASSISTANT");return;}
+                    if(stableCount>=2){deliverWeb(candidate,"SEMANTIC_ASSISTANT");return;}
                 }else{stableCount=0;lastCandidate="";}
                 webStatus.setText("网页文字 "+pageText.length()+" 字，候选 "+pageCandidates.length()+" 项；等待确认回复");
             }catch(Exception e){log("WEB_DOM_PARSE_ERROR "+e.getClass().getSimpleName());}
             scheduleSnapshot(generation,700);
         });
     }
+
+    String redactEvidence(String t,int max){
+        if(t==null)return "";
+        String v=t.replaceAll("https?://[^\\s<>]+","[URL_REDACTED]");
+        if(v.length()>max)v=v.substring(0,max)+" [TRUNCATED]";
+        return v.replace("\r","").replace("\n","\\n");
+    }
+    void recordEvidence(JSONObject doc){
+        String key=doc.optString("ready")+"|"+pageText+"|"+pageCandidates.toString()+"|"+doc.optString("metrics");
+        if(key.equals(lastEvidence))return;
+        lastEvidence=key;
+        log("WEB_VISIBLE_TEXT chars="+pageText.length()+" text="+redactEvidence(pageText,18000));
+        log("WEB_LAYOUT "+redactEvidence(doc.optString("metrics"),3500));
+        JSONArray blocks=doc.optJSONArray("blocks"),links=doc.optJSONArray("links");
+        if(blocks!=null)log("WEB_PUBLIC_BLOCKS "+redactEvidence(blocks.toString(),12000));
+        if(links!=null)log("WEB_PUBLIC_LINKS "+redactEvidence(links.toString(),3500));
+        for(int n=0;n<pageCandidates.length();n++){
+            JSONObject c=pageCandidates.optJSONObject(n);
+            if(c!=null)log("WEB_CANDIDATE index="+n+" kind="+c.optString("kind")+" tag="+c.optString("tag")+" class="+redactEvidence(c.optString("cls"),200)+" parent="+redactEvidence(c.optString("parent"),200)+" role="+c.optString("role")+" chars="+c.optString("text").length()+" text="+redactEvidence(c.optString("text"),6000));
+        }
+    }
+    void captureAgain(boolean scroll){
+        String url=shareWeb.getUrl();
+        if(url==null||!validShare(Uri.parse(url))){Toast.makeText(this,"请先加载分享网页",Toast.LENGTH_SHORT).show();return;}
+        webGeneration++;webHandler.removeCallbacksAndMessages(null);webDelivered=false;webFailed=false;
+        pollCount=0;stableCount=0;lastCandidate="";lastEvidence="";
+        final int gen=webGeneration;
+        log("WEB_MANUAL_CAPTURE scroll="+scroll);
+        if(!scroll){scheduleSnapshot(gen,0);return;}
+        shareWeb.evaluateJavascript("(function(){window.scrollBy(0,Math.max(300,innerHeight*0.8));const es=[...document.querySelectorAll('main,section,div')].filter(e=>{const o=getComputedStyle(e).overflowY;return e.getClientRects().length&&e.clientHeight>80&&e.scrollHeight-e.clientHeight>30&&(o==='auto'||o==='scroll')});es.sort((a,b)=>b.clientHeight-a.clientHeight);if(es.length)es[0].scrollBy(0,Math.max(300,es[0].clientHeight*0.8));return es.length;})()",raw->{
+            if(gen!=webGeneration||isDestroyed())return;
+            log("WEB_SCROLL normal_container_count="+raw);scheduleSnapshot(gen,200);
+        });
+    }
+    void expandWeb(){
+        int h=Math.max(600,(int)(getResources().getDisplayMetrics().heightPixels/getResources().getDisplayMetrics().density));
+        android.view.ViewGroup.LayoutParams p=shareWeb.getLayoutParams();p.height=(int)(h*getResources().getDisplayMetrics().density);
+        shareWeb.setLayoutParams(p);log("WEB_EXPANDED height_dp="+h);
+    }
+    void openBrowser(){
+        String link=publicShareLink(shareLink.getText().toString());
+        if(link.isEmpty())throw new IllegalStateException("没有有效的千问分享链接");
+        Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE);
+        log("USER_OPEN_PUBLIC_SHARE_BROWSER");startActivity(Intent.createChooser(i,"选择浏览器"));
+    }
+    void cancelHttp(){
+        httpGeneration++;httpRunning=false;
+        if(httpTask!=null){httpTask.cancel(true);httpTask=null;}
+    }
+    void httpFetch(){
+        String link=publicShareLink(shareLink.getText().toString());
+        if(link.isEmpty())throw new IllegalStateException("没有有效的千问分享链接");
+        cancelHttp();
+        final int gen=httpGeneration;
+        final long start=SystemClock.elapsedRealtime();
+        httpText="";httpRunning=true;httpStatus.setText("正在直接读取公开网页");
+        log("HTTP_BEGIN host=qianwen.my.cn no_cookies_no_auth=true");
+        httpTask=httpExecutor.submit(()->{
+            javax.net.ssl.HttpsURLConnection conn=null;
+            try{
+                java.net.URL url=new java.net.URL(link);
+                for(int i=0;i<4;i++){
+                    if(Thread.currentThread().isInterrupted())return;
+                    if(!validShare(Uri.parse(url.toString())))throw new IOException("redirect outside public share path");
+                    conn=(javax.net.ssl.HttpsURLConnection)url.openConnection();
+                    conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(7000);conn.setReadTimeout(7000);
+                    conn.setRequestProperty("Accept","text/html,application/xhtml+xml");
+                    conn.setRequestProperty("User-Agent","BlueStarShareDiagnostics/0.1.3");
+                    conn.setRequestProperty("Accept-Language","zh-CN,zh;q=0.9");
+                    int status=conn.getResponseCode();
+                    if(status>=300&&status<400){
+                        String location=conn.getHeaderField("Location");
+                        conn.disconnect();conn=null;
+                        if(location==null)throw new IOException("redirect missing location");
+                        url=new java.net.URL(url,location);continue;
+                    }
+                    final long headers=SystemClock.elapsedRealtime()-start;
+                    final int code=status;final String contentType=String.valueOf(conn.getContentType());
+                    if(status!=200||!contentType.toLowerCase(Locale.ROOT).contains("text/html")){
+                        runOnUiThread(()->{if(gen==httpGeneration&&!isDestroyed()){httpRunning=false;httpStatus.setText("HTTP "+code+"，未获得公开 HTML");log("HTTP_RESULT status="+code+" type="+contentType+" headers_ms="+headers);}});
+                        return;
+                    }
+                    final String html;
+                    try(InputStream in=conn.getInputStream()){html=readText(in,1500000);}
+                    final long bodyMs=SystemClock.elapsedRealtime()-start;
+                    // Only static page markup; do not evaluate scripts or inspect restricted/private endpoints.
+                    String staticHtml=html.replaceAll("(?is)<(script|style|noscript|template|head)\\b[^>]*>.*?</\\1\\s*>"," ").replaceAll("(?is)<!--.*?-->"," ");
+                    String text=android.text.Html.fromHtml(staticHtml,android.text.Html.FROM_HTML_MODE_LEGACY).toString().trim();
+                    final String output=text.length()>24000?text.substring(0,24000):text;
+                    runOnUiThread(()->{
+                        if(gen!=httpGeneration||isDestroyed())return;
+                        httpRunning=false;httpText=output;
+                        httpStatus.setText("HTTP "+code+"，静态文字 "+output.length()+" 字，"+bodyMs+"ms");
+                        log("HTTP_RESULT status="+code+" type="+contentType+" headers_ms="+headers+" body_ms="+bodyMs+" html_chars="+html.length()+" cap_reached="+(html.length()>=1500000));
+                        log("HTTP_STATIC_TEXT chars="+output.length()+" text="+redactEvidence(output,18000));
+                    });return;
+                }
+                throw new IOException("too many public redirects");
+            }catch(Exception e){
+                final String name=e.getClass().getSimpleName();
+                runOnUiThread(()->{if(gen==httpGeneration&&!isDestroyed()){httpRunning=false;httpStatus.setText("HTTPS 读取失败："+name);log("HTTP_ERROR type="+name+" ms="+(SystemClock.elapsedRealtime()-start));}});
+            }finally{if(conn!=null)conn.disconnect();}
+        });
+    }
+    void showHttpText(){
+        if(httpText.isEmpty()){Toast.makeText(this,"没有静态正文",Toast.LENGTH_SHORT).show();return;}
+        EditText e=new EditText(this);e.setText(httpText);e.setMinLines(5);e.setMaxLines(12);
+        new AlertDialog.Builder(this).setTitle("静态网页文本（请确认实际回复）").setView(e).setPositiveButton("朗读确认后的文字",(d,w)->deliverWeb(e.getText().toString(),"USER_CONFIRMED_HTTP_TEXT")).setNegativeButton("关闭",null).show();
+    }
+
     void deliverWeb(String text,String mode){
         if(text.trim().isEmpty())return;
         webDelivered=true;webHandler.removeCallbacksAndMessages(null);
