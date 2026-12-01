@@ -43,7 +43,7 @@ public class LabActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
-        label(root,"蓝星千问通信实验室 0.1.0");
+        label(root,"蓝星千问通信实验室 0.1.1");
         label(root,"独立实验 · 无无障碍 · 无网络权限 · 不读取后台剪贴板");
         label(root,"目标应用包名");
         target=new EditText(this);target.setSingleLine(true);target.setText(getPreferences(0).getString("target",DEFAULT_PKG));root.addView(target);
@@ -56,9 +56,19 @@ public class LabActivity extends Activity {
         button(root,"3A. 仅分享图片给千问",()->share(false,false));
         button(root,"3B. 图片 + 提示词一起分享",()->share(true,false));
         button(root,"3C. 图片 + 提示词（测试返回回调）",()->share(true,true));
-        button(root,"3D. 仅分享提示词",()->shareText());
+        button(root,"3D. 仅分享提示词（原始对照）",()->shareText());
+        label(root,"新实验：每次仅改变分享参数，观察后返回并记录");
+        button(root,"3E. 图片 + 提示词，MIME image/*",()->shareVariant("WILDCARD"));
+        button(root,"3F. 图片 + 提示词，ClipData 双项目",()->shareVariant("CLIP_BOTH"));
+        button(root,"3G. 纯文字 + 标准 ClipData",()->shareVariant("TEXT_CLIP"));
+        button(root,"3H. 图片 + 提示词，系统分享面板",()->shareVariant("CHOOSER"));
+        button(root,"3I. 仅图片（测试返回回调）",()->share(false,true));
+        button(root,"3J. 复制提示词 + 仅传图（需在千问手动粘贴）",()->copyAndShare());
+        button(root,"3K. 固定对话测试：复制长期指令并打开千问",()->fixedChat());
+        label(root,"3K：在千问粘贴并发送长期指令，返回本工具后用3A传图；确认是否仍在同一对话，并尝试发送。");
+        label(root,"回复回传：千问生成结束后使用其分享功能选本工具，或复制回复再返回点击4A。");
         label(root,"手动记录千问界面实际表现（返回本实验室后点击）");
-        for(String s:new String[]{"图片已出现","提示词已出现","需手动点击发送","已自动发送","返回蓝星后千问仍在生成","返回蓝星后生成中断","千问回复支持文字分享","千问回复仅支持复制","千问无文字分享/复制"})button(root,s,()->log("USER_OBSERVATION "+s));
+        for(String s:new String[]{"图片已出现","提示词已出现","提示词未出现","提示不支持此格式","需手动点击发送","已自动发送","固定对话仍为原会话","固定对话变为新会话","固定指令生效","固定指令未生效","剪贴板粘贴成功","剪贴板粘贴失败","返回蓝星后千问仍在生成","返回蓝星后生成中断","千问回复支持文字分享","千问回复仅支持复制","千问无文字分享/复制","回复分享仅链接"})button(root,s,()->log("USER_OBSERVATION "+s));
         label(root,"千问回复（文字分享自动接收；或手动复制后在本页粘贴）");
         result=new EditText(this);result.setMinLines(4);result.setHint("等待文字分享，或长按粘贴");root.addView(result);
         button(root,"4A. 粘贴剪贴板并朗读（手动触发）",()->paste());
@@ -67,7 +77,7 @@ public class LabActivity extends Activity {
         button(root,"5. 导出完整诊断 TXT",()->export());
         button(root,"清空诊断记录",()->{history.setLength(0);log("LOG_RESET");});
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.0");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.1");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -146,14 +156,73 @@ public class LabActivity extends Activity {
         if(callback)startActivityForResult(i,SHARE_RESULT);else startActivity(i);
         log("SEND_LAUNCHED");
     }
+    void shareVariant(String mode){
+        savePrefs();
+        String text=prompt.getText().toString();
+        Intent i;
+        if("TEXT_CLIP".equals(mode)){
+            i=sendIntent("text/plain").putExtra(Intent.EXTRA_TEXT,text);
+            i.setClipData(ClipData.newPlainText("prompt",text));
+        }else{
+            if(photo==null||!photo.isFile()||photo.length()==0)throw new IllegalStateException("请先选择图片");
+            Uri u=uri(photo);
+            i=sendIntent("WILDCARD".equals(mode)?"image/*":mime);
+            i.putExtra(Intent.EXTRA_STREAM,u).putExtra(Intent.EXTRA_TEXT,text);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if("CLIP_BOTH".equals(mode)){
+                ClipData clip=new ClipData("image and prompt",new String[]{mime,"text/plain"},new ClipData.Item(u));
+                clip.addItem(new ClipData.Item(text));i.setClipData(clip);
+            }else i.setClipData(ClipData.newRawUri("image",u));
+        }
+        trial++;sentAt=SystemClock.elapsedRealtime();receivedAt=0;
+        log("VARIANT_SEND mode="+mode+" mime="+i.getType()+" prompt_chars="+text.length()+" stream="+i.hasExtra(Intent.EXTRA_STREAM)+" clip_items="+i.getClipData().getItemCount());
+        if("CHOOSER".equals(mode)){
+            i.setPackage(null);
+            startActivity(Intent.createChooser(i,"请选择千问"));
+        }else startActivity(i);
+        log("VARIANT_LAUNCHED mode="+mode);
+    }
+    void copyPrompt(String text,String mode){
+        ClipboardManager c=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        c.setPrimaryClip(ClipData.newPlainText("蓝星提示词",text));
+        log("USER_REQUESTED_CLIPBOARD_WRITE mode="+mode+" chars="+text.length());
+    }
+    void copyAndShare(){
+        if(photo==null||!photo.isFile()||photo.length()==0)throw new IllegalStateException("请先选择图片");
+        copyPrompt(prompt.getText().toString(),"PROMPT");
+        share(false,false);
+        log("COPY_AND_IMAGE_LAUNCHED");
+    }
+    void fixedChat(){
+        savePrefs();
+        Intent launch=getPackageManager().getLaunchIntentForPackage(pkg());
+        if(launch==null)throw new IllegalStateException("找不到千问启动入口");
+        copyPrompt("从现在开始，在本对话中每次收到图片时，都按以下要求处理："+prompt.getText().toString(),"FIXED_CHAT");
+        trial++;sentAt=SystemClock.elapsedRealtime();receivedAt=0;
+        log("FIXED_CHAT_OPEN manual paste and send required");
+        startActivity(launch);
+    }
     void shareText(){savePrefs();trial++;sentAt=SystemClock.elapsedRealtime();receivedAt=0;Intent i=sendIntent("text/plain").putExtra(Intent.EXTRA_TEXT,prompt.getText().toString());log("SEND_TEXT_ONLY chars="+prompt.length());startActivity(i);}
     void receive(Intent i,String source){
         if(i==null||!Intent.ACTION_SEND.equals(i.getAction()))return;
         CharSequence cs=i.getCharSequenceExtra(Intent.EXTRA_TEXT);
         String t=cs==null?"":cs.toString();
         log("INBOUND_SHARE source="+source+" mime="+i.getType()+" chars="+t.length()+" has_stream="+i.hasExtra(Intent.EXTRA_STREAM));
-        if(!t.isEmpty())accept(t,"ACTION_SEND");
-        else log("INBOUND_NO_TEXT (link/file-only shares are not automatically fetched)");
+        if(!t.isEmpty()){
+            if(t.trim().matches("(?is)https?://[^\\s]+"))log("INBOUND_LINK_ONLY no network access");
+            accept(t,"ACTION_SEND");
+        }else{
+            ClipData clip=i.getClipData();
+            if(clip!=null){
+                StringBuilder plain=new StringBuilder();
+                for(int n=0;n<clip.getItemCount();n++){
+                    CharSequence piece=clip.getItemAt(n).getText();
+                    if(piece!=null){if(plain.length()>0)plain.append('\n');plain.append(piece);}
+                }
+                if(plain.length()>0){log("INBOUND_CLIP_TEXT chars="+plain.length());accept(plain.toString(),"SHARE_CLIP_TEXT");}
+                else log("INBOUND_NO_TEXT uri_or_file_only=true");
+            }else log("INBOUND_NO_TEXT (link/file-only shares are not automatically fetched)");
+        }
         setIntent(new Intent(this,LabActivity.class));
     }
     void accept(String t,String source){
@@ -179,7 +248,7 @@ public class LabActivity extends Activity {
         super.onActivityResult(req,code,data);log("ACTIVITY_RESULT request="+req+" result="+code+" has_data="+(data!=null));
         try{
             if(req==SHARE_RESULT){
-                CharSequence t=data==null?null:data.getCharSequenceExtra(Intent.EXTRA_TEXT);log("SHARE_CALLBACK chars="+(t==null?0:t.length())+" action="+(data==null?"none":data.getAction()));
+                CharSequence t=data==null?null:data.getCharSequenceExtra(Intent.EXTRA_TEXT);log("SHARE_CALLBACK chars="+(t==null?0:t.length())+" action="+(data==null?"none":data.getAction())+" type="+(data==null?"none":data.getType())+" has_uri="+(data!=null&&data.getData()!=null)+" result_code="+code);
                 if(t!=null&&t.length()>0)accept(t.toString(),"ACTIVITY_RESULT");return;
             }
             if(code!=RESULT_OK)return;
