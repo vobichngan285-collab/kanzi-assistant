@@ -2,133 +2,148 @@ package com.vobich.bluestar.qwenprobe;
 
 import android.accessibilityservice.AccessibilityService;
 import android.content.SharedPreferences;
+import android.graphics.Rect;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
-
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
-/**
- * NO screen clicks, gestures, touch-exploration, key handling, TTS, overlays, network,
- * clipboard access, screenshots or raw chat-text persistence. Runs only if user opts in.
- */
+/** Read-only Qwen UI structure probe. Never stores chat text or performs actions. */
 public final class ReadOnlyProbeService extends AccessibilityService {
     private static final String TARGET = "com.aliyun.tongyi";
-    private static final long SAMPLE_EVERY_MS = 1100L;
+    private static final long SAMPLE_EVERY_MS = 900;
+    private static final int MAX_NODES = 400;
     private long lastSample;
-    private int sampled;
+    private int serial;
 
-    private static final class Counts {
-        int nodes, buttons, clickable, enabled, textNodes, longTextNodes, maxTextLen;
-        int editTexts, webViews, sendLabels, sendClickable, readErrors;
+    private static final class Finding {
+        int nodes, clickable, textNodes, maxTextLength, errors, editable, buttonCount;
         boolean truncated;
-    }
-
-    @Override protected void onServiceConnected() {
-        super.onServiceConnected();
-        // XML restricts events to Qwen. Never request touch exploration, gestures or key filtering.
-        getSharedPreferences("probe", MODE_PRIVATE).edit()
-            .putString("service_state", "connected").apply();
+        final List<String> controls = new ArrayList<>();
+        final List<String> longTexts = new ArrayList<>();
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || event.getPackageName() == null
-            || !TARGET.contentEquals(event.getPackageName())) return;
+                || !TARGET.contentEquals(event.getPackageName())) return;
         SharedPreferences prefs = getSharedPreferences("probe", MODE_PRIVATE);
         if (!prefs.getBoolean("armed", false)) return;
-        long now = SystemClock.elapsedRealtime();
-        if (now - lastSample < SAMPLE_EVERY_MS) return;
-        lastSample = now;
-
+        long elapsed = SystemClock.elapsedRealtime();
+        if (elapsed - lastSample < SAMPLE_EVERY_MS) return;
+        lastSample = elapsed;
+        int mode = prefs.getInt("mode", 0);
         AccessibilityNodeInfo root = null;
         try {
             root = getRootInActiveWindow();
             if (root == null || root.getPackageName() == null
-                || !TARGET.contentEquals(root.getPackageName())) {
-                save(prefs, "千问事件已收到，但当前无法获得千问窗口节点；可能是切换窗口或系统限制。");
-                return;
-            }
-            Counts c = new Counts();
-            inspect(root, 0, c);
-            sampled++;
-            String status = "sample=" + sampled
-                + "\nwindow=qwen"
-                + "\nnodes=" + c.nodes + (c.truncated ? " (limit_reached)" : "")
-                + "\nbuttons=" + c.buttons
-                + "\nclickable=" + c.clickable
-                + "\nenabled=" + c.enabled
-                + "\neditable=" + c.editTexts
-                + "\nwebviews=" + c.webViews
-                + "\nreadable_text_nodes=" + c.textNodes
-                + "\nlong_text_nodes(>=24)=" + c.longTextNodes
-                + "\nmax_text_length=" + c.maxTextLen
-                + "\nsend_label_candidates=" + c.sendLabels
-                + "\nclickable_send_candidates=" + c.sendClickable
-                + "\nnode_read_errors=" + c.readErrors
-                + "\n所有统计均不包含实际聊天文字，也不执行任何操作。";
-            save(prefs, status);
+                    || !TARGET.contentEquals(root.getPackageName())) return;
+            Finding f = new Finding();
+            traverse(root, f, 0, "0");
+            StringBuilder out = new StringBuilder();
+            out.append("version=0.1.1\n");
+            out.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
+            out.append("mode=").append(mode == 1 ? "SEND_COMPOSER" : mode == 2 ? "ANSWER_SCREEN" : "GENERAL").append('\n');
+            out.append("sample=").append(++serial).append('\n');
+            out.append("nodes=").append(f.nodes).append(" clickable=").append(f.clickable)
+                .append(" text_nodes=").append(f.textNodes).append(" editable=").append(f.editable)
+                .append(" buttons=").append(f.buttonCount).append('\n');
+            out.append("max_text_length=").append(f.maxTextLength).append(" errors=").append(f.errors)
+                .append(" truncated=").append(f.truncated).append('\n');
+            out.append("CONTROL_CANDIDATES (structure only):\n");
+            for (String s : f.controls) out.append(s).append('\n');
+            out.append("LONG_TEXT_CANDIDATES (length only, NO text):\n");
+            for (String s : f.longTexts) out.append(s).append('\n');
+            out.append("NO_CHAT_TEXT_SAVED_OR_EXPORTED\n");
+            String report = out.toString();
+            SharedPreferences.Editor editor = prefs.edit().putString("snapshot", report);
+            if (mode == 1) editor.putString("send_snapshot", report);
+            else if (mode == 2) editor.putString("answer_snapshot", report);
+            editor.apply();
         } catch (Exception e) {
-            save(prefs, "只读扫描发生异常：" + e.getClass().getSimpleName());
+            prefs.edit().putString("snapshot", "ERROR=" + e.getClass().getSimpleName()).apply();
         } finally {
             if (root != null) root.recycle();
         }
     }
 
-    private void inspect(AccessibilityNodeInfo node, int depth, Counts c) {
-        if (node == null || c.nodes >= 360 || depth >= 20) {
-            c.truncated = true;
-            return;
-        }
+    private static String shortClass(AccessibilityNodeInfo n) {
+        CharSequence c = n.getClassName();
+        if (c == null) return "unknown";
+        String s = c.toString();
+        int pos = s.lastIndexOf('.');
+        return pos >= 0 ? s.substring(pos + 1) : s;
+    }
+
+    private static String safeId(AccessibilityNodeInfo n) {
+        // Resource entry only. No raw text, package contents, or user data.
+        String v = n.getViewIdResourceName();
+        if (v == null) return "-";
+        int ix = v.lastIndexOf('/');
+        v = ix >= 0 ? v.substring(ix + 1) : v;
+        return v.replaceAll("[^a-zA-Z0-9_]", "").substring(0, Math.min(48, v.replaceAll("[^a-zA-Z0-9_]", "").length()));
+    }
+
+    private static String bounds(AccessibilityNodeInfo n) {
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        return r.left + "," + r.top + "," + r.right + "," + r.bottom;
+    }
+
+    private static String labelKind(AccessibilityNodeInfo n) {
+        CharSequence text = n.getText();
+        CharSequence desc = n.getContentDescription();
+        String s = ((text == null ? "" : text.toString().trim()) + " " +
+                (desc == null ? "" : desc.toString().trim())).trim().toLowerCase(Locale.ROOT);
+        if (s.equals("发送") || s.equals("发送消息") || s.equals("send")
+                || s.equals("send message") || s.equals("提交")) return "send";
+        if (s.equals("分享") || s.equals("share")) return "share";
+        if (s.equals("复制") || s.equals("copy")) return "copy";
+        if (s.equals("停止") || s.equals("stop")) return "stop";
+        return "unlabeled_or_other";
+    }
+
+    private static void traverse(AccessibilityNodeInfo n, Finding f, int depth, String path) {
+        if (n == null || f.nodes >= MAX_NODES || depth >= 18) { f.truncated = true; return; }
         try {
-            c.nodes++;
-            if (node.isClickable()) c.clickable++;
-            if (node.isEnabled()) c.enabled++;
-            CharSequence name = node.getClassName();
-            String cls = name == null ? "" : name.toString();
-            if (cls.endsWith("Button") || cls.contains("Button")) c.buttons++;
-            if (cls.contains("EditText")) c.editTexts++;
-            if (cls.contains("WebView")) c.webViews++;
-            // Text and contentDescription are used transiently only to measure length or
-            // detect the generic send button label. They are never persisted or exported.
-            CharSequence raw = node.getText();
-            int length = raw == null ? 0 : raw.length();
-            if (length > 0) c.textNodes++;
-            if (length >= 24) c.longTextNodes++;
-            c.maxTextLen = Math.max(c.maxTextLen, length);
-            CharSequence description = node.getContentDescription();
-            String nodeId = node.getViewIdResourceName();
-            String id = nodeId == null ? "" : nodeId.toLowerCase(Locale.ROOT);
-            String label = ((raw == null ? "" : raw.toString()) + " "
-                + (description == null ? "" : description.toString())).trim().toLowerCase(Locale.ROOT);
-            boolean looksLikeSend =
-                "发送".equals(label) || "发送消息".equals(label) ||
-                "send".equals(label) || "send message".equals(label) ||
-                "提交".equals(label) ||
-                id.endsWith("/send") || id.endsWith("/send_button") || id.endsWith("/btn_send");
-            if (looksLikeSend) {
-                c.sendLabels++;
-                if (node.isClickable()) c.sendClickable++;
+            f.nodes++;
+            String cls = shortClass(n);
+            if (cls.contains("EditText")) f.editable++;
+            if (cls.contains("Button")) f.buttonCount++;
+            if (n.isClickable()) f.clickable++;
+            CharSequence txt = n.getText();
+            int len = txt == null ? 0 : txt.length();
+            if (len > 0) f.textNodes++;
+            f.maxTextLength = Math.max(f.maxTextLength, len);
+
+            String id = safeId(n);
+            String kind = labelKind(n);
+            // Keep a small sample of clickable elements, including icon-only buttons.
+            boolean candidate = n.isClickable() || cls.contains("Button") ||
+                kind.equals("send") || kind.equals("share") || kind.equals("copy");
+            if (candidate && f.controls.size() < 32) {
+                f.controls.add("path=" + path + " class=" + cls + " id=" + id +
+                    " rect=" + bounds(n) + " click=" + n.isClickable() +
+                    " enabled=" + n.isEnabled() + " label_kind=" + kind);
             }
-            int numChildren = Math.min(node.getChildCount(), 120);
-            for (int i = 0; i < numChildren; i++) {
-                if (c.nodes >= 360) { c.truncated = true; break; }
-                AccessibilityNodeInfo child = node.getChild(i);
+            if (len >= 24 && f.longTexts.size() < 18) {
+                f.longTexts.add("path=" + path + " class=" + cls +
+                    " rect=" + bounds(n) + " text_length=" + len +
+                    " child_count=" + n.getChildCount() + " click=" + n.isClickable());
+            }
+            for (int i = 0, count = Math.min(n.getChildCount(), 100); i < count; i++) {
+                if (f.nodes >= MAX_NODES) { f.truncated = true; break; }
+                AccessibilityNodeInfo child = n.getChild(i);
                 if (child != null) {
-                    try { inspect(child, depth + 1, c); }
+                    try { traverse(child, f, depth + 1, path + "." + i); }
                     finally { child.recycle(); }
                 }
             }
-        } catch (Exception e) { c.readErrors++; }
+        } catch (Exception e) { f.errors++; }
     }
 
-    private void save(SharedPreferences p, String summary) {
-        String when = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
-        p.edit().putString("snapshot", "time=" + when + "\n" + summary).apply();
-    }
-
-    @Override public void onInterrupt() {
-        // No speech or gestures to interrupt.
-    }
+    @Override public void onInterrupt() { /* No interaction to interrupt. */ }
 }
