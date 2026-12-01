@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -39,6 +40,121 @@ public final class QwenAutoSendService extends AccessibilityService {
             answerHandler.postDelayed(this,350L);
         }
     };
+
+    private static QwenAutoSendService quickInstance;
+    private android.widget.Button quickButton;
+    private boolean quickBusy;
+    private final java.util.concurrent.ExecutorService quickWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+    static void refreshQuickOverlay(){
+        QwenAutoSendService s=quickInstance;
+        if(s!=null)s.answerHandler.post(()->s.updateQuickOverlay());
+    }
+    @Override protected void onServiceConnected(){
+        super.onServiceConnected();quickInstance=this;updateQuickOverlay();
+    }
+    private void updateQuickOverlay(){
+        if(quickInstance!=this)return;
+        if(QuickCameraService.ready==null||quickBusy){removeQuickOverlay();return;}
+        if(quickButton!=null)return;
+        try{
+            android.widget.Button b=new android.widget.Button(this);
+            b.setText("拍照");b.setContentDescription("蓝星快捷拍照");b.setAllCaps(false);
+            b.setTextSize(16);b.setMinWidth(0);b.setMinimumWidth(0);
+            b.setPadding(8,4,8,4);
+            int dp=(int)(56*getResources().getDisplayMetrics().density);
+            android.view.WindowManager.LayoutParams lp=new android.view.WindowManager.LayoutParams(dp,dp,
+                android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                android.graphics.PixelFormat.TRANSLUCENT);
+            lp.gravity=android.view.Gravity.TOP|android.view.Gravity.END;
+            lp.y=(int)(120*getResources().getDisplayMetrics().density);
+            b.setOnClickListener(v->beginQuickCapture());
+            getSystemService(android.view.WindowManager.class).addView(b,lp);quickButton=b;
+            quickStatus("OVERLAY_READY");
+        }catch(Exception e){quickStatus("OVERLAY_FAILED_"+e.getClass().getSimpleName());}
+    }
+    private void removeQuickOverlay(){
+        if(quickButton==null)return;
+        try{getSystemService(android.view.WindowManager.class).removeViewImmediate(quickButton);}catch(Exception ignored){}
+        quickButton=null;
+    }
+    private void quickStatus(String status){
+        getSharedPreferences("probe",MODE_PRIVATE).edit().putString("quick_status",status).apply();
+    }
+    private boolean quickQwenReady(boolean checkDraft){
+        android.app.KeyguardManager km=getSystemService(android.app.KeyguardManager.class);
+        if(km!=null&&km.isKeyguardLocked())return false;
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        if(root==null)return false;
+        try{
+            if(root.getPackageName()==null||!TARGET.contentEquals(root.getPackageName()))return false;
+            if(!checkDraft)return true;
+            SendCandidates c=new SendCandidates();
+            try{findSafeSend(root,"0",c,0);return c.photoCount==0&&c.errors==0&&c.visited<400;}
+            finally{if(c.send!=null)c.send.recycle();}
+        }finally{root.recycle();}
+    }
+    private void quickDone(String status,boolean error){
+        quickStatus(status);quickBusy=false;updateQuickOverlay();
+        if(error)android.widget.Toast.makeText(this,"蓝星快捷拍照："+status,android.widget.Toast.LENGTH_LONG).show();
+    }
+    private void beginQuickCapture(){
+        if(quickBusy||QuickCameraService.ready==null)return;
+        SharedPreferences p=getSharedPreferences("probe",MODE_PRIVATE);
+        if(p.getBoolean("click_pending",false)&&System.currentTimeMillis()<p.getLong("click_expires_wall",0L)){
+            android.widget.Toast.makeText(this,"上一张图片尚未发送，请稍后重试",android.widget.Toast.LENGTH_SHORT).show();return;
+        }
+        quickBusy=true;removeQuickOverlay();quickStatus("USER_CLICK");
+        answerHandler.postDelayed(()->{
+            if(quickInstance!=this||QuickCameraService.ready==null){quickDone("CAMERA_NOT_READY",true);return;}
+            if(!quickQwenReady(true)){quickDone("请在千问前台且没有待发送图片时拍照",true);return;}
+            QuickCameraService.ready.capture((image,status)->{
+                if(image==null){quickDone(status,true);return;}
+                if(quickInstance!=this||QuickCameraService.ready==null){image.delete();quickDone("CANCELLED",true);return;}
+                quickStatus("PHOTO_CAPTURED");
+                File dir=new File(getCacheDir(),"outgoing");dir.mkdirs();
+                File prepared=new File(dir,"quick-prompt-"+System.currentTimeMillis()+".jpg");
+                String prompt=getSharedPreferences("probe",MODE_PRIVATE).getString("quick_prompt",LabActivity.DEFAULT_PROMPT);
+                quickWorker.execute(()->{
+                    try{
+                        QuickPromptImage.prepare(image,prepared,prompt);
+                        answerHandler.post(()->shareQuickPhoto(prepared));
+                    }catch(Exception|OutOfMemoryError e){prepared.delete();answerHandler.post(()->quickDone("PREP_FAILED_"+e.getClass().getSimpleName(),true));}
+                    finally{image.delete();}
+                });
+            });
+        },250L);
+    }
+    private void shareQuickPhoto(File photo){
+        if(quickInstance!=this||QuickCameraService.ready==null||!quickQwenReady(true)){photo.delete();quickDone("HANDOFF_CANCELLED_NOT_QWEN_OR_DRAFT",true);return;}
+        SharedPreferences p=getSharedPreferences("probe",MODE_PRIVATE);
+        try{
+            android.net.Uri uri=androidx.core.content.FileProvider.getUriForFile(this,getPackageName()+".files",photo);
+            android.content.Intent i=new android.content.Intent(android.content.Intent.ACTION_SEND).setPackage(TARGET).setType("image/jpeg");
+            i.putExtra(android.content.Intent.EXTRA_STREAM,uri);
+            i.setClipData(android.content.ClipData.newRawUri("image",uri));
+            i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION|android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            // Reset previous speech before new authorization, same send validator/poll used by manual mode.
+            answerHandler.removeCallbacks(answerPoll);
+            if(incrementalSpeech!=null){incrementalSpeech.shutdown();incrementalSpeech=null;}
+            boolean ok=p.edit().remove("answer_candidate").remove("answer_trace").remove("answer_change_count").remove("observe_until_wall")
+                .putString("answer_observer_status","WAITING_AUTO_SEND").putString("speech_status","WAITING_AUTO_SEND")
+                .putInt("speech_chunks",0).putInt("speech_queued_chars",0).putInt("speech_rewrite_pauses",0).putLong("speech_first_start_ms",-1L)
+                .putBoolean("click_pending",true).putLong("click_expires_wall",System.currentTimeMillis()+CLICK_TTL_MS)
+                .putString("click_status","PHOTO_SHARE_ARMED_WAITING_FOR_QWEN").commit();
+            if(!ok)throw new IllegalStateException("ARM_FAILED");
+            startActivity(i);
+            quickStatus("HANDOFF_REQUESTED bytes="+photo.length());
+            answerHandler.postDelayed(()->{
+                if(quickInstance!=this)return;
+                quickBusy=false;updateQuickOverlay();
+            },2500L);
+        }catch(Exception e){
+            p.edit().putBoolean("click_pending",false).putString("click_status","ABORTED_QUICK_HANDOFF").apply();
+            photo.delete();quickDone("HANDOFF_FAILED_"+e.getClass().getSimpleName(),true);
+        }
+    }
+
     private int serial;
 
     private static final class Finding {
@@ -209,7 +325,7 @@ public final class QwenAutoSendService extends AccessibilityService {
             Finding f = new Finding();
             traverse(root, f, 0, "0");
             StringBuilder out = new StringBuilder();
-            out.append("version=integrated-0.1.2\n");
+            out.append("version=integrated-0.1.5\n");
             out.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
             out.append("mode=").append(mode == 1 ? "SEND_COMPOSER" : mode == 2 ? "ANSWER_SCREEN" : "GENERAL").append('\n');
             out.append("sample=").append(++serial).append('\n');
@@ -315,6 +431,8 @@ public final class QwenAutoSendService extends AccessibilityService {
         if(incrementalSpeech!=null)incrementalSpeech.stop();
     }
     @Override public void onDestroy(){
+        if(quickInstance==this){quickInstance=null;removeQuickOverlay();stopService(new android.content.Intent(this,QuickCameraService.class));}
+        quickWorker.shutdownNow();
         answerHandler.removeCallbacks(answerPoll);
         if(incrementalSpeech!=null)incrementalSpeech.shutdown();
         super.onDestroy();

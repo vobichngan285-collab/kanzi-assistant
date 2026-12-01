@@ -74,11 +74,13 @@ public class LabActivity extends Activity {
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
         mainRoot=root;
-        label(root,"蓝星千问拍照与增量自动朗读实验 0.1.4");
+        label(root,"蓝星千问拍照与增量自动朗读实验 0.1.5");
         label(root,"新实验：拍照确认后，自动传图、发送并在千问生成回答时尝试朗读新增句子。默认启用朗读，可手动停止；原来成功的拍照发送逻辑不变。");
+        button(root,"开启快捷拍照悬浮按钮",()->enableQuickCamera());
+        button(root,"关闭快捷拍照",()->{stopService(new Intent(this,QuickCameraService.class));log("QUICK_CAMERA_STOP_REQUESTED");});
         button(root,"拍照识别（自动传图并发送）",()->cameraPrompt());
         button(root,"打开系统无障碍设置（启用整合实验服务）",()->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        button(root,"刷新自动发送与回答观察",()->{logAutoSendState();refreshAnswerObserver();});
+        button(root,"刷新自动发送与回答观察",()->{logAutoSendState();logQuickCamera();refreshAnswerObserver();});
         button(root,"停止本次自动朗读",()->{
             sendPrefs().edit().putBoolean("voice_enabled",false).commit();
             log("VOICE_USER_STOP requested=true");
@@ -121,7 +123,7 @@ public class LabActivity extends Activity {
         answerCandidateView.setTextIsSelectable(true);
         // Restore native selectable log node and scroll geometry from the verified v0.1.7 UI.
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.4");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.5");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -137,7 +139,7 @@ public class LabActivity extends Activity {
         installReaderDiagnostics();
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receive(i,"onNewIntent");}
-    @Override protected void onResume(){super.onResume();active=true;log("LIFECYCLE RESUME");logAutoSendState();maybeSendCameraPrompt();}
+    @Override protected void onResume(){super.onResume();active=true;log("LIFECYCLE RESUME");logAutoSendState();logQuickCamera();maybeSendCameraPrompt();}
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
         if(focused)maybeSendCameraPrompt();
@@ -292,6 +294,38 @@ public class LabActivity extends Activity {
         cameraFile=outgoing("camera-"+System.currentTimeMillis()+".jpg");Uri u=uri(cameraFile);
         Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);i.putExtra(MediaStore.EXTRA_OUTPUT,u);i.setClipData(ClipData.newRawUri("photo",u));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         startActivityForResult(i,CAMERA);
+    }
+
+    
+    private static final int QUICK_CAMERA_PERMISSION=515;
+    private void enableQuickCamera(){
+        if(!sendServiceEnabled()){Toast.makeText(this,"请先启用蓝星千问整合实验自动发送服务",Toast.LENGTH_LONG).show();return;}
+        if(checkSelfPermission(android.Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA},QUICK_CAMERA_PERMISSION);return;
+        }
+        startQuickCameraVisible();
+    }
+    private void startQuickCameraVisible(){
+        if(!active||!hasWindowFocus()){Toast.makeText(this,"请返回蓝星后再次开启",Toast.LENGTH_LONG).show();return;}
+        try{
+            sendPrefs().edit().putString("quick_prompt",prompt.getText().toString())
+                .putBoolean("voice_enabled",true).putString("quick_status","START_REQUESTED").apply();
+            startForegroundService(new Intent(this,QuickCameraService.class));
+            log("QUICK_CAMERA_START_REQUESTED");
+            Toast.makeText(this,"快捷模式已请求开启，请打开千问，点击悬浮拍照按钮",Toast.LENGTH_LONG).show();
+        }catch(Exception e){log("QUICK_CAMERA_START_FAILED "+e.getClass().getSimpleName());Toast.makeText(this,"快捷模式开启失败："+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show();}
+    }
+    @Override public void onRequestPermissionsResult(int req,String[] perms,int[] results){
+        super.onRequestPermissionsResult(req,perms,results);
+        if(req==QUICK_CAMERA_PERMISSION){
+            if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED){
+                new Handler(Looper.getMainLooper()).postDelayed(()->startQuickCameraVisible(),350);
+            }else log("QUICK_CAMERA_PERMISSION_DENIED");
+        }
+    }
+    private void logQuickCamera(){
+        log("QUICK_CAMERA camera="+sendPrefs().getString("quick_camera_status","NOT_STARTED")
+            +" overlay="+sendPrefs().getString("quick_status","NOT_STARTED"));
     }
 
     private android.content.SharedPreferences sendPrefs(){return getSharedPreferences("probe",MODE_PRIVATE);}
@@ -868,7 +902,7 @@ public class LabActivity extends Activity {
         int max=Math.min(1800,TextToSpeech.getMaxSpeechInputLength());int n=0;
         for(int p=0;p<t.length();){int e=Math.min(t.length(),p+max);if(e<t.length()&&Character.isHighSurrogate(t.charAt(e-1)))e--;String chunk=t.substring(p,e);int code=tts.speak(chunk,n==0?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD,null,"qwen-"+trial+"-"+n);log("TTS_ENQUEUE chunk="+n+" chars="+chunk.length()+" code="+code);n++;p=e;}
     }
-    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Send_Recovery_v014.txt");startActivityForResult(i,EXPORT);}
+    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Quick_Capture_v015.txt");startActivityForResult(i,EXPORT);}
     static String readText(InputStream in,int limit)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] a=new byte[8192];int n;while(b.size()<limit&&(n=in.read(a,0,Math.min(a.length,limit-b.size())))!=-1)b.write(a,0,n);return new String(b.toByteArray(),StandardCharsets.UTF_8);}
     @Override protected void onActivityResult(int req,int code,Intent data){
         super.onActivityResult(req,code,data);log("ACTIVITY_RESULT request="+req+" result="+code+" has_data="+(data!=null));

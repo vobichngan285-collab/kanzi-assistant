@@ -6,7 +6,7 @@ s=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenAutoSendService.j
 m=(b/"app/src/main/AndroidManifest.xml").read_text()
 x=(b/"app/src/main/res/xml/probe_accessibility.xml").read_text()
 g=(b/"app/build.gradle").read_text()
-assert "versionName '0.1.4'" in g and "versionCode 5" in g
+assert "versionName '0.1.5'" in g and "versionCode 6" in g
 assert "com.vobich.bluestar.qwenintegrated" in g
 assert m.count("android.intent.category.LAUNCHER")==1
 assert "QwenAutoSendService" in m and "BIND_ACCESSIBILITY_SERVICE" in m
@@ -67,3 +67,12 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(["java","-cp",d,"ComposerRegression"],check=True)
 assert '.putString("speech_status","WAITING_AUTO_SEND")' in j
 print("COMPOSER_RECORDED_PATH_REGRESSION=PASS")
+
+quick=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QuickCameraService.java").read_text()
+assert 'FOREGROUND_SERVICE_CAMERA' in m and 'android:foregroundServiceType="camera"' in m
+assert 'TYPE_ACCESSIBILITY_OVERLAY' in s and 'FLAG_NOT_FOCUSABLE' in s
+assert 'ImageReader.newInstance' in quick and 'TEMPLATE_STILL_CAPTURE' in quick
+assert 'ACTION_IMAGE_CAPTURE' not in quick and 'startActivity' not in quick
+assert 'startForegroundService(new Intent(this,QuickCameraService.class))' in j
+assert 'QuickPromptImage.prepare' in s and 'shareQuickPhoto' in s
+print("QUICK_CAPTURE_STATIC_GUARD=PASS")
