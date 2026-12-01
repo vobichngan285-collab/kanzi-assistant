@@ -28,14 +28,16 @@ public final class ReadOnlyProbeService extends AccessibilityService {
     }
 
 
-    private static final String SEND_PATH = "0.0.0.12.1.1.1";
     private static final long CLICK_TTL_MS = 20000L;
 
     private static final class SendCandidates {
         AccessibilityNodeInfo send;
-        int sendCount, photoCount, editCount, errors;
+        String sendPath = "-", photoPath = "-", editPath = "-";
+        int sendCount, photoCount, editCount, errors, visited;
     }
 
+    // Avoid reading or retaining user chat text; the only accepted label is
+    // an exact sender control name.
     private static boolean isSendLabel(AccessibilityNodeInfo node) {
         CharSequence text = node.getText();
         CharSequence description = node.getContentDescription();
@@ -46,31 +48,48 @@ public final class ReadOnlyProbeService extends AccessibilityService {
                 || "send".equals(value) || "send message".equals(value);
     }
 
-    private void findSafeSend(AccessibilityNodeInfo node, String path, SendCandidates result,
-                              int[] visited) {
-        if (node == null || visited[0]++ >= 220 || path.length() >= 70) return;
+    // Identify the composer by its descendants, not by its dynamic sibling
+    // index (.12 in older Qwen chats, .13 in the user's latest real log).
+    // Expected internal hierarchy is validated separately for fail-closed safety.
+    private void findSafeSend(AccessibilityNodeInfo node, String path,
+                              SendCandidates result, int depth) {
+        if (node == null || depth > 19 || result.visited >= 400) return;
+        result.visited++;
         try {
-            if (path.equals(SEND_PATH) && isSendLabel(node)
-                    && "FrameLayout".equals(shortClass(node))
+            if ("iv_photo".equals(safeId(node)) && node.isVisibleToUser()) {
+                result.photoCount++;
+                result.photoPath = path;
+            }
+            if ("EditText".equals(shortClass(node)) && node.isVisibleToUser()) {
+                result.editCount++;
+                result.editPath = path;
+            }
+            if (isSendLabel(node) && "FrameLayout".equals(shortClass(node))
                     && node.isEnabled() && node.isClickable() && node.isVisibleToUser()) {
                 result.sendCount++;
-                result.send = AccessibilityNodeInfo.obtain(node);
+                result.sendPath = path;
+                if (result.send == null) result.send = AccessibilityNodeInfo.obtain(node);
             }
-            if (path.contains(".12.0.") && "iv_photo".equals(safeId(node))
-                    && node.isVisibleToUser()) result.photoCount++;
-            if (path.contains(".12.1.") && "EditText".equals(shortClass(node))
-                    && node.isVisibleToUser()) result.editCount++;
-            int limit = Math.min(node.getChildCount(), 60);
-            for (int i = 0; i < limit && visited[0] < 220; i++) {
+            for (int i = 0, count = Math.min(node.getChildCount(), 80); i < count
+                    && result.visited < 400; i++) {
                 AccessibilityNodeInfo child = node.getChild(i);
                 if (child != null) {
-                    try { findSafeSend(child, path + "." + i, result, visited); }
+                    try { findSafeSend(child, path + "." + i, result, depth + 1); }
                     finally { child.recycle(); }
                 }
             }
-        } catch (Exception e) {
-            result.errors++;
-        }
+        } catch (Exception e) { result.errors++; }
+    }
+
+    private static boolean inSameComposer(SendCandidates c) {
+        if (c.photoCount != 1 || c.editCount != 1 || c.sendCount != 1) return false;
+        final String photoSuffix = ".0.0.0.0";
+        if (!c.photoPath.endsWith(photoSuffix)) return false;
+        String parent = c.photoPath.substring(0, c.photoPath.length() - photoSuffix.length());
+        // Both screenshots show identical inner layout. Only the outer sibling
+        // index changes as conversation content grows.
+        return c.editPath.equals(parent + ".1.0.0")
+                && c.sendPath.equals(parent + ".1.1.1");
     }
 
     /**
@@ -88,12 +107,14 @@ public final class ReadOnlyProbeService extends AccessibilityService {
         }
         SendCandidates c = new SendCandidates();
         try {
-            findSafeSend(root, "0", c, new int[]{0});
-            if (c.sendCount != 1 || c.photoCount != 1 || c.editCount != 1 || c.errors != 0) {
+            findSafeSend(root, "0", c, 0);
+            if (!inSameComposer(c) || c.errors != 0) {
                 // Never click if the expected photo composer is not independently verified.
                 prefs.edit().putString("click_status", "WAITING_FOR_EXPECTED_COMPOSER"
                     + " send=" + c.sendCount + " photo=" + c.photoCount
-                    + " edit=" + c.editCount + " errors=" + c.errors).apply();
+                    + " edit=" + c.editCount + " errors=" + c.errors
+                    + " photoPath=" + c.photoPath + " sendPath=" + c.sendPath
+                    + " editPath=" + c.editPath).apply();
                 return;
             }
             // Android AccessibilityNodeInfo performs a semantic click on the remote
@@ -113,13 +134,15 @@ public final class ReadOnlyProbeService extends AccessibilityService {
             boolean consumed = prefs.edit().putBoolean("click_pending", false)
                 .putString("click_status", "CLICK_ATTEMPT_STARTED_SEND_NODE"
                     + " bounds=" + sendBounds.flattenToString()
-                    + " photo=" + c.photoCount + " edit=" + c.editCount).commit();
+                    + " photo=" + c.photoCount + " edit=" + c.editCount
+                    + " sendPath=" + c.sendPath).commit();
             if (!consumed) return;
             boolean accepted = c.send.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             prefs.edit().putString("click_status",
                 (accepted ? "ACTION_CLICK_ACCEPTED_VERIFY_QWEN" : "ACTION_CLICK_REJECTED_NO_RETRY")
                 + " bounds=" + sendBounds.flattenToString()
-                + " photo=" + c.photoCount + " edit=" + c.editCount).apply();
+                + " photo=" + c.photoCount + " edit=" + c.editCount
+                + " sendPath=" + c.sendPath).apply();
         } catch (Exception e) {
             prefs.edit().putBoolean("click_pending", false)
                 .putString("click_status", "ABORTED_EXCEPTION_" + e.getClass().getSimpleName()).commit();
@@ -150,7 +173,7 @@ public final class ReadOnlyProbeService extends AccessibilityService {
             Finding f = new Finding();
             traverse(root, f, 0, "0");
             StringBuilder out = new StringBuilder();
-            out.append("version=0.1.3\n");
+            out.append("version=0.1.4\n");
             out.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
             out.append("mode=").append(mode == 1 ? "SEND_COMPOSER" : mode == 2 ? "ANSWER_SCREEN" : "GENERAL").append('\n');
             out.append("sample=").append(++serial).append('\n');

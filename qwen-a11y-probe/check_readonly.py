@@ -33,7 +33,10 @@ assert java.count(".performAction(")==1
 assert "AccessibilityNodeInfo.ACTION_CLICK" in java
 assert 'click_pending' in java and 'CLICK_TTL_MS = 20000L' in java
 assert 'photoCount != 1' in java and 'editCount != 1' in java
-assert 'sendCount != 1' in java and 'hasGeometry' in java
+assert 'inSameComposer(c)' in java and 'hasGeometry' in java
+assert 'sendPath.equals(parent + ".1.1.1")' in java
+assert 'editPath.equals(parent + ".1.0.0")' in java
+assert 'SEND_PATH' not in java
 assert 'ABORTED_INVALID_GEOMETRY' not in java
 assert 'sendBounds.width() > 20' in java
 assert 'getDisplayMetrics().widthPixels' not in java
@@ -42,6 +45,6 @@ assert "NO_CHAT_TEXT_SAVED_OR_EXPORTED" in java
 assert 'getRootInActiveWindow()' in java
 assert 'armed' in java
 assert "com.vobich.bluestar.qwenprobe" in gradle
-assert "versionName '0.1.3'" in gradle
+assert "versionName '0.1.4'" in gradle
 assert 'com.vobich.bluestar.freshreader' not in gradle+manifest
 print("CONTROLLED_SEND_GUARD=PASS; A11Y and Qwen nodes require vivo on-device testing")
