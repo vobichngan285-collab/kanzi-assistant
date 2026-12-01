@@ -8,15 +8,26 @@ def patch(name,fn):
 def once(s,a,b):
     assert s.count(a)==1,(a,s.count(a))
     return s.replace(a,b,1)
-decl='extern "C" void bd_phase(int); extern "C" void bd_report(int); extern "C" void bd_kai(int);\n'
+decl='extern "C" void bd_phase(int); extern "C" void bd_report(int); extern "C" void bd_kai(int); extern "C" void bd_require(int);\n'
 def pipeline(s):
     head=r'''
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <unistd.h>
 static std::atomic<int> bd_stage{0};
+static std::atomic<int> bd_strict{0};
+extern "C" void bd_set_strict(int m){bd_strict.store(m,std::memory_order_relaxed);}
 static std::atomic<unsigned long long> bd_counts[4][3][2]{};
 static std::atomic<unsigned long long> bd_kcounts[4][4]{};
+extern "C" void bd_require(int p){
+    int m=bd_strict.load(std::memory_order_relaxed);
+    if((m>=2&&p==1)||(m==3&&(p==2||p==3))){
+        auto n=bd_counts[p][1][1].load();
+        if(n==0){fprintf(stderr,"BD_ERROR STRICT_GPU_NO_HEAVY phase=%d mode=%d\n",p,m);fflush(stderr);_exit(5);}
+        fprintf(stderr,"BD_STRICT_GPU_PASS phase=%d heavy=%llu\n",p,n);fflush(stderr);
+    }
+}
 extern "C" void bd_phase(int p){bd_stage.store(p,std::memory_order_relaxed);}
 extern "C" void bd_reset(){
     for(int p=0;p<4;p++){
@@ -47,14 +58,14 @@ extern "C" void bd_report(int p){
 patch('source/core/Pipeline.cpp',pipeline)
 def omni(s):
     s=once(s,'Timer _t;\n    std::vector<int> imgIds;','Timer _t;\n    bd_phase(1); fprintf(stderr,"BD_VISION_BEGIN\\n"); fflush(stderr);\n    std::vector<int> imgIds;')
-    s=once(s,'mContext->vision_us += _t.durationInUs();','mContext->vision_us += _t.durationInUs();\n    fprintf(stderr,"BD_VISION_END internal_w=%d internal_h=%d image_tokens=%zu vision_us=%lld\\n",mVisionWidth,mVisionHeight,(size_t)std::count(imgIds.begin(),imgIds.end(),mVisionPad),(long long)_t.durationInUs()); fflush(stderr); bd_report(1); bd_phase(2);')
+    s=once(s,'mContext->vision_us += _t.durationInUs();','mContext->vision_us += _t.durationInUs();\n    fprintf(stderr,"BD_VISION_END internal_w=%d internal_h=%d image_tokens=%zu vision_us=%lld\\n",mVisionWidth,mVisionHeight,(size_t)std::count(imgIds.begin(),imgIds.end(),mVisionPad),(long long)_t.durationInUs()); fflush(stderr); bd_report(1); bd_require(1); bd_phase(2);')
     return '#include <algorithm>\n#include <cstdio>\n'+decl+s
 patch('transformers/llm/engine/src/omni.cpp',omni)
 def llm(s):
     a='mContext->prefill_us += _t.durationInUs();'
     start=s.index('std::vector<int> Llm::generate(MNN::Express::VARP')
     i=s.index(a,start)+len(a)
-    s=s[:i]+'\n    fprintf(stderr,"BD_PREFILL_END us=%lld\\n",(long long)mContext->prefill_us); fflush(stderr); bd_report(2); bd_phase(3);'+s[i:]
+    s=s[:i]+'\n    fprintf(stderr,"BD_PREFILL_END us=%lld\\n",(long long)mContext->prefill_us); fflush(stderr); bd_report(2); bd_require(2); bd_phase(3);'+s[i:]
     return '#include <cstdio>\n'+decl+s
 patch('transformers/llm/engine/src/llm.cpp',llm)
 def kai(s):

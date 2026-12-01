@@ -37,7 +37,15 @@ jobs:
           s=p.read_text()
           old='-pie -fPIE -s")'
           assert s.count(old)==1
-          p.write_text(s.replace(old,'-pie -fPIE")',1))
+          s=s.replace(old,'-pie -fPIE")',1)
+          old_shared='set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -s")'
+          assert s.count(old_shared)==1
+          p.write_text(s.replace(old_shared,'set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS}")',1))
+          p=Path("mnn/transformers/llm/engine/CMakeLists.txt")
+          s=p.read_text()
+          old='    target_link_libraries(llm_demo ${LLM_DEPS})'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,old+'\n    add_library(llm_worker SHARED ${CMAKE_CURRENT_LIST_DIR}/demo/llm_demo.cpp)\n    target_compile_definitions(llm_worker PRIVATE BD_JNI_WORKER=1)\n    target_link_libraries(llm_worker ${LLM_DEPS} dl)',1))
           PY
           cp mnn-vlm-lab/runner.cpp mnn/transformers/llm/engine/demo/llm_demo.cpp
           git -C mnn diff --check
@@ -50,7 +58,7 @@ jobs:
           test -f "$NDK/build/cmake/android.toolchain.cmake"
           KAI=OFF
           if [ "$VARIANT" = kai ]; then KAI=ON; fi
-          cmake -S mnn -B build -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DMNN_BUILD_FOR_ANDROID_COMMAND=ON -DMNN_BUILD_SHARED_LIBS=OFF -DMNN_SEP_BUILD=OFF -DMNN_BUILD_LLM=ON -DMNN_BUILD_LLM_OMNI=ON -DMNN_BUILD_OPENCV=ON -DMNN_IMGCODECS=ON -DMNN_OPENCL=ON -DMNN_USE_LOGCAT=OFF -DMNN_BUILD_TEST=OFF -DMNN_BUILD_BENCHMARK=OFF -DMNN_BUILD_TOOLS=OFF -DMNN_KLEIDIAI="$KAI" -DMNN_KLEIDIAI_DEFAULT_ON="$KAI" -DLLM_SUPPORT_HTTP_RESOURCE=OFF
+          cmake -S mnn -B build -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DMNN_BUILD_FOR_ANDROID_COMMAND=ON -DMNN_BUILD_SHARED_LIBS=OFF -DMNN_SEP_BUILD=OFF -DMNN_BUILD_LLM=ON -DMNN_BUILD_LLM_OMNI=ON -DMNN_BUILD_OPENCV=ON -DMNN_IMGCODECS=ON -DMNN_OPENCL=ON -DMNN_USE_LOGCAT=OFF -DMNN_BUILD_TEST=OFF -DMNN_BUILD_BENCHMARK=OFF -DMNN_BUILD_TOOLS=OFF -DMNN_KLEIDIAI="$KAI" -DMNN_KLEIDIAI_DEFAULT_ON="$KAI" -DLLM_SUPPORT_HTTP_RESOURCE=OFF
           cmake --build build --target llm_demo -j 2
           EXE=$(find build -type f -name llm_demo -print -quit)
           test -s "$EXE"
@@ -72,6 +80,24 @@ jobs:
             grep -E 'kai_run_(matmul|imatmul)_' "native/$VARIANT-symbols.txt" || { echo "::error::KleidiAI kernels missing in kai binary"; exit 1; }
           else
             if grep -E 'kai_run_(matmul|imatmul)_' "native/$VARIANT-symbols.txt"; then echo "::error::Unexpected KleidiAI kernels in plain binary"; exit 1; fi
+          fi
+          if [ "$VARIANT" = kai ]; then
+            cmake --build build --target llm_worker -j 2
+            WORKER=$(find build -type f -name libllm_worker.so -print -quit)
+            test -s "$WORKER"
+            cp "$WORKER" native/libmnnvlm_worker.so
+            readelf -h "$WORKER" > native/worker-elf.txt
+            grep -q 'DYN' native/worker-elf.txt
+            grep -q AArch64 native/worker-elf.txt
+            readelf -l "$WORKER" > native/worker-segments.txt
+            if grep -q INTERP native/worker-segments.txt; then echo "::error::Worker is not a JNI shared library"; exit 1; fi
+            readelf -Ws "$WORKER" > native/worker-symbols.txt
+            grep -q Java_com_vobich_bluestar_mnnvlmlab_GpuService_nativeRun native/worker-symbols.txt
+            for symbol in bd_report bd_reset bd_phase bd_require; do
+              grep -E "[[:space:]]$symbol$" native/worker-symbols.txt
+            done
+            readelf -d "$WORKER" > native/worker-deps.txt
+            if grep -E 'NEEDED.*(libMNN|libllm|libc\+\+_shared|libomp)' native/worker-deps.txt; then echo "::error::Unexpected JNI dependency"; exit 1; fi
           fi
           echo "BD_NATIVE_PROOF_PASS variant=$VARIANT"
           grep -E 'MNN_(KLEIDIAI|OPENCL|BUILD_LLM|IMGCODECS)' build/CMakeCache.txt > "native/$VARIANT-config.txt"
@@ -148,23 +174,25 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose --print-certs "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.mnnvlmlab' versionCode='1' versionName='0.1.6'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.mnnvlmlab' versionCode='2' versionName='0.1.7'" badging.txt
           python - "$APK" <<'PY'
           import pathlib,zipfile,hashlib,sys
           with zipfile.ZipFile(sys.argv[1]) as z:
               for v in ['plain','kai']:
                   p=pathlib.Path(v)/f'libmnnvlm_{v}.so'
                   assert hashlib.sha256(z.read('lib/arm64-v8a/'+p.name)).hexdigest()==hashlib.sha256(p.read_bytes()).hexdigest()
+              p=pathlib.Path('kai/libmnnvlm_worker.so')
+              assert hashlib.sha256(z.read('lib/arm64-v8a/'+p.name)).hexdigest()==hashlib.sha256(p.read_bytes()).hexdigest()
               assert z.read('assets/weights.json')==pathlib.Path('mnn-vlm-lab/app/src/main/assets/weights.json').read_bytes()
               assert not any(n.endswith('.mnn.weight') for n in z.namelist())
           PY
           mkdir -p release
-          cp "$APK" release/BlueStar_MNN_VLM_Lab_0.1.6.apk
-          cp mnn-vlm-lab/README.md mnn-vlm-lab/app/src/main/assets/weights.json plain/plain-config.txt kai/kai-config.txt plain/plain-deps.txt kai/kai-deps.txt badging.txt release/
+          cp "$APK" release/BlueStar_MNN_VLM_Lab_0.1.7.apk
+          cp mnn-vlm-lab/README.md mnn-vlm-lab/app/src/main/assets/weights.json plain/plain-config.txt kai/kai-config.txt plain/plain-deps.txt kai/kai-deps.txt kai/worker-deps.txt kai/worker-elf.txt badging.txt release/
           (cd release && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: bluestar-mnn-vlm-v016
+          name: bluestar-mnn-vlm-v017
           path: release/
   publish:
     needs: build
@@ -174,7 +202,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: bluestar-mnn-vlm-v016
+          name: bluestar-mnn-vlm-v017
           path: release
       - name: Publish verified experimental APK
         env:
@@ -183,4 +211,4 @@ jobs:
         run: |
           set -euo pipefail
           (cd release && sha256sum -c SHA256SUMS.txt)
-          gh release create bluestar-mnn-vlm-v016-20261201 release/* --target "$GITHUB_SHA" --title "蓝星MNN视觉实验室 0.1.6" --notes-file release/README.md --prerelease
+          gh release create bluestar-mnn-vlm-v017-20261201 release/* --target "$GITHUB_SHA" --title "蓝星MNN视觉实验室 0.1.7" --notes-file release/README.md --prerelease
