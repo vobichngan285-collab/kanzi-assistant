@@ -74,7 +74,7 @@ public class LabActivity extends Activity {
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
         mainRoot=root;
-        label(root,"蓝星千问拍照与增量自动朗读实验 0.1.5");
+        label(root,"蓝星千问拍照与增量自动朗读实验 0.1.6");
         label(root,"新实验：拍照确认后，自动传图、发送并在千问生成回答时尝试朗读新增句子。默认启用朗读，可手动停止；原来成功的拍照发送逻辑不变。");
         button(root,"开启快捷拍照悬浮按钮",()->enableQuickCamera());
         button(root,"关闭快捷拍照",()->{stopService(new Intent(this,QuickCameraService.class));log("QUICK_CAMERA_STOP_REQUESTED");});
@@ -102,7 +102,7 @@ public class LabActivity extends Activity {
         button(root,"重试读取分享回复",()->loadSharedPage(shareLink.getText().toString()));
         button(root,"停止朗读",()->{if(tts!=null)tts.stop();log("TTS_STOP");});
         button(root,"导出诊断日志",()->export());
-        button(root,"清空诊断日志",()->{history.setLength(0);log("LOG_RESET");});
+        button(root,"清空诊断日志",()->{history.setLength(0);QuickTrace.clear(this);log("LOG_RESET");});
         webStatus=label(root,"网页回传：等待分享链接");
         shareLink=new EditText(this);shareLink.setSingleLine(true);shareLink.setHint("也可手动粘贴千问公开分享链接");root.addView(shareLink);
         httpStatus=label(root,"HTTPS 对照：等待测试");
@@ -123,7 +123,7 @@ public class LabActivity extends Activity {
         answerCandidateView.setTextIsSelectable(true);
         // Restore native selectable log node and scroll geometry from the verified v0.1.7 UI.
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.5");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.6");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -902,7 +902,7 @@ public class LabActivity extends Activity {
         int max=Math.min(1800,TextToSpeech.getMaxSpeechInputLength());int n=0;
         for(int p=0;p<t.length();){int e=Math.min(t.length(),p+max);if(e<t.length()&&Character.isHighSurrogate(t.charAt(e-1)))e--;String chunk=t.substring(p,e);int code=tts.speak(chunk,n==0?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD,null,"qwen-"+trial+"-"+n);log("TTS_ENQUEUE chunk="+n+" chars="+chunk.length()+" code="+code);n++;p=e;}
     }
-    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Quick_Capture_v015.txt");startActivityForResult(i,EXPORT);}
+    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Quick_Handoff_v016.txt");startActivityForResult(i,EXPORT);}
     static String readText(InputStream in,int limit)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] a=new byte[8192];int n;while(b.size()<limit&&(n=in.read(a,0,Math.min(a.length,limit-b.size())))!=-1)b.write(a,0,n);return new String(b.toByteArray(),StandardCharsets.UTF_8);}
     @Override protected void onActivityResult(int req,int code,Intent data){
         super.onActivityResult(req,code,data);log("ACTIVITY_RESULT request="+req+" result="+code+" has_data="+(data!=null));
@@ -941,7 +941,7 @@ public class LabActivity extends Activity {
             if(code!=RESULT_OK)return;
             if(req==PICK&&data!=null&&data.getData()!=null)importPhoto(data.getData());
             if(req==CAMERA&&cameraFile!=null&&cameraFile.length()>0){photo=cameraFile;mime="image/jpeg";refreshPhoto();log("CAMERA_CAPTURE bytes="+photo.length());}
-            if(req==EXPORT&&data!=null&&data.getData()!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException("export stream null");out.write(history.toString().getBytes(StandardCharsets.UTF_8));}Toast.makeText(this,"诊断日志已保存",Toast.LENGTH_SHORT).show();}
+            if(req==EXPORT&&data!=null&&data.getData()!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException("export stream null");out.write((history.toString()+"\nQUICK_TRACE_METADATA_ONLY\n"+QuickTrace.read(this)+"\nFINAL_SEND_STATE="+sendPrefs().getString("click_status","NOT_TRIED")+"\nFINAL_OBSERVER_STATUS="+sendPrefs().getString("answer_observer_status","NOT_STARTED")+"\n"+sendPrefs().getString("answer_trace","NO_EVENTS")+"\nspeech_status="+sendPrefs().getString("speech_status","NOT_STARTED")+"\nspeech_chunks="+sendPrefs().getInt("speech_chunks",0)+"\nspeech_queued_chars="+sendPrefs().getInt("speech_queued_chars",0)+"\nspeech_first_start_ms="+sendPrefs().getLong("speech_first_start_ms",-1L)+"\ncandidate_chars="+sendPrefs().getString("answer_candidate","").length()+"\nNO_ANSWER_TEXT_IN_EXPORTED_LOG\n").getBytes(StandardCharsets.UTF_8));}Toast.makeText(this,"诊断日志已保存",Toast.LENGTH_SHORT).show();}
         }catch(Exception e){log("RESULT_ERROR "+e);}
     }
 }

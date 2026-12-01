@@ -6,7 +6,7 @@ s=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenAutoSendService.j
 m=(b/"app/src/main/AndroidManifest.xml").read_text()
 x=(b/"app/src/main/res/xml/probe_accessibility.xml").read_text()
 g=(b/"app/build.gradle").read_text()
-assert "versionName '0.1.5'" in g and "versionCode 6" in g
+assert "versionName '0.1.6'" in g and "versionCode 7" in g
 assert "com.vobich.bluestar.qwenintegrated" in g
 assert m.count("android.intent.category.LAUNCHER")==1
 assert "QwenAutoSendService" in m and "BIND_ACCESSIBILITY_SERVICE" in m
@@ -76,3 +76,21 @@ assert 'ACTION_IMAGE_CAPTURE' not in quick and 'startActivity' not in quick
 assert 'startForegroundService(new Intent(this,QuickCameraService.class))' in j
 assert 'QuickPromptImage.prepare' in s and 'shareQuickPhoto' in s
 print("QUICK_CAPTURE_STATIC_GUARD=PASS")
+
+bridge=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QuickHandoffActivity.java").read_text()
+assert 'android:name=".QuickHandoffActivity" android:exported="false"' in m
+assert 'activity.startActivity(i)' in s and 'activity.hasWindowFocus()' in s
+assert 'clearQuickTicket(false)' in s and 'QUICK_TRACE_METADATA_ONLY' in j
+assert 'hasWindowFocus()' in bridge and 'ACTION_IMAGE_CAPTURE' not in bridge
+# Preserve capture, prompt image, manual share, and established send/observer/TTS semantics.
+import subprocess
+base="f6710dfcaafa619c268c6f7af87293c94dab6d99"
+folder="qwen-integrated-lab/app/src/main/java/com/vobich/bluestar/qwenintegrated/"
+def old(name):return subprocess.check_output(["git","show",base+":"+folder+name],text=True)
+def section(t,a,b):return t[t.index(a):t.index(b,t.index(a))]
+assert section(s,"private static boolean inSameComposer(","@Override public void onAccessibilityEvent") == section(old("QwenAutoSendService.java"),"private static boolean inSameComposer(","@Override public void onAccessibilityEvent")
+assert section(j,"void sharePromptImage(){","String pkg()") == section(old("LabActivity.java"),"void sharePromptImage(){","String pkg()")
+assert quick.replace('        QuickTrace.add(this,"CAMERA "+value);\\n','')==old("QuickCameraService.java")
+for n in ["QwenAnswerObserver.java","IncrementalSpeechController.java","QuickPromptImage.java"]:
+    assert (b/"app/src/main/java/com/vobich/bluestar/qwenintegrated"/n).read_text()==old(n),n
+print("HANDOFF_ONLY_FROZEN_CORE_GUARD=PASS")

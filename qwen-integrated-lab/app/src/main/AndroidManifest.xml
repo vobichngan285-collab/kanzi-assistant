@@ -16,6 +16,7 @@
   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
  </activity>
+ <activity android:name=".QuickHandoffActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="com.vobich.bluestar.qwenintegrated.handoff" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"/>
  <activity android:name=".ReaderCheckActivity" android:exported="false" android:label="蓝星读屏对照"/>
  <provider android:name="androidx.core.content.FileProvider" android:authorities="com.vobich.bluestar.qwenintegrated.files" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths"/></provider>
  <service android:name=".QuickCameraService" android:exported="false" android:foregroundServiceType="camera"/>

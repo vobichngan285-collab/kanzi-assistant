@@ -30,6 +30,7 @@ public final class QuickCameraService extends Service {
     interface Callback { void complete(File image,String status); }
     private void status(String value){
         getSharedPreferences("probe",MODE_PRIVATE).edit().putString("quick_camera_status",value).apply();
+        QuickTrace.add(this,"CAMERA "+value);
     }
     @Override public void onCreate(){
         super.onCreate();
