@@ -1,0 +1,21 @@
+from pathlib import Path
+s = Path("qwen-bridge-lab/app/src/main/java/com/vobich/bluestar/qwenbridge/LabActivity.java").read_text(encoding="utf-8")
+m = Path("qwen-bridge-lab/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+checks = [
+    "ScrollView scroll=new ScrollView(this);",
+    "LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);",
+    "scroll.addView(root);setContentView(scroll);",
+    "TextView t=new TextView(this);t.setTextSize(16);t.setText(s);root.addView(t);",
+    "Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setOnClickListener",
+    "shareWeb=new WebView(this);",
+    "logOwnAccessibility(",
+]
+for check in checks:
+    if check not in s:
+        raise SystemExit("v0.1.6 accessibility baseline changed: " + check)
+for banned in ("setScreenReaderFocusable(", "IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS", "setImportantForAccessibility("):
+    if banned in s:
+        raise SystemExit("Accessibility-sensitive override requires separate review: " + banned)
+if ".ReaderCheckActivity" not in m or "Theme.Material.Light.NoActionBar" not in m or "BIND_ACCESSIBILITY_SERVICE" in m:
+    raise SystemExit("Baseline app manifest changed")
+print("Static accessibility baseline guard passed; physical screen-reader validation remains mandatory.")

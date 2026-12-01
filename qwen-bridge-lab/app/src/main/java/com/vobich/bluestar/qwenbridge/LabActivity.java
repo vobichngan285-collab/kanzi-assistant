@@ -22,7 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public class LabActivity extends Activity {
-    static final int PICK=101, CAMERA=102, EXPORT=103, SHARE_RESULT=104;
+    static final int PICK=101, CAMERA=102, EXPORT=103, SHARE_RESULT=104, CAMERA_PROMPT=105;
     static final String DEFAULT_PKG="com.aliyun.tongyi";
     static final String DEFAULT_PROMPT="请准确识别图片中的全部可见文字，按自然阅读顺序原样输出，不要解释、总结、补写或添加标题。";
     final StringBuilder history=new StringBuilder();
@@ -38,6 +38,7 @@ public class LabActivity extends Activity {
     WebView shareWeb;
     LinearLayout mainRoot;
     boolean preparingPromptImage=false;
+    long cameraSendDeadline=0;
     TextView webStatus;
     EditText shareLink;
     final Handler webHandler=new Handler(Looper.getMainLooper());
@@ -70,9 +71,9 @@ public class LabActivity extends Activity {
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
         mainRoot=root;
-        label(root,"蓝星千问通信实验室 0.1.6");
+        label(root,"蓝星千问通信实验室 0.1.7");
         label(root,"独立实验 · 支持系统读屏 · 不新增无障碍服务 · 仅处理主动分享的公开网页");
-        label(root,"本轮恢复旧版原生界面，保留自动正文朗读与3L实验。日志会记录公开可见文字，请使用非敏感测试图。");
+        label(root,"保留已验证的读屏和自动朗读；新增3M拍照直传、3N入口检查、3O对话打开实验。请使用非敏感测试图。");
         webStatus=label(root,"网页回传：等待分享链接");
         shareLink=new EditText(this);shareLink.setSingleLine(true);shareLink.setHint("也可手动粘贴千问公开分享链接");root.addView(shareLink);
         button(root,"重新读取分享网页",()->loadSharedPage(shareLink.getText().toString()));
@@ -111,10 +112,13 @@ public class LabActivity extends Activity {
         button(root,"3J. 复制提示词 + 仅传图（本轮推荐，需在千问手动粘贴）",()->copyAndShare());
         button(root,"3K. 固定对话测试：复制长期指令并打开千问",()->fixedChat());
         button(root,"3L. 传送带识别指令的图片，不粘贴提示词",()->sharePromptImage());
+        button(root,"3M. 拍照后直接传给千问，仍需手动发送",()->cameraPrompt());
+        button(root,"3N. 检查千问标准系统任务入口",()->probeStandardRoutes());
+        button(root,"3O. 用公开分享链接打开千问对话",()->openQwenPublicLink());
         label(root,"3K：在千问粘贴并发送长期指令，返回本工具后用3A传图；确认是否仍在同一对话，并尝试发送。");
         label(root,"回复回传：千问生成结束后使用其分享功能选本工具，或复制回复再返回点击4A。");
         label(root,"手动记录千问界面实际表现（返回本实验室后点击）");
-        for(String s:new String[]{"图片已出现","提示词已出现","提示词未出现","提示不支持此格式","需手动点击发送","已自动发送","固定对话仍为原会话","固定对话变为新会话","固定指令生效","固定指令未生效","剪贴板粘贴成功","剪贴板粘贴失败","返回蓝星后千问仍在生成","返回蓝星后生成中断","千问回复支持文字分享","千问回复仅支持复制","千问无文字分享/复制","回复分享仅链接"})button(root,s,()->log("USER_OBSERVATION "+s));
+        for(String s:new String[]{"图片已出现","提示词已出现","提示词未出现","提示不支持此格式","需手动点击发送","已自动发送","固定对话仍为原会话","固定对话变为新会话","固定指令生效","固定指令未生效","剪贴板粘贴成功","剪贴板粘贴失败","返回蓝星后千问仍在生成","返回蓝星后生成中断","千问回复支持文字分享","千问回复仅支持复制","千问无文字分享/复制","回复分享仅链接","3O打开原对话","3O仅打开千问首页","3O未能打开千问"})button(root,s,()->log("USER_OBSERVATION "+s));
         label(root,"千问回复（文字分享自动接收；或手动复制后在本页粘贴）");
         result=new EditText(this);result.setMinLines(4);result.setHint("等待文字分享，或长按粘贴");root.addView(result);
         button(root,"4A. 粘贴剪贴板并朗读（手动触发）",()->paste());
@@ -123,7 +127,7 @@ public class LabActivity extends Activity {
         button(root,"5. 导出完整诊断 TXT",()->export());
         button(root,"清空诊断记录",()->{history.setLength(0);log("LOG_RESET");});
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.6");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.7");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -138,9 +142,10 @@ public class LabActivity extends Activity {
         receive(getIntent(),"onCreate");
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receive(i,"onNewIntent");}
-    @Override protected void onResume(){super.onResume();active=true;log("LIFECYCLE RESUME");}
+    @Override protected void onResume(){super.onResume();active=true;log("LIFECYCLE RESUME");maybeSendCameraPrompt();}
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
+        if(focused)maybeSendCameraPrompt();
         if(focused&&mainRoot!=null){
             final View decor=getWindow().getDecorView();
             decor.postDelayed(()->{if(!isDestroyed()&&hasWindowFocus())logOwnAccessibility("FOCUS_500");},500);
@@ -274,6 +279,66 @@ public class LabActivity extends Activity {
         Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);i.putExtra(MediaStore.EXTRA_OUTPUT,u);i.setClipData(ClipData.newRawUri("photo",u));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         startActivityForResult(i,CAMERA);
     }
+
+    void cameraPrompt(){
+        if(preparingPromptImage||cameraSendDeadline>0)throw new IllegalStateException("已有拍照任务");
+        savePrefs();
+        cameraFile=outgoing("camera-prompt-"+System.currentTimeMillis()+".jpg");
+        Uri u=uri(cameraFile);
+        Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        i.putExtra(MediaStore.EXTRA_OUTPUT,u);i.setClipData(ClipData.newRawUri("photo",u));
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        log("CAMERA_PROMPT_OPEN user_requested=true");
+        startActivityForResult(i,CAMERA_PROMPT);
+    }
+    void maybeSendCameraPrompt(){
+        if(cameraSendDeadline==0)return;
+        if(SystemClock.elapsedRealtime()>cameraSendDeadline){
+            cameraSendDeadline=0;log("CAMERA_PROMPT_CANCEL expired=true");return;
+        }
+        if(!active||!hasWindowFocus()||isDestroyed())return;
+        cameraSendDeadline=0;
+        log("CAMERA_PROMPT_HANDOFF foreground=true");
+        try{sharePromptImage();}catch(Exception e){log("CAMERA_PROMPT_ERROR "+e.getClass().getSimpleName());Toast.makeText(this,"拍照直传失败，请用3L",Toast.LENGTH_LONG).show();}
+    }
+    void probeRoute(String name,Intent i){
+        i.setPackage(pkg());
+        try{
+            List<ResolveInfo> matches=getPackageManager().queryIntentActivities(i,PackageManager.MATCH_DEFAULT_ONLY);
+            log("STANDARD_ROUTE name="+name+" count="+matches.size()+" resolve_only=true");
+            for(ResolveInfo r:matches){
+                ActivityInfo a=r.activityInfo;
+                if(a!=null)log("STANDARD_ROUTE_TARGET name="+name+" component="+a.packageName+"/"+a.name+" exported="+a.exported+" permission="+a.permission);
+            }
+        }catch(Exception e){log("STANDARD_ROUTE_ERROR name="+name+" type="+e.getClass().getSimpleName());}
+    }
+    void probeStandardRoutes(){
+        savePrefs();log("STANDARD_PROBE_BEGIN standard_android_actions_only=true no_launch=true");
+        probeRoute("SEND_MULTIPLE_IMAGES",new Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg"));
+        probeRoute("PROCESS_TEXT",new Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain"));
+        probeRoute("VIEW_IMAGE",new Intent(Intent.ACTION_VIEW).setType("image/jpeg"));
+        probeRoute("GET_CONTENT_IMAGE",new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE));
+        probeRoute("SEARCH",new Intent(Intent.ACTION_SEARCH));
+        probeRoute("WEB_SEARCH",new Intent(Intent.ACTION_WEB_SEARCH));
+        probeRoute("ASSIST",new Intent(Intent.ACTION_ASSIST));
+        probeRoute("VOICE_COMMAND",new Intent(Intent.ACTION_VOICE_COMMAND));
+        String link=publicShareLink(shareLink.getText().toString());
+        if(!link.isEmpty())probeRoute("VIEW_USER_SHARED_DIALOG",new Intent(Intent.ACTION_VIEW,Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE));
+        else log("STANDARD_ROUTE_SKIPPED name=VIEW_USER_SHARED_DIALOG no_user_share_link=true");
+        log("STANDARD_PROBE_END resolver_metadata_only=true auto_submit_or_share_not_proven=true");
+        Toast.makeText(this,"系统入口检查完成，请导出日志",Toast.LENGTH_LONG).show();
+    }
+    void openQwenPublicLink(){
+        String link=publicShareLink(shareLink.getText().toString());
+        if(link.isEmpty()){Toast.makeText(this,"请先分享一条千问回复到蓝星",Toast.LENGTH_LONG).show();return;}
+        Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg());
+        List<ResolveInfo> matches=getPackageManager().queryIntentActivities(i,PackageManager.MATCH_DEFAULT_ONLY);
+        log("PUBLIC_DIALOG_OPEN count="+matches.size()+" user_requested=true link_redacted=true");
+        if(matches.isEmpty()){Toast.makeText(this,"千问未声明支持直接打开此公开链接",Toast.LENGTH_LONG).show();return;}
+        startActivity(i);
+        log("PUBLIC_DIALOG_LAUNCHED navigation_only=true");
+    }
+
     void importPhoto(Uri u)throws IOException{
         String t=getContentResolver().getType(u);mime=t!=null&&t.startsWith("image/")?t:"image/*";
         String ext="image/png".equals(mime)?".png":"image/webp".equals(mime)?".webp":"image/heic".equals(mime)?".heic":"image/jpeg".equals(mime)?".jpg":".img";
@@ -558,7 +623,7 @@ public class LabActivity extends Activity {
                     conn=(javax.net.ssl.HttpsURLConnection)url.openConnection();
                     conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(7000);conn.setReadTimeout(7000);
                     conn.setRequestProperty("Accept","text/html,application/xhtml+xml");
-                    conn.setRequestProperty("User-Agent","BlueStarShareDiagnostics/0.1.6");
+                    conn.setRequestProperty("User-Agent","BlueStarShareDiagnostics/0.1.7");
                     conn.setRequestProperty("Accept-Language","zh-CN,zh;q=0.9");
                     int status=conn.getResponseCode();
                     if(status>=300&&status<400){
@@ -655,6 +720,14 @@ public class LabActivity extends Activity {
             if(req==SHARE_RESULT){
                 CharSequence t=data==null?null:data.getCharSequenceExtra(Intent.EXTRA_TEXT);log("SHARE_CALLBACK chars="+(t==null?0:t.length())+" action="+(data==null?"none":data.getAction())+" type="+(data==null?"none":data.getType())+" has_uri="+(data!=null&&data.getData()!=null)+" result_code="+code);
                 if(t!=null&&t.length()>0)handleInbound(t.toString(),"ACTIVITY_RESULT");return;
+            }
+            if(req==CAMERA_PROMPT){
+                if(code!=RESULT_OK){cameraSendDeadline=0;log("CAMERA_PROMPT_CANCEL user_cancelled=true");return;}
+                if(cameraFile==null||!cameraFile.isFile()||cameraFile.length()==0){cameraSendDeadline=0;log("CAMERA_PROMPT_EMPTY");Toast.makeText(this,"没有获得拍摄照片",Toast.LENGTH_SHORT).show();return;}
+                photo=cameraFile;mime="image/jpeg";refreshPhoto();
+                log("CAMERA_PROMPT_CAPTURE bytes="+photo.length());
+                cameraSendDeadline=SystemClock.elapsedRealtime()+5000;
+                maybeSendCameraPrompt();return;
             }
             if(code!=RESULT_OK)return;
             if(req==PICK&&data!=null&&data.getData()!=null)importPhoto(data.getData());
