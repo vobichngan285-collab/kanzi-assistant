@@ -20,7 +20,12 @@ public final class QwenAutoSendService extends AccessibilityService {
     private static final long SAMPLE_EVERY_MS = 900;
     private static final int MAX_NODES = 400;
     private final Handler answerHandler=new Handler(Looper.getMainLooper());
+    private QwenStreamingSpeaker streamingSpeaker;
     private long lastSample;
+    @Override protected void onServiceConnected(){
+        super.onServiceConnected();
+        streamingSpeaker=new QwenStreamingSpeaker(this,getSharedPreferences("probe",MODE_PRIVATE));
+    }
     private final Runnable answerPoll=new Runnable(){
         @Override public void run(){
             SharedPreferences prefs=getSharedPreferences("probe",MODE_PRIVATE);
@@ -28,8 +33,11 @@ public final class QwenAutoSendService extends AccessibilityService {
             AccessibilityNodeInfo window=null;
             try{
                 window=getRootInActiveWindow();
-                if(window!=null && window.getPackageName()!=null && TARGET.contentEquals(window.getPackageName()))
+                if(window!=null && window.getPackageName()!=null && TARGET.contentEquals(window.getPackageName())){
                     QwenAnswerObserver.sample(window,prefs);
+                    if(streamingSpeaker!=null)
+                        streamingSpeaker.tick(prefs.getLong("observe_start_elapsed",-1L));
+                }
             }catch(Exception e){prefs.edit().putString("answer_observer_status","OBSERVE_EXCEPTION_"+e.getClass().getSimpleName()).apply();}
             finally{if(window!=null)window.recycle();}
             answerHandler.postDelayed(this,350L);
@@ -197,7 +205,7 @@ public final class QwenAutoSendService extends AccessibilityService {
             Finding f = new Finding();
             traverse(root, f, 0, "0");
             StringBuilder out = new StringBuilder();
-            out.append("version=integrated-0.1.1\n");
+            out.append("version=integrated-0.1.2\n");
             out.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
             out.append("mode=").append(mode == 1 ? "SEND_COMPOSER" : mode == 2 ? "ANSWER_SCREEN" : "GENERAL").append('\n');
             out.append("sample=").append(++serial).append('\n');
@@ -299,5 +307,9 @@ public final class QwenAutoSendService extends AccessibilityService {
     }
 
     @Override public void onInterrupt() { answerHandler.removeCallbacks(answerPoll); }
-    @Override public void onDestroy(){answerHandler.removeCallbacks(answerPoll);super.onDestroy();}
+    @Override public void onDestroy(){
+        answerHandler.removeCallbacks(answerPoll);
+        if(streamingSpeaker!=null)streamingSpeaker.close();
+        super.onDestroy();
+    }
 }

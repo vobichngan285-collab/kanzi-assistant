@@ -74,11 +74,11 @@ public class LabActivity extends Activity {
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
         mainRoot=root;
-        label(root,"蓝星千问拍照发送与回答增量实验 0.1.1");
-        label(root,"点击拍照识别，拍摄确认后将自动把照片交给千问，并尝试自动发送。请先启用本实验的无障碍服务。");
+        label(root,"蓝星千问拍照发送与增量朗读实验 0.1.2");
+        label(root,"拍照确认后自动发送到千问。本版尝试在千问回答生成时逐句朗读，每段只入队一次。如需随时终止，请点击停止朗读。");
         button(root,"拍照识别（自动传图并发送）",()->cameraPrompt());
         button(root,"打开系统无障碍设置（启用整合实验服务）",()->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        button(root,"刷新自动发送与回答观察",()->{logAutoSendState();refreshAnswerObserver();});
+        button(root,"刷新发送、回答及朗读状态",()->{logAutoSendState();refreshAnswerObserver();});
         button(root,"清空回答观察记录",()->{
             sendPrefs().edit().remove("answer_candidate").remove("answer_trace")
                 .remove("answer_change_count").remove("answer_observer_status")
@@ -88,7 +88,11 @@ public class LabActivity extends Activity {
         button(root,"相册识别",()->pickPrompt());
         button(root,"新实验：双图指令识别",()->pickMultiplePrompt());
         button(root,"重试读取分享回复",()->loadSharedPage(shareLink.getText().toString()));
-        button(root,"停止朗读",()->{if(tts!=null)tts.stop();log("TTS_STOP");});
+        button(root,"停止朗读（含千问自动朗读）",()->{
+            sendPrefs().edit().putBoolean("stream_muted",true).apply();
+            if(tts!=null)tts.stop();
+            log("STREAM_TTS_STOP_REQUESTED_BY_USER");
+        });
         button(root,"导出诊断日志",()->export());
         button(root,"清空诊断日志",()->{history.setLength(0);log("LOG_RESET");});
         webStatus=label(root,"网页回传：等待分享链接");
@@ -107,11 +111,11 @@ public class LabActivity extends Activity {
         result=new EditText(this);result.setMinLines(4);result.setHint("等待文字分享，或长按粘贴");root.addView(result);
         answerObserverView=label(root,"增量文字观察：尚未开始");
         answerObserverView.setTextIsSelectable(true);
-        answerCandidateView=label(root,"候选回答：暂无。仅用于验证是否能读取文字，不自动朗读。");
+        answerCandidateView=label(root,"候选回答：暂无。新内容会尝试逐句朗读。");
         answerCandidateView.setTextIsSelectable(true);
         // Restore native selectable log node and scroll geometry from the verified v0.1.7 UI.
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.1");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.2");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -151,6 +155,12 @@ public class LabActivity extends Activity {
                     +sendPrefs().getString("answer_trace","NO_EVENTS")
                     +"\\nobserver_status="+sendPrefs().getString("answer_observer_status","NOT_STARTED")
                     +"\\ncandidate_chars="+sendPrefs().getString("answer_candidate","").length()
+                    +"\\nstream_status="+sendPrefs().getString("stream_tts_status","NOT_STARTED")
+                    +"\\nstream_queued="+sendPrefs().getInt("stream_queued",0)
+                    +"\\nstream_started="+sendPrefs().getInt("stream_started",0)
+                    +"\\nstream_done="+sendPrefs().getInt("stream_done",0)
+                    +"\\nstream_queued_chars="+sendPrefs().getInt("stream_queued_chars",0)
+                    +"\\nstream_first_start_ms="+sendPrefs().getLong("stream_first_start_ms",-1L)
                     +"\\nNO_ANSWER_TEXT_IN_EXPORTED_LOG\\n").getBytes(StandardCharsets.UTF_8));}catch(Exception ignored){}
     }
 
@@ -293,7 +303,10 @@ public class LabActivity extends Activity {
     void logAutoSendState(){
         android.content.SharedPreferences p=sendPrefs();
         log("AUTO_SEND_STATE enabled="+sendServiceEnabled()+" pending="+p.getBoolean("click_pending",false)
-            +" status="+p.getString("click_status","NOT_TRIED"));
+            +" status="+p.getString("click_status","NOT_TRIED")
+            +" stream="+p.getString("stream_tts_status","NOT_STARTED")
+            +" stream_queued="+p.getInt("stream_queued",0)
+            +" stream_started="+p.getInt("stream_started",0));
     }
     private void refreshAnswerObserver(){
         android.content.SharedPreferences p=sendPrefs();
@@ -301,17 +314,29 @@ public class LabActivity extends Activity {
         String trace=p.getString("answer_trace","");
         String answer=p.getString("answer_candidate","");
         if(answerObserverView!=null)answerObserverView.setText("回答观察状态："+status
-           +"；变化次数："+p.getInt("answer_change_count",0)+"\\n"+trace);
+           +"；变化次数："+p.getInt("answer_change_count",0)
+           +"；自动朗读："+p.getString("stream_tts_status","NOT_STARTED")
+           +"；入队段数："+p.getInt("stream_queued",0)
+           +"；已开始朗读段数："+p.getInt("stream_started",0)
+           +"；已朗读字符："+p.getInt("stream_queued_chars",0)
+           +"；首段开始延迟毫秒："+p.getLong("stream_first_start_ms",-1L)
+           +"\\n"+trace);
         if(answerCandidateView!=null)answerCandidateView.setText("千问回答候选（可能混入其他界面文字，需人工核对）：\\n"
            +(answer.isEmpty()?"暂无文字":answer));
         log("ANSWER_OBSERVER status="+status+" changes="+p.getInt("answer_change_count",0)
-          +" candidate_chars="+answer.length());
+          +" candidate_chars="+answer.length()
+          +" stream_status="+p.getString("stream_tts_status","NOT_STARTED")
+          +" stream_queued="+p.getInt("stream_queued",0)
+          +" stream_started="+p.getInt("stream_started",0)
+          +" stream_first_start_ms="+p.getLong("stream_first_start_ms",-1L));
     }
     private boolean authorizeCapturedPhotoSend(){
         if(!sendServiceEnabled()||!DEFAULT_PKG.equals(pkg()))return false;
         boolean ok=sendPrefs().edit()
             .remove("answer_candidate").remove("answer_trace")
             .remove("answer_change_count").remove("observe_until_wall")
+            .putBoolean("stream_muted",false)
+            .putString("stream_tts_status","WAITING_AUTO_SEND")
             .putString("answer_observer_status","WAITING_AUTO_SEND")
             .putBoolean("click_pending",true)
             .putLong("click_expires_wall",System.currentTimeMillis()+20000L)
@@ -844,7 +869,7 @@ public class LabActivity extends Activity {
         int max=Math.min(1800,TextToSpeech.getMaxSpeechInputLength());int n=0;
         for(int p=0;p<t.length();){int e=Math.min(t.length(),p+max);if(e<t.length()&&Character.isHighSurrogate(t.charAt(e-1)))e--;String chunk=t.substring(p,e);int code=tts.speak(chunk,n==0?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD,null,"qwen-"+trial+"-"+n);log("TTS_ENQUEUE chunk="+n+" chars="+chunk.length()+" code="+code);n++;p=e;}
     }
-    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Answer_Incremental_v011.txt");startActivityForResult(i,EXPORT);}
+    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Answer_StreamTTS_v012.txt");startActivityForResult(i,EXPORT);}
     static String readText(InputStream in,int limit)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] a=new byte[8192];int n;while(b.size()<limit&&(n=in.read(a,0,Math.min(a.length,limit-b.size())))!=-1)b.write(a,0,n);return new String(b.toByteArray(),StandardCharsets.UTF_8);}
     @Override protected void onActivityResult(int req,int code,Intent data){
         super.onActivityResult(req,code,data);log("ACTIVITY_RESULT request="+req+" result="+code+" has_data="+(data!=null));

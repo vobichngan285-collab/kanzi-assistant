@@ -6,7 +6,7 @@ s=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenAutoSendService.j
 m=(b/"app/src/main/AndroidManifest.xml").read_text()
 x=(b/"app/src/main/res/xml/probe_accessibility.xml").read_text()
 g=(b/"app/build.gradle").read_text()
-assert "versionName '0.1.1'" in g and "versionCode 2" in g
+assert "versionName '0.1.2'" in g and "versionCode 3" in g
 assert "com.vobich.bluestar.qwenintegrated" in g
 assert m.count("android.intent.category.LAUNCHER")==1
 assert "QwenAutoSendService" in m and "BIND_ACCESSIBILITY_SERVICE" in m
@@ -27,3 +27,12 @@ assert 'QwenAnswerObserver.sample' in s and 'answerHandler.postDelayed(answerPol
 assert 'answer_trace' in obs and 'answer_candidate' in obs
 assert 'NO_ANSWER_TEXT_IN_EXPORTED_LOG' in j
 print("ANSWER_INCREMENTAL_OBSERVER_STATIC_GUARD=PASS")
+
+sp=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenStreamingSpeaker.java").read_text()
+assert 'committedText' in sp and 'candidate.startsWith(committedText)' in sp
+assert 'TextToSpeech.QUEUE_ADD' in sp and 'FINAL_TAIL_IDLE_MS=3000L' in sp
+assert 'PAUSED_CONTENT_REWRITE_NO_REPLAY' in sp
+assert 'stream_muted' in j and 'stream_muted' in sp
+assert 'streamingSpeaker.tick(' in s and 'streamingSpeaker.close()' in s
+assert 'stream_first_start_ms' in j
+print("STREAMING_TTS_DEDUP_STATIC_GUARD=PASS")
