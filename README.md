@@ -1,5 +1,7 @@
 # 蓝星向导（Blue Star Guide）｜Android 云端视觉助手
 
+> **账号迁移 / 最新研发入口（2026-12-01）：** [BlueStar / Qwen Bridge 交接文档](docs/ACCOUNT_MIGRATION_HANDOFF_20261201.md)。更换 ChatGPT 账号时先读此文，再核验对应实验分支。
+
 > **活跃项目：云端视觉助手。** 原「看字助手」离线 OCR、CRAFT、ChineseOCR-Lite 实验路线已于 2026-11-09 停止开发。请勿将其作为当前默认工作计划。
 
 ## 从这里开始
