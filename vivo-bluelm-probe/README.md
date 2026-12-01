@@ -1,5 +1,4 @@
-# 蓝星 vivo JoviKit 请求结构探测 v0.0.4
-基于真机成功的 v0.0.3 (29e7d6d5465114fe54a8bbf5d27f03eb47375ddc)，复用原 DEX 声明解析、安装路径、UI/导出、构建和签名。v003 日志发现两个真实 request 接口：CV getServiceInfo()/visionDetectSyn(VisionInfo,String)/visionDetectAsync(VisionInfo,String,ICVResponse)，NLP getServiceInfo()/parseTextSyn(NlpInfo)/parseTextAsync(NlpInfo,INLPResponse)。未证明能力、字符串语义或授权。原日志不上传。
-此次仅新增 VisionInfo、NlpInfo、ICVResponse、INLPResponse 四个已知声明目标，记录公开方法签名、继承接口、数据类非合成实例字段及公开静态字段名称/类型/访问标记。静态字段不读取值，业务代码体不读取，不提取私有业务逻辑、模型或用户数据，不加载/执行第三方代码、不绑定、不发送请求、不绕过权限。不导出原始APK。限额沿用 v003。纯 Java 畸形输入及数据类/接口声明回归测试。
-getServiceInfo() 已确认方法签名但没有可靠的合法调用契约/SDK；本版不会尝试调用，不会伪造能力列表。根据实测结构判断视觉服务能否接受图片、指令及结果类型，之后仅在确认受支持的正常接口时开展真实模型能力实验。
-测试：覆盖安装，点击开始请求结构探测，导出日志。正式蓝星、千问实验、离线OCR与历史成功版本保持原样。自主研究优先，不申请、不联系官方。
+# 蓝星 vivo JoviKit 能力查询 v0.0.5
+固定基线 v004 eeed31435b6e0051e1f0da80735445cf7d15b2e7；真机六类声明全部找到、0错误，VisionInfo 具有 Bitmap、String、共享内存结构，两个 getServiceInfo 返回 Bundle；具体模型能力、字符串语义、授权未证明。原始日志不上传。
+公开官方资料确认 JoviKit 端侧能力和 VSM 插件途径，但未获得可验证的 SDK。此次采用受限实验：仅在本人设备已安装、正常可读且不可写的系统 AIService 2.3.65.52 中，用 PathClassLoader 解析两个已确认接口及标准生成的公开 Stub（是否实际存在未知），校验接口、工厂、返回类型、Binder 身份后使用原厂代理以本应用真实 UID 调用一次无参数 getServiceInfo。若缺失、访问拒绝、异常或签名不匹配，则停止对应查询；超时/权限拒绝停止整个扫描，不猜 transaction code、不手工构造 Parcel、不访问受保护组件、不改变权限、不复制安装包、不加载模型、不发送图片或文本。不是官方支持的 SDK，运行原厂代理类有兼容性和初始化风险；系统调用超时不能保证取消已进入的远程操作，仅解除绑定且不重试。仅在用户点击后运行，10s 超时/服务，退出停止后续查询。结果 Bundle 只记录有限的能力相关基本类型和短标识，过滤可能涉及身份、认证、路径、密钥等字段；未知字段不导出值。没有网络权限，但远程服务可能联网，建议飞行模式、关闭 Wi-Fi，能力查询不能证明离线推理。
+复用 v002 服务绑定与 UI，保留 v004 声明解析回归检查。覆盖安装，点击开始能力查询，导出日志。若公开 Stub 不存在或代理无法加载，不推断模型不存在；下一步寻找 VSM SDK，不绕过授权。正式版、离线OCR、Windows、其他分支不改。

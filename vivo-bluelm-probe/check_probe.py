@@ -8,17 +8,19 @@ assert not m.findall("uses-permission")
 assert [x.get(a+"name") for x in m.findall("queries/package")]==["com.vivo.aiservice"]
 folder=p/"app/src/main/java/com/vobich/bluestar/vivoprobe"
 j=(folder/"ProbeActivity.java").read_text()
+r=(folder/"CapabilityReader.java").read_text()
 d=(folder/"DexDeclarations.java").read_text()
-assert "a.publicSourceDir" in j and "a.splitPublicSourceDirs" in j and "FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP" in j
-assert "classes([0-9]+)?" in d and "MAX_DEX" in d
-for name in ["ICVRequest","INLPRequest","VisionInfo","NlpInfo","ICVResponse","INLPResponse"]:
-    assert name+";" in d,name
-assert "if((access&1)!=0)" in d and "fieldSignature(id)" in d and 'fields=u32(80)' in d
-assert "if(isInterface==payload)" in d
-assert "versionCode 4; versionName '0.0.4'" in (p/"app/build.gradle").read_text()
-for term in ["bindService(","startService(",".transact(","DexClassLoader","Class.forName(","java.net.","Runtime.getRuntime("]:
-    assert term not in j+d,term
+assert "versionCode 5; versionName '0.0.5'" in (p/"app/build.gradle").read_text()
+assert j.count("bindService(new Intent().setComponent(component)")==1
+assert j.count("CapabilityReader.query(")==1 and "expected.equals(actual)" in j
+assert "2.3.65.52" in j and "TIMEOUT_STOP_NO_RETRY" in j and "startedOnce" in j
+assert r.count("info.invoke(client)")==1 and r.count('getMethod("getServiceInfo")')==1
+assert r.count('getMethod("asInterface",IBinder.class)')==1
+assert "f.canWrite()" in r and "FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP" in r
+for term in [".transact(","setAccessible(","createPackageContext(","DexClassLoader","java.net.","Runtime.getRuntime(","visionDetectSyn(","visionDetectAsync(","parseTextSyn(","parseTextAsync("]:
+    assert term not in j+r,term
 assert j.count("startActivityForResult(")==1
+print("CAPABILITY_QUERY_GUARD=PASS")
 # Pure Java parser compile and malformed-input regression.
 with tempfile.TemporaryDirectory() as tmp:
     src=Path(tmp)/"ParserCheck.java"
