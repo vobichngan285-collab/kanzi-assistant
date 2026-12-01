@@ -90,7 +90,7 @@ def old(name):return subprocess.check_output(["git","show",base+":"+folder+name]
 def section(t,a,b):return t[t.index(a):t.index(b,t.index(a))]
 assert section(s,"private static boolean inSameComposer(","@Override public void onAccessibilityEvent") == section(old("QwenAutoSendService.java"),"private static boolean inSameComposer(","@Override public void onAccessibilityEvent")
 assert section(j,"void sharePromptImage(){","String pkg()") == section(old("LabActivity.java"),"void sharePromptImage(){","String pkg()")
-assert quick.replace('        QuickTrace.add(this,"CAMERA "+value);\\n','')==old("QuickCameraService.java")
+assert quick.replace('        QuickTrace.add(this,"CAMERA "+value);\n','')==old("QuickCameraService.java")
 for n in ["QwenAnswerObserver.java","IncrementalSpeechController.java","QuickPromptImage.java"]:
     assert (b/"app/src/main/java/com/vobich/bluestar/qwenintegrated"/n).read_text()==old(n),n
 print("HANDOFF_ONLY_FROZEN_CORE_GUARD=PASS")
