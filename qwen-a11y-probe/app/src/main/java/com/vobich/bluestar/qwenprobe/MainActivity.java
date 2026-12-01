@@ -47,7 +47,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        setTitle("蓝星千问只读探针");
+        setTitle("蓝星千问一次发送实验");
         preferences = getSharedPreferences("probe", MODE_PRIVATE);
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
@@ -55,8 +55,8 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(18), dp(18), dp(18), dp(22));
         scroll.addView(root);
         setContentView(scroll);
-        label(root, "蓝星千问客户端无障碍只读实验 0.1.1", 20);
-        label(root, "保益悦听继续负责读屏。本实验包不接管触摸探索、不自动点击、不朗读、不记录或导出聊天正文。\n先在系统无障碍设置中手动启用“蓝星千问诊断（只读）”，然后按“开始观察”并打开千问。返回本页查看计数。", 16);
+        label(root, "蓝星千问客户端一次发送实验 0.1.2", 20);
+        label(root, "保益悦听保持开启。请先在千问中准备一张无敏感信息、尚未发送的测试图片，然后返回实验包点击“一次发送授权”。确认后会返回千问并尝试点击一次发送按钮。20秒超时自动失效。不会自动分享、朗读、录音或保存聊天正文。", 16);
         button(root, "打开系统无障碍设置", () -> {
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
             catch (Exception e) { Toast.makeText(this, "无法打开系统设置", Toast.LENGTH_LONG).show(); }
@@ -84,12 +84,43 @@ public final class MainActivity extends Activity {
         button(root, "观察回答界面（先点此按钮）", () -> {
             preferences.edit().putInt("mode", 2).apply(); refresh();
         });
+        button(root, "一次发送授权（先在千问准备待发图片）", () -> {
+            if (!enabled()) {
+                Toast.makeText(this, "请先启用千问诊断无障碍服务", Toast.LENGTH_LONG).show();
+                return;
+            }
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("确认仅发送一次测试图片")
+                .setMessage("请确认千问里当前有一张你愿意发送的无敏感测试图片。确认后仅尝试对千问执行一次无障碍发送按钮点击；20秒内未找到安全状态就不发送。测试前请保持保益悦听开启。")
+                .setNegativeButton("取消", (d, which) -> {})
+                .setPositiveButton("确认并打开千问", (d, which) -> {
+                    Intent target = getPackageManager().getLaunchIntentForPackage(TARGET);
+                    if (target == null) {
+                        Toast.makeText(this, "未发现千问客户端", Toast.LENGTH_LONG).show(); return;
+                    }
+                    preferences.edit().putBoolean("click_pending", true)
+                        .putLong("click_expires_wall", System.currentTimeMillis() + 20000L)
+                        .putString("click_status", "AUTHORIZED_WAITING_FOR_QWEN")
+                        .commit();
+                    try { startActivity(target); }
+                    catch (Exception e) {
+                        preferences.edit().putBoolean("click_pending", false)
+                            .putString("click_status", "ABORTED_LAUNCH_FAILED").commit();
+                        Toast.makeText(this, "未能打开千问，授权已取消", Toast.LENGTH_LONG).show();
+                    }
+                }).show();
+        });
+        button(root, "取消本次发送授权", () -> {
+            preferences.edit().putBoolean("click_pending", false)
+                .putString("click_status", "CANCELLED_BY_USER").commit();
+            refresh();
+        });
         button(root, "刷新只读结果", this::refresh);
         button(root, "导出脱敏诊断文本", () -> {
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.setType("text/plain");
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.putExtra(Intent.EXTRA_TITLE, "BlueStar_Qwen_A11y_Structure_v011.txt");
+            intent.putExtra(Intent.EXTRA_TITLE, "BlueStar_Qwen_A11y_Send_Once_v012.txt");
             startActivityForResult(intent, SAVE_REPORT);
         });
         report = label(root, "", 17);
@@ -119,7 +150,7 @@ public final class MainActivity extends Activity {
             + "\n最新快照：\n" + preferences.getString("snapshot", "尚无千问界面记录。请启用诊断、开始观察、打开千问，再返回刷新。")
             + "\n发送页快照：\n" + preferences.getString("send_snapshot", "尚未采集")
             + "\n回答页快照：\n" + preferences.getString("answer_snapshot", "尚未采集")
-            + "\n\n说明：仅采集节点位置、类型、长度和控件标识，不保存正文。";
+            + "\n本次发送授权：" + (preferences.getBoolean("click_pending", false) ? "待执行（最多20秒）" : "未授权") + "\n发送尝试结果：" + preferences.getString("click_status", "尚未试验") + "\n\n说明：ACTION_CLICK被系统接受，不代表千问已经收到消息；必须真机核实。";
         report.setText(status);
     }
 
@@ -131,12 +162,12 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != SAVE_REPORT || resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        String output = "BlueStar Qwen read-only accessibility probe 0.1.1\n"
+        String output = "BlueStar Qwen read-only accessibility probe 0.1.2\n"
             + "target=" + TARGET
             + "\nservice_enabled=" + enabled()
             + "\narmed=" + preferences.getBoolean("armed", false)
             + "\nSEND_SCREEN:\n" + preferences.getString("send_snapshot", "not_captured") + "\nANSWER_SCREEN:\n" + preferences.getString("answer_snapshot", "not_captured") + "\nLATEST:\n" + preferences.getString("snapshot", "no_snapshot")
-            + "\nNO_CHAT_TEXT_SAVED_OR_EXPORTED\n";
+            + "\nclick_pending=" + preferences.getBoolean("click_pending", false) + "\nclick_status=" + preferences.getString("click_status", "NOT_TRIED") + "\nNO_CHAT_TEXT_SAVED_OR_EXPORTED\n";
         try (OutputStream stream = getContentResolver().openOutputStream(data.getData())) {
             if (stream == null) throw new IllegalStateException("no_stream");
             stream.write(output.getBytes(StandardCharsets.UTF_8));

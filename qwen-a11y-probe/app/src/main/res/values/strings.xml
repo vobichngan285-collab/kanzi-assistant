@@ -1,5 +1,5 @@
 <resources>
  <string name="app_name">蓝星千问只读探针</string>
- <string name="service_name">蓝星千问诊断（只读）</string>
- <string name="service_description">仅在用户主动启用观察期间，统计千问客户端的无障碍节点、疑似发送控件和文字节点的数量。不读取或保存聊天正文，不自动点击、控制手势或朗读。保益悦听保持原样。</string>
+ <string name="service_name">蓝星千问发送实验（单次授权）</string>
+ <string name="service_description">由用户在实验包内另行明确授权，20秒内仅在千问前台且识别到待发图片、编辑框与发送按钮时尝试一次点击。不操作其他应用，不读取或保存聊天正文，不控制手势或朗读。保益悦听保持原样。</string>
 </resources>

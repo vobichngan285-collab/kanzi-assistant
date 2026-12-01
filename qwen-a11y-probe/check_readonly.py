@@ -27,11 +27,18 @@ assert not any(key in service for key in [
     "flagRequestTouchExplorationMode","flagRequestFilterKeyEvents","flagRetrieveInteractiveWindows",
     "canPerformGestures=\"true\"","canRequestTouchExplorationMode=\"true\""])
 assert not any(key in java for key in [
-    ".performAction(", "dispatchGesture(", "performGlobalAction(", "onKeyEvent(",
+    "dispatchGesture(", "performGlobalAction(", "onKeyEvent(",
     "requestTouchExploration", "takeScreenshot(", "getClipboard"])
+assert java.count(".performAction(")==1
+assert "AccessibilityNodeInfo.ACTION_CLICK" in java
+assert 'click_pending' in java and 'CLICK_TTL_MS = 20000L' in java
+assert 'photoCount != 1' in java and 'editCount != 1' in java
+assert 'sendCount != 1' in java and 'insideScreen' in java
+assert "click_pending\", false" in java
+assert "NO_CHAT_TEXT_SAVED_OR_EXPORTED" in java
 assert 'getRootInActiveWindow()' in java
 assert 'armed' in java
 assert "com.vobich.bluestar.qwenprobe" in gradle
-assert "versionName '0.1.1'" in gradle
+assert "versionName '0.1.2'" in gradle
 assert 'com.vobich.bluestar.freshreader' not in gradle+manifest
-print("READ_ONLY_GUARD=PASS; A11Y and Qwen nodes require vivo on-device testing")
+print("CONTROLLED_SEND_GUARD=PASS; A11Y and Qwen nodes require vivo on-device testing")

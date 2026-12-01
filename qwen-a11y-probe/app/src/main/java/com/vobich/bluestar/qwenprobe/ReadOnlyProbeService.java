@@ -27,11 +27,109 @@ public final class ReadOnlyProbeService extends AccessibilityService {
         final List<String> longTexts = new ArrayList<>();
     }
 
+
+    private static final String SEND_PATH = "0.0.0.12.1.1.1";
+    private static final long CLICK_TTL_MS = 20000L;
+
+    private static final class SendCandidates {
+        AccessibilityNodeInfo send;
+        int sendCount, photoCount, editCount, errors;
+    }
+
+    private static boolean isSendLabel(AccessibilityNodeInfo node) {
+        CharSequence text = node.getText();
+        CharSequence description = node.getContentDescription();
+        String value = ((text == null ? "" : text.toString().trim()) + " "
+                + (description == null ? "" : description.toString().trim())).trim()
+                .toLowerCase(Locale.ROOT);
+        return "发送".equals(value) || "发送消息".equals(value)
+                || "send".equals(value) || "send message".equals(value);
+    }
+
+    private void findSafeSend(AccessibilityNodeInfo node, String path, SendCandidates result,
+                              int[] visited) {
+        if (node == null || visited[0]++ >= 220 || path.length() >= 70) return;
+        try {
+            if (path.equals(SEND_PATH) && isSendLabel(node)
+                    && "FrameLayout".equals(shortClass(node))
+                    && node.isEnabled() && node.isClickable() && node.isVisibleToUser()) {
+                result.sendCount++;
+                result.send = AccessibilityNodeInfo.obtain(node);
+            }
+            if (path.contains(".12.0.") && "iv_photo".equals(safeId(node))
+                    && node.isVisibleToUser()) result.photoCount++;
+            if (path.contains(".12.1.") && "EditText".equals(shortClass(node))
+                    && node.isVisibleToUser()) result.editCount++;
+            int limit = Math.min(node.getChildCount(), 60);
+            for (int i = 0; i < limit && visited[0] < 220; i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child != null) {
+                    try { findSafeSend(child, path + "." + i, result, visited); }
+                    finally { child.recycle(); }
+                }
+            }
+        } catch (Exception e) {
+            result.errors++;
+        }
+    }
+
+    /**
+     * The user presses a dedicated consent button in the probe, not inside Qwen.
+     * Consume the single-use permit BEFORE attempting a click. No retries.
+     */
+    private void maybeClickOnce(SharedPreferences prefs, AccessibilityNodeInfo root) {
+        if (!prefs.getBoolean("click_pending", false)) return;
+        long expires = prefs.getLong("click_expires_wall", 0L);
+        long now = System.currentTimeMillis();
+        if (expires <= now || expires - now > CLICK_TTL_MS) {
+            prefs.edit().putBoolean("click_pending", false)
+                .putString("click_status", "EXPIRED_OR_INVALID: no click").commit();
+            return;
+        }
+        SendCandidates c = new SendCandidates();
+        try {
+            findSafeSend(root, "0", c, new int[]{0});
+            if (c.sendCount != 1 || c.photoCount != 1 || c.editCount != 1 || c.errors != 0) {
+                // Never click if the expected photo composer is not independently verified.
+                prefs.edit().putString("click_status", "WAITING_FOR_EXPECTED_COMPOSER"
+                    + " send=" + c.sendCount + " photo=" + c.photoCount
+                    + " edit=" + c.editCount + " errors=" + c.errors).apply();
+                return;
+            }
+            Rect rect = new Rect();
+            c.send.getBoundsInScreen(rect);
+            int width = getResources().getDisplayMetrics().widthPixels;
+            int height = getResources().getDisplayMetrics().heightPixels;
+            boolean insideScreen = rect.width() > 20 && rect.height() > 20
+                    && rect.left >= 0 && rect.top >= 0
+                    && rect.right <= width && rect.bottom <= height
+                    && rect.centerY() > height / 2;
+            if (!insideScreen) {
+                prefs.edit().putBoolean("click_pending", false)
+                    .putString("click_status", "ABORTED_INVALID_GEOMETRY: no click").commit();
+                return;
+            }
+            boolean consumed = prefs.edit().putBoolean("click_pending", false)
+                .putString("click_status", "CLICK_ATTEMPT_STARTED").commit();
+            if (!consumed) return;
+            boolean accepted = c.send.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            prefs.edit().putString("click_status",
+                accepted ? "ACTION_CLICK_ACCEPTED_NOT_DELIVERY_PROOF"
+                         : "ACTION_CLICK_REJECTED_NO_RETRY").apply();
+        } catch (Exception e) {
+            prefs.edit().putBoolean("click_pending", false)
+                .putString("click_status", "ABORTED_EXCEPTION_" + e.getClass().getSimpleName()).commit();
+        } finally {
+            if (c.send != null) c.send.recycle();
+        }
+    }
+
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || event.getPackageName() == null
                 || !TARGET.contentEquals(event.getPackageName())) return;
         SharedPreferences prefs = getSharedPreferences("probe", MODE_PRIVATE);
-        if (!prefs.getBoolean("armed", false)) return;
+        if (!prefs.getBoolean("armed", false)
+                && !prefs.getBoolean("click_pending", false)) return;
         long elapsed = SystemClock.elapsedRealtime();
         if (elapsed - lastSample < SAMPLE_EVERY_MS) return;
         lastSample = elapsed;
@@ -41,10 +139,12 @@ public final class ReadOnlyProbeService extends AccessibilityService {
             root = getRootInActiveWindow();
             if (root == null || root.getPackageName() == null
                     || !TARGET.contentEquals(root.getPackageName())) return;
+            maybeClickOnce(prefs, root);
+            if (!prefs.getBoolean("armed", false)) return;
             Finding f = new Finding();
             traverse(root, f, 0, "0");
             StringBuilder out = new StringBuilder();
-            out.append("version=0.1.1\n");
+            out.append("version=0.1.2\n");
             out.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
             out.append("mode=").append(mode == 1 ? "SEND_COMPOSER" : mode == 2 ? "ANSWER_SCREEN" : "GENERAL").append('\n');
             out.append("sample=").append(++serial).append('\n');
