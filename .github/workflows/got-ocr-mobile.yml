@@ -46,29 +46,52 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - name: Build independent debug-signed experimental APK
+      - name: Build independent experimental APK
         run: |
           set -euxo pipefail
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
           test -x "$SDKMANAGER"
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
           gradle -p got-ocr-lab :app:assembleDebug --no-daemon
+      - name: Sign with repository fixed certificate (never publish random debug signatures)
+        env:
+          KANZI_KEYSTORE_BASE64: ${{ secrets.KANZI_KEYSTORE_BASE64 }}
+          KANZI_KEYSTORE_PASSWORD: ${{ secrets.KANZI_KEYSTORE_PASSWORD }}
+          KANZI_KEY_ALIAS: ${{ secrets.KANZI_KEY_ALIAS }}
+          KANZI_KEY_PASSWORD: ${{ secrets.KANZI_KEY_PASSWORD || secrets.KANZIKEYPASSWORD || secrets.KANZI_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KANZI_KEYSTORE_BASE64"
+          test -n "$KANZI_KEYSTORE_PASSWORD"
+          test -n "$KANZI_KEY_ALIAS"
+          KS="$RUNNER_TEMP/got-signing.jks"
+          trap 'rm -f "$KS"' EXIT
+          printf '%s' "$KANZI_KEYSTORE_BASE64" | base64 --decode > "$KS"
           APK=got-ocr-lab/app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KANZI_KEY_ALIAS" --ks-pass env:KANZI_KEYSTORE_PASSWORD --key-pass env:KANZI_KEY_PASSWORD --out "$APK.fixed" "$APK"
+          mv "$APK.fixed" "$APK"
+          "$BT/apksigner" verify --print-certs "$APK" | tee certificate-check.txt
+          grep -qi 'certificate SHA-256 digest: bb39562d03f819bcad66902404ed7a5839d6ea781d21f0294fc174ad375e8422' certificate-check.txt
+      - name: Verify fixed signature and package
+        run: |
+          set -euo pipefail
+          APK=got-ocr-lab/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | tee badging.txt
           grep -F "package: name='com.vobich.bluestar.gotlab' versionCode='1' versionName='0.1.0'" badging.txt
           unzip -l "$APK" | grep 'lib/arm64-v8a/libgot_worker.so'
           mkdir -p release
           cp "$APK" release/BlueStar_GOT_Lab_0.1.0.apk
-          cp native-elf.txt native-deps.txt badging.txt got-ocr-lab/README.md release/
+          cp native-elf.txt native-deps.txt badging.txt certificate-check.txt got-ocr-lab/README.md release/
           (cd release && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: bluestar-got-lab-v010
+          name: bluestar-got-lab-v010-fixed
           path: release/
       - name: Publish only after verified APK build
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create bluestar-got-lab-v010-20261201 release/* --target "$GITHUB_SHA" --title "蓝星 GOT-OCR 实验室 0.1.0" --notes-file release/README.md --prerelease
+          gh release create bluestar-got-lab-v010-fixed-20261201 release/* --target "$GITHUB_SHA" --title "蓝星 GOT-OCR 实验室 0.1.0" --notes-file release/README.md --prerelease
