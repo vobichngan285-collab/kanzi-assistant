@@ -74,7 +74,7 @@ public class LabActivity extends Activity {
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
         mainRoot=root;
-        label(root,"蓝星千问通信实验室 0.1.12");
+        label(root,"蓝星千问通信实验室 0.1.13");
         label(root,"使用手机原有读屏；拍照或选图后在千问发送，完成后分享回来。");
         button(root,"拍照识别",()->cameraPrompt());
         button(root,"相册识别",()->pickPrompt());
@@ -83,8 +83,6 @@ public class LabActivity extends Activity {
         button(root,"停止朗读",()->{if(tts!=null)tts.stop();log("TTS_STOP");});
         button(root,"导出诊断日志",()->export());
         button(root,"清空诊断日志",()->{history.setLength(0);log("LOG_RESET");});
-        // Experimental internal control: no second launcher, no accessibility service, no forced focus.
-        button(root,"读屏对照（实验）",()->{log("A11Y_CONTROL_OPEN");startActivity(new Intent(this,ReaderCheckActivity.class));});
         webStatus=label(root,"网页回传：等待分享链接");
         shareLink=new EditText(this);shareLink.setSingleLine(true);shareLink.setHint("也可手动粘贴千问公开分享链接");root.addView(shareLink);
         httpStatus=label(root,"HTTPS 对照：等待测试");
@@ -101,7 +99,7 @@ public class LabActivity extends Activity {
         result=new EditText(this);result.setMinLines(4);result.setHint("等待文字分享，或长按粘贴");root.addView(result);
         // Restore native selectable log node and scroll geometry from the verified v0.1.7 UI.
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.12");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=0.1.13");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}

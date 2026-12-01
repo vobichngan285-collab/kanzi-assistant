@@ -9,10 +9,11 @@
 </queries>
 <application android:label="蓝星千问通信实验室" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
  <activity android:name=".LabActivity" android:exported="true" android:launchMode="singleTop">
-  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
  </activity>
- <activity android:name=".ReaderCheckActivity" android:exported="false" android:label="蓝星读屏对照"/>
+ <activity android:name=".ReaderCheckActivity" android:exported="true" android:label="蓝星千问通信实验室">
+  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+ </activity>
  <provider android:name="androidx.core.content.FileProvider" android:authorities="com.vobich.bluestar.qwenbridge.files" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths"/></provider>
 </application>
 </manifest>
