@@ -1,4 +1,6 @@
-# 蓝星 vivo 视觉辅助入口探测 v0.0.8
-基线 v007 699d032fd72d926b95b98815a56d37a41f3e0a04。此前 v001 真机记录显示 com.vivo.visionaid.builtin 5.3.3.0 有 EasyTransferManager / ImageDesTransitActivity 无声明权限，PlatformAppFunctionService / GptKitService / ExpressAbilityService 有保护。其他候选 NlpService、SceneSysService、IntentionPlusService；LLM/LVM、ChatInteractionService 受保护。原始日志不上传。
-本版只读 PackageManager 元数据：固定五个 OEM 系统包，选定十个服务和两个活动，记录导出、启用、权限保护级别和调用方实际授权、声明 metadata 键名（不读值）；使用 Android 标准 ACTION_SEND/SEND_MULTIPLE/VIEW/EDIT/PROCESS_TEXT 进行包限定的 intent resolution，检查视觉辅助与蓝心小V是否存在普通应用图片接收入口。VIEW/EDIT 使用仅供解析的虚构 URI，不发送、不授予、不访问。检查 AppFunctions 执行和发现权限，不执行 AppFunctions。参考 https://developer.android.com/ai/appfunctions 与 https://developer.android.com/reference/kotlin/android/app/appfunctions/AppFunctionManager 。不启动任何第三方组件、不绑定任何服务、不读 provider/人脸数据、不加载原厂代码、不扫描应用文件、不调用模型、不联网。无权限声明和 Intent 匹配均不等于后台或模型调用授权。若只发现 Activity，则不能当作符合用户要求的无界面后台接口。无新能力证据不作成功率估计。
-复用 v004 用户触发、线程、UI、日志导出与既有签名构建，移除本实验编译目录中旧代理/DEX探测实现，历史提交和版本保留。测试：覆盖安装，点击开始公开入口探测，导出日志。无需电脑、Root、开发者申请或自行部署模型。
+# 蓝星 vivo 视觉实验 v0.0.1
+独立包 com.vobich.bluestar.vivovisionprobe，沿用 v008 工程构建与固定证书，不覆盖旧探测包、正式版或 OpenOCR。仅在拥有原厂 SDK 使用权时运行本地测试；不包含或发布任何 vivo APK、模型、原生库。
+1. 安装后点击“检查本机视觉资源”，同时检查 com.vivo.visionaid 与 com.vivo.visionaid.builtin 的公开 APK 条目和已声明服务权限。
+2. 点击“本地 OCR 实测”，阅读使用许可提示，选择本次提供并分析的 5.3.2.1 原版 base.apk。APK SHA-256 必须完全匹配。仅临时复制到本应用私有缓存、提取固定 3 个 SO 与 2 个模型。使用原厂公开 Java wrapper，不修改原包，不跳过任何原厂检查。仅生成固定合成文字 Bitmap。CPU 初始化参数来自该 APK 的实际调用点，返回 0 才执行识别，其他状态停止。原生调用运行在本应用独立 :ocr 进程，仍以本应用 UID 运行；没有 INTERNET 权限，不调用 OEM 服务，120 秒后终止自己的 OCR 进程。可能发生 native crash；已写入的阶段日志可在主界面查看。应用不需要 Root、真实照片、无障碍权限或其他应用界面。
+3. 返回主界面，导出 TXT。查看 INIT_RETURN、OCR_JSON、OCR_ELAPSED_MS；JSON 非空不等于文字识别正确。
+图片描述配置和模型在上传 APK 中未找到，不执行图片描述。安装版资源清单不代表下载模型可用，不访问原厂私有目录。尚无实机成功证明；签名权限保护的 ExpressAbilityService 不调用。

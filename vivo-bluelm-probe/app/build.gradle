@@ -2,7 +2,6 @@ plugins { id 'com.android.application' version '8.13.2' }
 android {
  namespace 'com.vobich.bluestar.vivoprobe'
  compileSdk 36
- defaultConfig { applicationId 'com.vobich.bluestar.vivoprobe'; minSdk 28; targetSdk 35; versionCode 8; versionName '0.0.8' }
+ defaultConfig { applicationId 'com.vobich.bluestar.vivovisionprobe'; minSdk 28; targetSdk 35; versionCode 1; versionName '0.0.1' }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
-
