@@ -1,0 +1,100 @@
+name: BlueStar v0.1.7 original code rebuild (v0.1.14)
+on:
+  push:
+    branches: [exp/qwen-a11y-v017-rebuild-v0114-20261201]
+    paths: ['qwen-bridge-lab/**', '.github/workflows/qwen-a11y-v017-rebuild-v0114.yml']
+  workflow_dispatch:
+concurrency:
+  group: qwen-v017-rebuild-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prove v0.1.7 original app source and manifest are unchanged
+        run: |
+          set -euo pipefail
+          test "$(git hash-object qwen-bridge-lab/app/src/main/java/com/vobich/bluestar/qwenbridge/LabActivity.java)" = 85e8b4645669bd35fc033337d2eb00e1c79771b9
+          test "$(git hash-object qwen-bridge-lab/app/src/main/java/com/vobich/bluestar/qwenbridge/ReaderCheckActivity.java)" = 6a38e78370c5bcd1a9c5d5526f216360f1c3afca
+          test "$(git hash-object qwen-bridge-lab/app/src/main/AndroidManifest.xml)" = 9ca5d5cb197ee396b7aa350162003855cabc4d7e
+          test "$(git hash-object qwen-bridge-lab/check_accessibility_baseline.py)" = b26f91672268ded2a0286c60f9e0a9982bfaa92f
+          git diff --exit-code 398af8fd37d93f53a469b4f57cecb5fcb1acd30e -- qwen-bridge-lab/app/src/main qwen-bridge-lab/check_accessibility_baseline.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+      - name: Check accessibility baseline before build
+        run: python3 qwen-bridge-lab/check_accessibility_baseline.py
+      - name: Build independent experimental APK
+        run: |
+          set -euxo pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+          for attempt in 1 2 3; do
+            if gradle -p qwen-bridge-lab :app:assembleDebug --no-daemon --max-workers=2; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 15
+          done
+      - name: Sign with repository fixed certificate (never publish random debug signatures)
+        env:
+          KANZI_KEYSTORE_BASE64: ${{ secrets.KANZI_KEYSTORE_BASE64 }}
+          KANZI_KEYSTORE_PASSWORD: ${{ secrets.KANZI_KEYSTORE_PASSWORD }}
+          KANZI_KEY_ALIAS: ${{ secrets.KANZI_KEY_ALIAS }}
+          KANZI_KEY_PASSWORD: ${{ secrets.KANZI_KEY_PASSWORD || secrets.KANZIKEYPASSWORD || secrets.KANZI_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KANZI_KEYSTORE_BASE64"
+          test -n "$KANZI_KEYSTORE_PASSWORD"
+          test -n "$KANZI_KEY_ALIAS"
+          KS="$RUNNER_TEMP/qwen-bridge-signing.jks"
+          trap 'rm -f "$KS"' EXIT
+          printf '%s' "$KANZI_KEYSTORE_BASE64" | base64 --decode > "$KS"
+          APK=qwen-bridge-lab/app/build/outputs/apk/debug/app-debug.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KANZI_KEY_ALIAS" --ks-pass env:KANZI_KEYSTORE_PASSWORD --key-pass env:KANZI_KEY_PASSWORD --out "$APK.fixed" "$APK"
+          mv "$APK.fixed" "$APK"
+          "$BT/apksigner" verify --print-certs "$APK" | tee certificate-check.txt
+          grep -qi 'certificate SHA-256 digest: bb39562d03f819bcad66902404ed7a5839d6ea781d21f0294fc174ad375e8422' certificate-check.txt
+      - name: Verify fixed signature and package
+        run: |
+          set -euo pipefail
+          APK=qwen-bridge-lab/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.qwenbridge' versionCode='15' versionName='0.1.14-v017-rebuild'" badging.txt
+          mkdir -p release
+          cp "$APK" release/BlueStar_Qwen_Bridge_v017_Rebuild_0.1.14.apk
+          cp badging.txt certificate-check.txt qwen-bridge-lab/README.md release/
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+          cat > release/REBUILD_NOTES.md <<'EOF'
+          # BlueStar v0.1.7 original-source rebuild — installer 0.1.14
+          This is a **controlled comparison**, not a fixed or upgraded OCR release.
+          App Java files, accessibility check script and AndroidManifest.xml are byte-identical to the historically screen-reader-working commit 398af8fd37d93f53a469b4f57cecb5fcb1acd30e. Only the Gradle app versionCode/versionName were raised for an in-place installation with the existing package name and fixed signing certificate; a separate CI workflow was added.
+          **Two launcher icons are expected**, matching the original v0.1.7 configuration (BlueStar main + reader-control). Do not interpret this as a product UI change.
+          In Settings the app version is 0.1.14-v017-rebuild, although the original in-app title and SESSION log still display 0.1.7 on purpose.
+          First test native screen reading on the main page and independent reader-control page. Avoid changing system accessibility settings or uninstalling the app. Do not treat automatic TTS or CI success as proof of system screen-reader operation.
+          Formal BlueStar Guide v1.0.98 and frozen OpenOCR are unaffected.
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluestar-qwen-v017-original-rebuild-v0114
+          path: release/
+      - name: Publish only after verified APK build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create bluestar-qwen-v017-original-rebuild-v0114-20261201 release/* --target "$GITHUB_SHA" --title "蓝星千问通信实验室 v0.1.7 原码重编 0.1.14" --notes-file release/REBUILD_NOTES.md --prerelease
