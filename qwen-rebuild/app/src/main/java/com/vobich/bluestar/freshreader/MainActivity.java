@@ -3,6 +3,7 @@ package com.vobich.bluestar.freshreader;
 import android.app.Activity;
 import android.content.*;
 import android.content.pm.ResolveInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.*;
 import android.provider.MediaStore;
