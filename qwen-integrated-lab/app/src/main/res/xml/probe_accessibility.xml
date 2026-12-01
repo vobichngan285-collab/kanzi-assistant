@@ -5,5 +5,5 @@
  android:packageNames="com.aliyun.tongyi"
  android:accessibilityFeedbackType="feedbackGeneric"
  android:notificationTimeout="300"
- android:accessibilityFlags="flagReportViewIds"
+ android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
  android:canRetrieveWindowContent="true" />

@@ -27,7 +27,7 @@ public class LabActivity extends Activity {
     static final String DEFAULT_PROMPT="请准确识别图片中的全部可见文字，按自然阅读顺序原样输出，不要解释、总结、补写或添加标题。";
     final StringBuilder history=new StringBuilder();
     EditText target,prompt,result;
-    TextView photoStatus,logView,answerObserverView,answerCandidateView;
+    TextView photoStatus,logView,answerObserverView,answerCandidateView,hiddenProbeView;
     File photo,cameraFile;
     String mime="image/jpeg";
     TextToSpeech tts;
@@ -74,9 +74,29 @@ public class LabActivity extends Activity {
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
         mainRoot=root;
-        label(root,"蓝星千问拍照与增量自动朗读实验 0.1.2");
+        label(root,"蓝星千问千问后台窗口探测实验 0.1.3");
         label(root,"新实验：拍照确认后，自动传图、发送并在千问生成回答时尝试朗读新增句子。默认启用朗读，可手动停止；原来成功的拍照发送逻辑不变。");
-        button(root,"拍照识别（自动传图并发送）",()->cameraPrompt());
+        button(root,"拍照识别（原成功模式）",()->{
+            sendPrefs().edit().putBoolean("hidden_probe_requested",false).commit();cameraPrompt();
+        });
+        button(root,"实验：拍照后返回蓝星并探测千问窗口",()->{
+            sendPrefs().edit().putBoolean("hidden_probe_requested",true)
+                .putBoolean("hidden_probe_return_launched",false)
+                .putBoolean("hidden_probe_bluestar_foreground",false)
+                .putInt("hidden_probe_qwen_seen_after_return",0)
+                .putInt("hidden_probe_answer_changes_after_return",0)
+                .remove("hidden_probe_trace")
+                .putString("hidden_probe_status","USER_ARMED").commit();
+            log("HIDDEN_PROBE_USER_ARMED");
+            cameraPrompt();
+        });
+        button(root,"刷新后台窗口探测状态",()->refreshHiddenProbe());
+        button(root,"停止后台窗口探测",()->{
+            sendPrefs().edit().putBoolean("hidden_probe_requested",false)
+              .putLong("hidden_probe_until_wall",0L)
+              .putString("hidden_probe_status","STOPPED_BY_USER").commit();
+            refreshHiddenProbe();
+        });
         button(root,"打开系统无障碍设置（启用整合实验服务）",()->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         button(root,"刷新自动发送与回答观察",()->{logAutoSendState();refreshAnswerObserver();});
         button(root,"停止本次自动朗读",()->{
@@ -119,9 +139,11 @@ public class LabActivity extends Activity {
         answerObserverView.setTextIsSelectable(true);
         answerCandidateView=label(root,"候选回答：暂无。自动朗读只处理新增完整句子。");
         answerCandidateView.setTextIsSelectable(true);
+        hiddenProbeView=label(root,"后台窗口探测：等待操作");
+        hiddenProbeView.setTextIsSelectable(true);
         // Restore native selectable log node and scroll geometry from the verified v0.1.7 UI.
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.2");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.3");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -137,7 +159,16 @@ public class LabActivity extends Activity {
         installReaderDiagnostics();
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receive(i,"onNewIntent");}
-    @Override protected void onResume(){super.onResume();active=true;log("LIFECYCLE RESUME");logAutoSendState();maybeSendCameraPrompt();}
+    @Override protected void onResume(){
+        super.onResume();active=true;log("LIFECYCLE RESUME");
+        android.content.SharedPreferences p=sendPrefs();
+        if(p.getBoolean("hidden_probe_requested",false)
+          &&p.getBoolean("hidden_probe_return_launched",false)){
+            p.edit().putBoolean("hidden_probe_bluestar_foreground",true).commit();
+            log("HIDDEN_PROBE_BLUESTAR_FOREGROUND_RESUMED");
+        }
+        logAutoSendState();maybeSendCameraPrompt();refreshHiddenProbe();
+    }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
         if(focused)maybeSendCameraPrompt();
@@ -309,6 +340,19 @@ public class LabActivity extends Activity {
         android.content.SharedPreferences p=sendPrefs();
         log("AUTO_SEND_STATE enabled="+sendServiceEnabled()+" pending="+p.getBoolean("click_pending",false)
             +" status="+p.getString("click_status","NOT_TRIED"));
+    }
+    private void refreshHiddenProbe(){
+        android.content.SharedPreferences p=sendPrefs();
+        String status=p.getString("hidden_probe_status","NOT_STARTED");
+        if(hiddenProbeView!=null)hiddenProbeView.setText("后台窗口状态："+status
+            +"\\n蓝星前台："+p.getBoolean("hidden_probe_bluestar_foreground",false)
+            +"；千问后台窗口可见次数："+p.getInt("hidden_probe_qwen_seen_after_return",0)
+            +"；后台回答更新次数："+p.getInt("hidden_probe_answer_changes_after_return",0)
+            +"\\n"+p.getString("hidden_probe_trace",""));
+        log("HIDDEN_PROBE_STATE status="+status
+            +" bluestar_foreground="+p.getBoolean("hidden_probe_bluestar_foreground",false)
+            +" qwen_seen="+p.getInt("hidden_probe_qwen_seen_after_return",0)
+            +" changes="+p.getInt("hidden_probe_answer_changes_after_return",0));
     }
     private void refreshAnswerObserver(){
         android.content.SharedPreferences p=sendPrefs();
@@ -865,7 +909,7 @@ public class LabActivity extends Activity {
         int max=Math.min(1800,TextToSpeech.getMaxSpeechInputLength());int n=0;
         for(int p=0;p<t.length();){int e=Math.min(t.length(),p+max);if(e<t.length()&&Character.isHighSurrogate(t.charAt(e-1)))e--;String chunk=t.substring(p,e);int code=tts.speak(chunk,n==0?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD,null,"qwen-"+trial+"-"+n);log("TTS_ENQUEUE chunk="+n+" chars="+chunk.length()+" code="+code);n++;p=e;}
     }
-    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Incremental_Speech_v012.txt");startActivityForResult(i,EXPORT);}
+    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Hidden_Window_Probe_v013.txt");startActivityForResult(i,EXPORT);}
     static String readText(InputStream in,int limit)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] a=new byte[8192];int n;while(b.size()<limit&&(n=in.read(a,0,Math.min(a.length,limit-b.size())))!=-1)b.write(a,0,n);return new String(b.toByteArray(),StandardCharsets.UTF_8);}
     @Override protected void onActivityResult(int req,int code,Intent data){
         super.onActivityResult(req,code,data);log("ACTIVITY_RESULT request="+req+" result="+code+" has_data="+(data!=null));
@@ -904,7 +948,19 @@ public class LabActivity extends Activity {
             if(code!=RESULT_OK)return;
             if(req==PICK&&data!=null&&data.getData()!=null)importPhoto(data.getData());
             if(req==CAMERA&&cameraFile!=null&&cameraFile.length()>0){photo=cameraFile;mime="image/jpeg";refreshPhoto();log("CAMERA_CAPTURE bytes="+photo.length());}
-            if(req==EXPORT&&data!=null&&data.getData()!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException("export stream null");out.write(history.toString().getBytes(StandardCharsets.UTF_8));}Toast.makeText(this,"诊断日志已保存",Toast.LENGTH_SHORT).show();}
+            if(req==EXPORT&&data!=null&&data.getData()!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException("export stream null");out.write((history.toString()
+             +"\\nHIDDEN_PROBE_METADATA\\n"
+             +sendPrefs().getString("hidden_probe_trace","NO_PROBE_TRACE")
+             +"\\nprobe_status="+sendPrefs().getString("hidden_probe_status","NOT_STARTED")
+             +"\\nblueStar_foreground="+sendPrefs().getBoolean("hidden_probe_bluestar_foreground",false)
+             +"\\nqwen_seen_after_return="+sendPrefs().getInt("hidden_probe_qwen_seen_after_return",0)
+             +"\\nanswer_changes_after_return="+sendPrefs().getInt("hidden_probe_answer_changes_after_return",0)
+             +"\\nANSWER_AND_SPEECH_METADATA\\n"
+             +sendPrefs().getString("answer_trace","NO_ANSWER_TRACE")
+             +"\\nspeech_status="+sendPrefs().getString("speech_status","NOT_STARTED")
+             +"\\nspeech_chunks="+sendPrefs().getInt("speech_chunks",0)
+             +"\\nspeech_first_start_ms="+sendPrefs().getLong("speech_first_start_ms",-1L)
+             +"\\nNO_ANSWER_TEXT_IN_EXPORTED_LOG\\n").getBytes(StandardCharsets.UTF_8));}Toast.makeText(this,"诊断日志已保存",Toast.LENGTH_SHORT).show();}
         }catch(Exception e){log("RESULT_ERROR "+e);}
     }
 }

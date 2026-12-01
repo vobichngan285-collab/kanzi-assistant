@@ -6,7 +6,7 @@ s=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenAutoSendService.j
 m=(b/"app/src/main/AndroidManifest.xml").read_text()
 x=(b/"app/src/main/res/xml/probe_accessibility.xml").read_text()
 g=(b/"app/build.gradle").read_text()
-assert "versionName '0.1.2'" in g and "versionCode 3" in g
+assert "versionName '0.1.3'" in g and "versionCode 4" in g
 assert "com.vobich.bluestar.qwenintegrated" in g
 assert m.count("android.intent.category.LAUNCHER")==1
 assert "QwenAutoSendService" in m and "BIND_ACCESSIBILITY_SERVICE" in m
@@ -34,3 +34,10 @@ assert 'PAUSED_ALREADY_QUEUED_PREFIX_REWRITTEN' in voice
 assert 'voice_enabled' in s and 'incrementalSpeech.onCandidate(candidate)' in s
 assert 'speech_first_start_ms' in j and '停止本次自动朗读' in j
 print("INCREMENTAL_TTS_STATIC_GUARD=PASS")
+
+p=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/HiddenWindowProbe.java").read_text()
+assert "flagRetrieveInteractiveWindows" in x
+assert "getWindows()" in p and "getRoot()" in p
+assert "hidden_probe_requested" in s and "returnProbe" in s
+assert "实验：拍照后返回蓝星" in j and "NO_ANSWER_TEXT_IN_EXPORTED_LOG" in j
+print("BACKGROUND_WINDOW_PROBE_GUARD=PASS")

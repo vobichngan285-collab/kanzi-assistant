@@ -22,17 +22,30 @@ public final class QwenAutoSendService extends AccessibilityService {
     private final Handler answerHandler=new Handler(Looper.getMainLooper());
     private IncrementalSpeechController incrementalSpeech;
     private long lastSample;
+    private final Runnable returnProbe=new Runnable(){
+        @Override public void run(){
+            HiddenWindowProbe.returnToBlueStar(QwenAutoSendService.this,
+               getSharedPreferences("probe",MODE_PRIVATE));
+        }
+    };
     private final Runnable answerPoll=new Runnable(){
         @Override public void run(){
             SharedPreferences prefs=getSharedPreferences("probe",MODE_PRIVATE);
             if(System.currentTimeMillis()>prefs.getLong("observe_until_wall",0L))return;
             AccessibilityNodeInfo window=null;
             try{
-                window=getRootInActiveWindow();
+                boolean probe=prefs.getBoolean("hidden_probe_requested",false)
+                  &&System.currentTimeMillis()<prefs.getLong("hidden_probe_until_wall",0L);
+                window=probe?HiddenWindowProbe.qwenWindow(this,prefs):getRootInActiveWindow();
                 if(!prefs.getBoolean("voice_enabled",true) && incrementalSpeech!=null)incrementalSpeech.stop();
                 if(window!=null && window.getPackageName()!=null && TARGET.contentEquals(window.getPackageName())){
+                    int before=prefs.getInt("answer_change_count",0);
                     String candidate=QwenAnswerObserver.sample(window,prefs);
                     if(incrementalSpeech!=null)incrementalSpeech.onCandidate(candidate);
+                    if(probe && prefs.getBoolean("hidden_probe_bluestar_foreground",false)
+                       &&prefs.getInt("answer_change_count",0)>before)
+                        prefs.edit().putInt("hidden_probe_answer_changes_after_return",
+                          prefs.getInt("hidden_probe_answer_changes_after_return",0)+1).apply();
                 }
             }catch(Exception e){prefs.edit().putString("answer_observer_status","OBSERVE_EXCEPTION_"+e.getClass().getSimpleName()).apply();}
             finally{if(window!=null)window.recycle();}
@@ -173,6 +186,12 @@ public final class QwenAutoSendService extends AccessibilityService {
                     ?new IncrementalSpeechController(this,prefs):null;
                 answerHandler.removeCallbacks(answerPoll);
                 answerHandler.postDelayed(answerPoll,350L);
+                if(prefs.getBoolean("hidden_probe_requested",false)){
+                    prefs.edit().putLong("hidden_probe_until_wall",System.currentTimeMillis()+30000L)
+                       .putString("hidden_probe_status","RETURN_SCHEDULED_AFTER_SEND").commit();
+                    answerHandler.removeCallbacks(returnProbe);
+                    answerHandler.postDelayed(returnProbe,1500L);
+                }
             }
         } catch (Exception e) {
             prefs.edit().putBoolean("click_pending", false)
@@ -204,7 +223,7 @@ public final class QwenAutoSendService extends AccessibilityService {
             Finding f = new Finding();
             traverse(root, f, 0, "0");
             StringBuilder out = new StringBuilder();
-            out.append("version=integrated-0.1.2\n");
+            out.append("version=integrated-0.1.3\n");
             out.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
             out.append("mode=").append(mode == 1 ? "SEND_COMPOSER" : mode == 2 ? "ANSWER_SCREEN" : "GENERAL").append('\n');
             out.append("sample=").append(++serial).append('\n');
@@ -306,10 +325,12 @@ public final class QwenAutoSendService extends AccessibilityService {
     }
 
     @Override public void onInterrupt() {
+        answerHandler.removeCallbacks(returnProbe);
         answerHandler.removeCallbacks(answerPoll);
         if(incrementalSpeech!=null)incrementalSpeech.stop();
     }
     @Override public void onDestroy(){
+        answerHandler.removeCallbacks(returnProbe);
         answerHandler.removeCallbacks(answerPoll);
         if(incrementalSpeech!=null)incrementalSpeech.shutdown();
         super.onDestroy();
