@@ -354,3 +354,22 @@ v0.1.2真机5轮：框68/68/10/16/11，OCR3646/3220/1269/1506/1500ms，云首段
 
 - v0.1.3 已发布，run 46128265734 build/publish success，target b7efa5912e58a34e146b63816ebae0068b5f3245，APK 81902882 bytes SHA256 b5c8985703dc612c53385675f0f87d3f5d4692ecd306b6d53f8ba0f12b4a2d39。用户真机第6项 GPU_TAIL_FIXED run 2c515ae2-6118-4e73-afd7-6afb4a8a37b9 同图76框，前12批72框文字与最近CPU日志一致（东兰小 mean .72209054 min .43214488 vs CPU .72181684/.4305016），真实GPU 187 commands/batch，首resize75.084ms，其余9.586–81.386ms；缓存已有1032832 bytes，末1082824 bytes，update rc0。第12号批从[6,3,48,594]变为[6,3,48,421]（4真实+2重复）GPU进程断开/崩溃，未得输出；elapsed3861.7766仅失败调度时间，不是完整OCR。第5项用户报告失败（截图），第2项固定宽度仍麻州小区（TTS回调3672ms，不是OCR完成时间），第3/4项完整日志未收到；形状填充归因仍属强线索，未完全隔离。尾批数量变化不是唯一解释。用户授权修改。
 - v0.1.4独立分支 exp/openocr-cooperative-v014-20261128，head 425ee3986e6d962d166eaf27e63c3b7b3dbfbdf1，8文件差异/9 commits；原Reader cooperate前缀逐字相同，原CPU/DB/几何/模型/native JNI不变。保留原6项，新增第7项 CPU_GPU_EXACT 原宽度原batch协同，官方不足一批的尾组预留CPU、第一完整组GPU、剩余完整组动态领取，按原序输出；单组CPU，无静默回退，GPU异常仍显式失败。第8项 GPU_TAIL_FIRST 新解释器会话（可同进程），尾批先执行且与第6项同shape，之后按原顺序跑剩余；用于检验具体shape vs resize历史。新增worker PID、Android30+历史退出原因（可能未及时生成），缓存机制/模型不变，独立包cooperative014 versionCode5，新包首次无旧缓存。第7项是明确任务调度规避尾批故障，不宣称原生崩溃修复；第8诊断不能单凭一次证明根因。先同图1→7连续3次→8一次，全部失败也记录；比较REFERENCE_COMPARE、COOP_SUMMARY、BATCH_ORDER、GPU_EXIT_INFO。workflow openocr-cooperative-v014.yml已推送，CI/Release尚未验证，按提交查询runs=[]，不改构建编号机制。正式版、端云、USB不动。
+
+
+---
+
+# 【2026-12-01 账号迁移与 Qwen Bridge 当前研发入口】
+
+新账号接手时优先阅读：
+[`docs/ACCOUNT_MIGRATION_HANDOFF_20261201.md`](docs/ACCOUNT_MIGRATION_HANDOFF_20261201.md)
+
+本节是索引，不替代上述详细文档。最新确认的 Qwen App Bridge 状态：
+- 活动分支：`exp/qwen-app-bridge-20261201`（接手时必须重新核验 HEAD）。
+- v0.1.3 已由用户确认能显示千问正文；v0.1.4 已由用户确认自动朗读成功。
+- v0.1.4 分享链接→正文→TTS 的历史测量为 199 字符、约 1.718 秒启动。
+- v0.1.4 同时出现首页系统读屏/无障碍无法读取的 UI 回归，上一版正常；不能将其归因于正文提取或千问流程。
+- 最新用户仍报告软件无法正常朗读/阅读，并提及 `BlueStar_Qwen_Bridge_Diagnostics (10).txt`。该原始附件未随 GitHub 文档自动迁移；新账号需用户重新上传后才能据日志作结论。
+- v0.1.5 的延迟初始化 WebView、原生无障碍控件、停止高频界面日志刷新只是待验证的修复方向；不得写成已构建或已通过。
+- 同步记录的 CPU/Vulkan 视觉实验数据及独立 VLM 分支见账号迁移文档；它们不是正式产品集成或 GPU 验收通过的证据。
+
+文档提交只记录交接信息，不修改任何 Android 源码、模型、APK、Release 或实验参数。
