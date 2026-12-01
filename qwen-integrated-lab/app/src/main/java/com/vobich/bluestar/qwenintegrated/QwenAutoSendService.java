@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.os.SystemClock;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.text.SimpleDateFormat;
@@ -17,7 +19,22 @@ public final class QwenAutoSendService extends AccessibilityService {
     private static final String TARGET = "com.aliyun.tongyi";
     private static final long SAMPLE_EVERY_MS = 900;
     private static final int MAX_NODES = 400;
+    private final Handler answerHandler=new Handler(Looper.getMainLooper());
     private long lastSample;
+    private final Runnable answerPoll=new Runnable(){
+        @Override public void run(){
+            SharedPreferences prefs=getSharedPreferences("probe",MODE_PRIVATE);
+            if(System.currentTimeMillis()>prefs.getLong("observe_until_wall",0L))return;
+            AccessibilityNodeInfo window=null;
+            try{
+                window=getRootInActiveWindow();
+                if(window!=null && window.getPackageName()!=null && TARGET.contentEquals(window.getPackageName()))
+                    QwenAnswerObserver.sample(window,prefs);
+            }catch(Exception e){prefs.edit().putString("answer_observer_status","OBSERVE_EXCEPTION_"+e.getClass().getSimpleName()).apply();}
+            finally{if(window!=null)window.recycle();}
+            answerHandler.postDelayed(this,350L);
+        }
+    };
     private int serial;
 
     private static final class Finding {
@@ -143,6 +160,13 @@ public final class QwenAutoSendService extends AccessibilityService {
                 + " bounds=" + sendBounds.flattenToString()
                 + " photo=" + c.photoCount + " edit=" + c.editCount
                 + " sendPath=" + c.sendPath).apply();
+            if(accepted){
+                prefs.edit().putLong("observe_start_elapsed",SystemClock.elapsedRealtime())
+                    .putLong("observe_until_wall",System.currentTimeMillis()+90000L)
+                    .putString("answer_observer_status","MONITORING_QWEN_90_SECONDS").apply();
+                answerHandler.removeCallbacks(answerPoll);
+                answerHandler.postDelayed(answerPoll,350L);
+            }
         } catch (Exception e) {
             prefs.edit().putBoolean("click_pending", false)
                 .putString("click_status", "ABORTED_EXCEPTION_" + e.getClass().getSimpleName()).commit();
@@ -173,7 +197,7 @@ public final class QwenAutoSendService extends AccessibilityService {
             Finding f = new Finding();
             traverse(root, f, 0, "0");
             StringBuilder out = new StringBuilder();
-            out.append("version=0.1.4\n");
+            out.append("version=integrated-0.1.1\n");
             out.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
             out.append("mode=").append(mode == 1 ? "SEND_COMPOSER" : mode == 2 ? "ANSWER_SCREEN" : "GENERAL").append('\n');
             out.append("sample=").append(++serial).append('\n');
@@ -274,5 +298,6 @@ public final class QwenAutoSendService extends AccessibilityService {
         } catch (Exception e) { f.errors++; }
     }
 
-    @Override public void onInterrupt() { /* No interaction to interrupt. */ }
+    @Override public void onInterrupt() { answerHandler.removeCallbacks(answerPoll); }
+    @Override public void onDestroy(){answerHandler.removeCallbacks(answerPoll);super.onDestroy();}
 }

@@ -6,7 +6,7 @@ s=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenAutoSendService.j
 m=(b/"app/src/main/AndroidManifest.xml").read_text()
 x=(b/"app/src/main/res/xml/probe_accessibility.xml").read_text()
 g=(b/"app/build.gradle").read_text()
-assert "versionName '0.1.0'" in g and "versionCode 1" in g
+assert "versionName '0.1.1'" in g and "versionCode 2" in g
 assert "com.vobich.bluestar.qwenintegrated" in g
 assert m.count("android.intent.category.LAUNCHER")==1
 assert "QwenAutoSendService" in m and "BIND_ACCESSIBILITY_SERVICE" in m
@@ -21,3 +21,9 @@ assert "NO_CHAT_TEXT_SAVED_OR_EXPORTED" in s
 for t in ['ScrollView scroll=new ScrollView(this);','shareWeb=new WebView(this);','logOwnAccessibility(', 'logView=label(root,"");logView.setTextIsSelectable(true);']:assert t in j,t
 ET.fromstring(m);ET.fromstring(x)
 print("INTEGRATED_CAPTURE_SEND_STATIC_GUARD=PASS")
+
+obs=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenAnswerObserver.java").read_text()
+assert 'QwenAnswerObserver.sample' in s and 'answerHandler.postDelayed(answerPoll,350L)' in s
+assert 'answer_trace' in obs and 'answer_candidate' in obs
+assert 'NO_ANSWER_TEXT_IN_EXPORTED_LOG' in j
+print("ANSWER_INCREMENTAL_OBSERVER_STATIC_GUARD=PASS")

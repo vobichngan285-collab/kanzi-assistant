@@ -27,7 +27,7 @@ public class LabActivity extends Activity {
     static final String DEFAULT_PROMPT="请准确识别图片中的全部可见文字，按自然阅读顺序原样输出，不要解释、总结、补写或添加标题。";
     final StringBuilder history=new StringBuilder();
     EditText target,prompt,result;
-    TextView photoStatus,logView;
+    TextView photoStatus,logView,answerObserverView,answerCandidateView;
     File photo,cameraFile;
     String mime="image/jpeg";
     TextToSpeech tts;
@@ -74,11 +74,17 @@ public class LabActivity extends Activity {
         int pad=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(pad,pad,pad,pad);
         scroll.addView(root);setContentView(scroll);
         mainRoot=root;
-        label(root,"蓝星千问拍照自动发送整合实验 0.1.0");
+        label(root,"蓝星千问拍照发送与回答增量实验 0.1.1");
         label(root,"点击拍照识别，拍摄确认后将自动把照片交给千问，并尝试自动发送。请先启用本实验的无障碍服务。");
         button(root,"拍照识别（自动传图并发送）",()->cameraPrompt());
         button(root,"打开系统无障碍设置（启用整合实验服务）",()->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        button(root,"刷新自动发送状态",()->logAutoSendState());
+        button(root,"刷新自动发送与回答观察",()->{logAutoSendState();refreshAnswerObserver();});
+        button(root,"清空回答观察记录",()->{
+            sendPrefs().edit().remove("answer_candidate").remove("answer_trace")
+                .remove("answer_change_count").remove("answer_observer_status")
+                .remove("observe_until_wall").apply();
+            refreshAnswerObserver();
+        });
         button(root,"相册识别",()->pickPrompt());
         button(root,"新实验：双图指令识别",()->pickMultiplePrompt());
         button(root,"重试读取分享回复",()->loadSharedPage(shareLink.getText().toString()));
@@ -99,9 +105,13 @@ public class LabActivity extends Activity {
         prompt=new EditText(this);prompt.setText(getPreferences(0).getString("prompt",DEFAULT_PROMPT));prompt.setMinLines(2);root.addView(prompt);
         label(root,"识别结果");
         result=new EditText(this);result.setMinLines(4);result.setHint("等待文字分享，或长按粘贴");root.addView(result);
+        answerObserverView=label(root,"增量文字观察：尚未开始");
+        answerObserverView.setTextIsSelectable(true);
+        answerCandidateView=label(root,"候选回答：暂无。仅用于验证是否能读取文字，不自动朗读。");
+        answerCandidateView.setTextIsSelectable(true);
         // Restore native selectable log node and scroll geometry from the verified v0.1.7 UI.
         logView=label(root,"");logView.setTextIsSelectable(true);
-        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.0");
+        log("SESSION sdk="+Build.VERSION.SDK_INT+" model="+Build.MODEL+" version=integrated-0.1.1");
         tts=new TextToSpeech(this,status->{
             ttsReady=status==TextToSpeech.SUCCESS;
             if(ttsReady){int lang=tts.setLanguage(Locale.SIMPLIFIED_CHINESE);log("TTS_INIT lang="+lang);}
@@ -137,7 +147,11 @@ public class LabActivity extends Activity {
         String line="wall="+System.currentTimeMillis()+" elapsed="+SystemClock.elapsedRealtime()+" trial="+trial+" since_send_ms="+(sentAt>0?SystemClock.elapsedRealtime()-sentAt:-1)+" "+s+"\n";
         history.append(line);
         if(logView!=null){int start=Math.max(0,history.length()-12000);logView.setText(history.substring(start));}
-        try(FileOutputStream out=openFileOutput("diagnostics.txt",MODE_PRIVATE)){out.write(history.toString().getBytes(StandardCharsets.UTF_8));}catch(Exception ignored){}
+        try(FileOutputStream out=openFileOutput("diagnostics.txt",MODE_PRIVATE)){out.write((history.toString()+"\\nANSWER_OBSERVER_METADATA_ONLY\\n"
+                    +sendPrefs().getString("answer_trace","NO_EVENTS")
+                    +"\\nobserver_status="+sendPrefs().getString("answer_observer_status","NOT_STARTED")
+                    +"\\ncandidate_chars="+sendPrefs().getString("answer_candidate","").length()
+                    +"\\nNO_ANSWER_TEXT_IN_EXPORTED_LOG\\n").getBytes(StandardCharsets.UTF_8));}catch(Exception ignored){}
     }
 
     void installReaderDiagnostics(){
@@ -281,9 +295,25 @@ public class LabActivity extends Activity {
         log("AUTO_SEND_STATE enabled="+sendServiceEnabled()+" pending="+p.getBoolean("click_pending",false)
             +" status="+p.getString("click_status","NOT_TRIED"));
     }
+    private void refreshAnswerObserver(){
+        android.content.SharedPreferences p=sendPrefs();
+        String status=p.getString("answer_observer_status","NOT_STARTED");
+        String trace=p.getString("answer_trace","");
+        String answer=p.getString("answer_candidate","");
+        if(answerObserverView!=null)answerObserverView.setText("回答观察状态："+status
+           +"；变化次数："+p.getInt("answer_change_count",0)+"\\n"+trace);
+        if(answerCandidateView!=null)answerCandidateView.setText("千问回答候选（可能混入其他界面文字，需人工核对）：\\n"
+           +(answer.isEmpty()?"暂无文字":answer));
+        log("ANSWER_OBSERVER status="+status+" changes="+p.getInt("answer_change_count",0)
+          +" candidate_chars="+answer.length());
+    }
     private boolean authorizeCapturedPhotoSend(){
         if(!sendServiceEnabled()||!DEFAULT_PKG.equals(pkg()))return false;
-        boolean ok=sendPrefs().edit().putBoolean("click_pending",true)
+        boolean ok=sendPrefs().edit()
+            .remove("answer_candidate").remove("answer_trace")
+            .remove("answer_change_count").remove("observe_until_wall")
+            .putString("answer_observer_status","WAITING_AUTO_SEND")
+            .putBoolean("click_pending",true)
             .putLong("click_expires_wall",System.currentTimeMillis()+20000L)
             .putString("click_status","PHOTO_SHARE_ARMED_WAITING_FOR_QWEN").commit();
         if(ok)log("AUTO_SEND_ARMED ttl_ms=20000");
@@ -814,7 +844,7 @@ public class LabActivity extends Activity {
         int max=Math.min(1800,TextToSpeech.getMaxSpeechInputLength());int n=0;
         for(int p=0;p<t.length();){int e=Math.min(t.length(),p+max);if(e<t.length()&&Character.isHighSurrogate(t.charAt(e-1)))e--;String chunk=t.substring(p,e);int code=tts.speak(chunk,n==0?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD,null,"qwen-"+trial+"-"+n);log("TTS_ENQUEUE chunk="+n+" chars="+chunk.length()+" code="+code);n++;p=e;}
     }
-    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Bridge_Diagnostics.txt");startActivityForResult(i,EXPORT);}
+    void export(){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BlueStar_Qwen_Answer_Incremental_v011.txt");startActivityForResult(i,EXPORT);}
     static String readText(InputStream in,int limit)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] a=new byte[8192];int n;while(b.size()<limit&&(n=in.read(a,0,Math.min(a.length,limit-b.size())))!=-1)b.write(a,0,n);return new String(b.toByteArray(),StandardCharsets.UTF_8);}
     @Override protected void onActivityResult(int req,int code,Intent data){
         super.onActivityResult(req,code,data);log("ACTIVITY_RESULT request="+req+" result="+code+" has_data="+(data!=null));
