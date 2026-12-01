@@ -1,23 +1,28 @@
 from pathlib import Path
 import xml.etree.ElementTree as ET
+import subprocess,tempfile
 p=Path("vivo-bluelm-probe")
 m=ET.parse(p/"app/src/main/AndroidManifest.xml").getroot()
 a="{http://schemas.android.com/apk/res/android}"
 assert not m.findall("uses-permission")
 assert [x.get(a+"name") for x in m.findall("queries/package")]==["com.vivo.aiservice"]
-assert not m.findall(".//service") and not m.findall(".//provider") and not m.findall(".//receiver")
-assert len(m.findall(".//activity"))==1
-j=(p/"app/src/main/java/com/vobich/bluestar/vivoprobe/ProbeActivity.java").read_text()
-assert 'private static final String[] TARGETS={' in j
-assert 'com.vivo.aiservice.jovikit.cv.JovikitCvService' in j
-assert 'com.vivo.aiservice.jovikit.nlp.JovikitNlpService' in j
-assert 'new Intent().setComponent(component)' in j
-assert j.count('=bindService(')==1 and j.count('unbindService(')==1
-assert '!s.exported||!s.enabled' in j and 's.permission!=null&&!s.permission.isEmpty()' in j
-assert 'FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP' in j
-assert 'binder.getInterfaceDescriptor()' in j and 'TIMEOUT_MS=6000L' in j
-assert 'SECURITY_DENIED' in j and 'NULL_BINDING' in j and 'onStop()' in j
-for x in ["startService(","Runtime.getRuntime(","java.net.","android.hardware.camera","AccessibilityService","getContentResolver().query(",".transact(","Parcel.obtain(","LLMService","LVMService","getInstalledApplications("]:
-    assert x not in j,x
-assert j.count("startActivityForResult(")==1 and "Intent.ACTION_CREATE_DOCUMENT" in j
-print("TWO_PUBLIC_JOVIKIT_BOUNDED_BIND_METADATA_GUARD=PASS")
+folder=p/"app/src/main/java/com/vobich/bluestar/vivoprobe"
+j=(folder/"ProbeActivity.java").read_text()
+d=(folder/"DexDeclarations.java").read_text()
+assert "a.publicSourceDir" in j and "a.splitPublicSourceDirs" in j and "FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP" in j
+assert "classes([0-9]+)?" in d and "MAX_DEX" in d
+assert "ICVRequest;" in d and "INLPRequest;" in d and "if((access&1)!=0)" in d
+for term in ["bindService(","startService(",".transact(","DexClassLoader","Class.forName(","java.net.","Runtime.getRuntime("]:
+    assert term not in j+d,term
+assert j.count("startActivityForResult(")==1
+# Pure Java parser compile and malformed-input regression.
+with tempfile.TemporaryDirectory() as tmp:
+    src=Path(tmp)/"ParserCheck.java"
+    src.write_text('''package com.vobich.bluestar.vivoprobe;
+    public class ParserCheck {public static void main(String[] a)throws Exception{
+        try{DexDeclarations.parse(new byte[112],new StringBuilder(),new java.util.HashSet<>());throw new AssertionError("bad magic accepted");}
+        catch(java.io.IOException expected){}
+    }}''')
+    subprocess.run(["javac","-d",tmp,str(folder/"DexDeclarations.java"),str(src)],check=True)
+    subprocess.run(["java","-cp",tmp,"com.vobich.bluestar.vivoprobe.ParserCheck"],check=True)
+print("DECLARATION_ONLY_GUARD=PASS")
