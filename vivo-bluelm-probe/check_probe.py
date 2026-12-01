@@ -40,7 +40,7 @@ def fixture():
     u=lambda x:struct.pack("<I",x)
     h=lambda x:struct.pack("<H",x)
     b=bytearray(112)
-    b[:8]=b"dex\\n035\\0"
+    b[:8]=bytes([100,101,120,10,48,51,53,0])
     def alloc(data):
         pos=len(b);b.extend(data);return pos
     stringoff=alloc(bytes(4*len(strings)))
@@ -51,7 +51,7 @@ def fixture():
     classoff=alloc(bytes(64))
     params=alloc(u(1)+h(4)+h(0))
     for i,s in enumerate(strings):
-        off=alloc(bytes([len(s)])+s.encode()+b"\\0")
+        off=alloc(bytes([len(s)])+s.encode()+bytes([0]))
         struct.pack_into("<I",b,stringoff+4*i,off)
     struct.pack_into("<III",b,protooff,3,3,0)
     struct.pack_into("<III",b,protooff+12,9,3,params)
