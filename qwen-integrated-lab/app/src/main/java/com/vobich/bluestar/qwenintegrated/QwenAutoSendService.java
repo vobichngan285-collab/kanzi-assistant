@@ -36,7 +36,7 @@ public final class QwenAutoSendService extends AccessibilityService {
             try{
                 boolean probe=prefs.getBoolean("hidden_probe_requested",false)
                   &&System.currentTimeMillis()<prefs.getLong("hidden_probe_until_wall",0L);
-                window=probe?HiddenWindowProbe.qwenWindow(this,prefs):getRootInActiveWindow();
+                window=probe?HiddenWindowProbe.qwenWindow(QwenAutoSendService.this,prefs):getRootInActiveWindow();
                 if(!prefs.getBoolean("voice_enabled",true) && incrementalSpeech!=null)incrementalSpeech.stop();
                 if(window!=null && window.getPackageName()!=null && TARGET.contentEquals(window.getPackageName())){
                     int before=prefs.getInt("answer_change_count",0);
