@@ -99,70 +99,113 @@ public final class QwenAutoSendService extends AccessibilityService {
         quickStatus(status);quickBusy=false;updateQuickOverlay();
         if(error)android.widget.Toast.makeText(this,"蓝星快捷拍照："+status,android.widget.Toast.LENGTH_LONG).show();
     }
+    static final String QUICK_CAPTURE_TOKEN="com.vobich.bluestar.qwenintegrated.QUICK_CAPTURE_TOKEN";
+    private File quickHandoffPhoto;
+    private String quickHandoffToken;
+    private long quickHandoffDeadline;
+    private boolean quickCaptureStarted;
+    private void clearQuickTicket(boolean delete){
+        File file=quickHandoffPhoto;
+        quickHandoffPhoto=null;quickHandoffToken=null;quickHandoffDeadline=0;quickCaptureStarted=false;
+        if(delete&&file!=null)file.delete();
+    }
     private void beginQuickCapture(){
         if(quickBusy||QuickCameraService.ready==null)return;
         SharedPreferences p=getSharedPreferences("probe",MODE_PRIVATE);
         if(p.getBoolean("click_pending",false)&&System.currentTimeMillis()<p.getLong("click_expires_wall",0L)){
             android.widget.Toast.makeText(this,"上一张图片尚未发送，请稍后重试",android.widget.Toast.LENGTH_SHORT).show();return;
         }
-        quickBusy=true;removeQuickOverlay();quickStatus("USER_CLICK");
+        quickBusy=true;quickStatus("USER_CLICK");
+        // Nonfocusable overlay normally leaves Qwen as the active root. Request
+        // our existing foreground Activity directly within this user click.
+        boolean qwenReady=quickQwenReady(true);
+        removeQuickOverlay();
+        if(qwenReady){requestForegroundCapture();return;}
+        // Only if the overlay temporarily obscured the root, recheck once.
         answerHandler.postDelayed(()->{
             if(quickInstance!=this||QuickCameraService.ready==null){quickDone("CAMERA_NOT_READY",true);return;}
             if(!quickQwenReady(true)){quickDone("请在千问前台且没有待发送图片时拍照",true);return;}
-            quickStatus("QWEN_FOREGROUND_CHECK_OK");
-            QuickCameraService.ready.capture((image,status)->{
-                if(image==null){quickDone(status,true);return;}
-                if(quickInstance!=this||QuickCameraService.ready==null){image.delete();quickDone("CANCELLED",true);return;}
-                quickStatus("PHOTO_CAPTURED bytes="+image.length());
-                File dir=new File(getCacheDir(),"outgoing");dir.mkdirs();
-                File prepared=new File(dir,"quick-prompt-"+System.currentTimeMillis()+".jpg");
-                String prompt=getSharedPreferences("probe",MODE_PRIVATE).getString("quick_prompt",LabActivity.DEFAULT_PROMPT);
-                quickWorker.execute(()->{
-                    try{
-                        QuickPromptImage.prepare(image,prepared,prompt);
-                        answerHandler.post(()->shareQuickPhoto(prepared));
-                    }catch(Exception|OutOfMemoryError e){prepared.delete();answerHandler.post(()->quickDone("PREP_FAILED_"+e.getClass().getSimpleName(),true));}
-                    finally{image.delete();}
-                });
-            });
+            requestForegroundCapture();
         },250L);
     }
-
-    private File quickHandoffPhoto;
-    private String quickHandoffToken;
-    private long quickHandoffDeadline;
-    private void clearQuickTicket(boolean delete){
-        File file=quickHandoffPhoto;
-        quickHandoffPhoto=null;quickHandoffToken=null;quickHandoffDeadline=0;
-        if(delete&&file!=null)file.delete();
-    }
-    private void shareQuickPhoto(File photo){
-        if(quickInstance!=this||QuickCameraService.ready==null||!quickQwenReady(true)){photo.delete();quickDone("HANDOFF_CANCELLED_NOT_QWEN_OR_DRAFT",true);return;}
-        quickStatus("PHOTO_PREPARED bytes="+photo.length());
+    private void requestForegroundCapture(){
+        if(quickInstance!=this||QuickCameraService.ready==null){quickDone("CAMERA_NOT_READY",true);return;}
+        quickStatus("QWEN_FOREGROUND_CHECK_OK");
         clearQuickTicket(true);
-        quickHandoffPhoto=photo;
         final String token=java.util.UUID.randomUUID().toString();
         quickHandoffToken=token;
         quickHandoffDeadline=SystemClock.elapsedRealtime()+8000L;
         try{
-            android.content.Intent bridge=new android.content.Intent(this,QuickHandoffActivity.class)
-                .putExtra(QuickHandoffActivity.EXTRA_TOKEN,token)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-            quickStatus("HANDOFF_ACTIVITY_REQUEST");
-            startActivity(bridge);
+            // Existing LabActivity, same task, no new entry point or camera UI.
+            android.content.Intent i=new android.content.Intent(this,LabActivity.class)
+                .putExtra(QUICK_CAPTURE_TOKEN,token)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK|android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP|android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            quickStatus("LAB_FOREGROUND_REQUEST_BEFORE_CAPTURE");
+            startActivity(i);
             answerHandler.postDelayed(()->{
-                if(token.equals(quickHandoffToken)){
-                    clearQuickTicket(true);quickDone("HANDOFF_ACTIVITY_NOT_FOCUSED",true);
+                if(token.equals(quickHandoffToken)&&!quickCaptureStarted){
+                    clearQuickTicket(true);quickDone("LAB_FOREGROUND_NOT_FOCUSED_NO_CAPTURE",true);
                 }
             },8100L);
-        }catch(Exception e){clearQuickTicket(true);quickDone("HANDOFF_ACTIVITY_START_FAILED_"+e.getClass().getSimpleName(),true);}
+        }catch(Exception e){clearQuickTicket(true);quickDone("LAB_START_FAILED_"+e.getClass().getSimpleName(),true);}
     }
-    static void performQuickHandoff(QuickHandoffActivity activity,String token){
+    static void onQuickLabFocused(LabActivity activity){
+        if(!activity.hasWindowFocus()||activity.isFinishing()||activity.isDestroyed())return;
+        android.content.Intent i=activity.getIntent();
+        if(i==null||!i.hasExtra(QUICK_CAPTURE_TOKEN))return;
+        String token=i.getStringExtra(QUICK_CAPTURE_TOKEN);
+        i.removeExtra(QUICK_CAPTURE_TOKEN); // cannot replay on resume or recreation
         QwenAutoSendService s=quickInstance;
-        if(s==null){QuickTrace.add(activity,"HANDOFF_REJECT_SERVICE_MISSING");return;}
-        s.shareFromActivity(activity,token);
+        if(s==null){QuickTrace.add(activity,"LAB_CAPTURE_REJECT_SERVICE_MISSING");return;}
+        s.captureFromForeground(activity,token);
     }
-    private void shareFromActivity(QuickHandoffActivity activity,String token){
+    private boolean ticketValid(LabActivity a,String token){
+        android.app.KeyguardManager km=getSystemService(android.app.KeyguardManager.class);
+        return token!=null&&token.equals(quickHandoffToken)&&quickBusy&&QuickCameraService.ready!=null
+            &&SystemClock.elapsedRealtime()<=quickHandoffDeadline&&a.hasWindowFocus()
+            &&!a.isFinishing()&&!a.isDestroyed()&&(km==null||!km.isKeyguardLocked());
+    }
+    private void failTicket(String token,String reason){
+        if(token!=null&&token.equals(quickHandoffToken)){clearQuickTicket(true);quickDone(reason,true);}
+    }
+    private void captureFromForeground(LabActivity activity,String token){
+        if(!ticketValid(activity,token)||quickCaptureStarted){
+            QuickTrace.add(this,"LAB_CAPTURE_REJECT_INVALID_TICKET");
+            return;
+        }
+        SharedPreferences p=getSharedPreferences("probe",MODE_PRIVATE);
+        if(p.getBoolean("click_pending",false)&&System.currentTimeMillis()<p.getLong("click_expires_wall",0L)){
+            failTicket(token,"OTHER_SEND_PENDING");return;
+        }
+        quickCaptureStarted=true;
+        quickHandoffDeadline=SystemClock.elapsedRealtime()+20000L;
+        quickStatus("LAB_FOREGROUND_FOCUSED_CAPTURE_BEGIN");
+        answerHandler.postDelayed(()->failTicket(token,"LAB_CAPTURE_OR_PREP_TIMEOUT"),20100L);
+        QuickCameraService.ready.capture((image,status)->{
+            if(image==null){failTicket(token,status);return;}
+            if(!ticketValid(activity,token)){image.delete();failTicket(token,"LAB_LOST_FOCUS_AFTER_CAPTURE");return;}
+            quickStatus("PHOTO_CAPTURED bytes="+image.length());
+            File dir=new File(getCacheDir(),"outgoing");dir.mkdirs();
+            File prepared=new File(dir,"quick-prompt-"+System.currentTimeMillis()+".jpg");
+            String prompt=p.getString("quick_prompt",LabActivity.DEFAULT_PROMPT);
+            quickWorker.execute(()->{
+                try{
+                    QuickPromptImage.prepare(image,prepared,prompt);
+                    answerHandler.post(()->shareQuickPhoto(activity,token,prepared));
+                }catch(Exception|OutOfMemoryError e){prepared.delete();answerHandler.post(()->failTicket(token,"PREP_FAILED_"+e.getClass().getSimpleName()));}
+                finally{image.delete();}
+            });
+        });
+    }
+    private void shareQuickPhoto(LabActivity activity,String token,File photo){
+        if(!ticketValid(activity,token)||!quickCaptureStarted){
+            photo.delete();failTicket(token,"LAB_LOST_FOCUS_BEFORE_SHARE");return;
+        }
+        quickHandoffPhoto=photo;
+        quickStatus("PHOTO_PREPARED bytes="+photo.length());
+        shareFromActivity(activity,token);
+    }
+    private void shareFromActivity(LabActivity activity,String token){
         if(token==null||!token.equals(quickHandoffToken)){QuickTrace.add(this,"HANDOFF_REJECT_NO_TICKET");return;}
         File photo=quickHandoffPhoto;
         boolean valid=SystemClock.elapsedRealtime()<=quickHandoffDeadline&&quickBusy&&QuickCameraService.ready!=null
@@ -408,7 +451,7 @@ public final class QwenAutoSendService extends AccessibilityService {
             Finding f = new Finding();
             traverse(root, f, 0, "0");
             StringBuilder out = new StringBuilder();
-            out.append("version=integrated-0.1.6\n");
+            out.append("version=integrated-0.1.7\n");
             out.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
             out.append("mode=").append(mode == 1 ? "SEND_COMPOSER" : mode == 2 ? "ANSWER_SCREEN" : "GENERAL").append('\n');
             out.append("sample=").append(++serial).append('\n');

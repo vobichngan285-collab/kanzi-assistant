@@ -33,7 +33,7 @@ public final class QuickHandoffActivity extends Activity {
     private void tryShare(){
         if(attempted||!hasWindowFocus()||isFinishing())return;
         attempted=true;
-        QwenAutoSendService.performQuickHandoff(this,token);
+        QuickTrace.add(this,"LEGACY_HANDOFF_DISABLED");
         finish();
     }
     @Override protected void onDestroy(){main.removeCallbacksAndMessages(null);super.onDestroy();}

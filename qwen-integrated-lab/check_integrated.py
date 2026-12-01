@@ -6,7 +6,7 @@ s=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenAutoSendService.j
 m=(b/"app/src/main/AndroidManifest.xml").read_text()
 x=(b/"app/src/main/res/xml/probe_accessibility.xml").read_text()
 g=(b/"app/build.gradle").read_text()
-assert "versionName '0.1.6'" in g and "versionCode 7" in g
+assert "versionName '0.1.7'" in g and "versionCode 8" in g
 assert "com.vobich.bluestar.qwenintegrated" in g
 assert m.count("android.intent.category.LAUNCHER")==1
 assert "QwenAutoSendService" in m and "BIND_ACCESSIBILITY_SERVICE" in m
@@ -94,3 +94,11 @@ assert quick.replace('        QuickTrace.add(this,"CAMERA "+value);\n','')==old(
 for n in ["QwenAnswerObserver.java","IncrementalSpeechController.java","QuickPromptImage.java"]:
     assert (b/"app/src/main/java/com/vobich/bluestar/qwenintegrated"/n).read_text()==old(n),n
 print("HANDOFF_ONLY_FROZEN_CORE_GUARD=PASS")
+
+assert 'LAB_FOREGROUND_REQUEST_BEFORE_CAPTURE' in s
+assert 'new android.content.Intent(this,LabActivity.class)' in s
+assert 'QuickCameraService.ready.capture' in s[s.index('private void captureFromForeground('):s.index('private void shareQuickPhoto(')]
+assert 'ticketValid(activity,token)' in s and 'QwenAutoSendService.onQuickLabFocused(this)' in j
+assert 'new android.content.Intent(this,QuickHandoffActivity.class)' not in s
+assert 'LEGACY_HANDOFF_DISABLED' in bridge
+print("FOREGROUND_FIRST_EXISTING_ACTIVITY_GUARD=PASS")
