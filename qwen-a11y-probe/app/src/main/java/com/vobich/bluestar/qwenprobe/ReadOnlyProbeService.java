@@ -12,7 +12,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-/** Read-only Qwen UI structure probe. Never stores chat text or performs actions. */
+/** Qwen accessibility probe: user-authorized one-time send; never stores chat text. */
 public final class ReadOnlyProbeService extends AccessibilityService {
     private static final String TARGET = "com.aliyun.tongyi";
     private static final long SAMPLE_EVERY_MS = 900;
@@ -96,26 +96,30 @@ public final class ReadOnlyProbeService extends AccessibilityService {
                     + " edit=" + c.editCount + " errors=" + c.errors).apply();
                 return;
             }
-            Rect rect = new Rect();
-            c.send.getBoundsInScreen(rect);
-            int width = getResources().getDisplayMetrics().widthPixels;
-            int height = getResources().getDisplayMetrics().heightPixels;
-            boolean insideScreen = rect.width() > 20 && rect.height() > 20
-                    && rect.left >= 0 && rect.top >= 0
-                    && rect.right <= width && rect.bottom <= height
-                    && rect.centerY() > height / 2;
-            if (!insideScreen) {
+            // Android AccessibilityNodeInfo performs a semantic click on the remote
+            // node; its bounding rectangle is NOT a touch coordinate. The vivo/Qwen
+            // accessibility subtree has offset coordinates (observed x=2323..2450
+            // on a 1260px display). Do not reject a valid node for that reason.
+            // Still require positive-size bounds and the exact user-visible
+            // send/photo/edit structure before using ACTION_CLICK.
+            Rect sendBounds = new Rect();
+            c.send.getBoundsInScreen(sendBounds);
+            boolean hasGeometry = sendBounds.width() > 20 && sendBounds.height() > 20;
+            if (!hasGeometry) {
                 prefs.edit().putBoolean("click_pending", false)
-                    .putString("click_status", "ABORTED_INVALID_GEOMETRY: no click").commit();
+                    .putString("click_status", "ABORTED_EMPTY_SEND_BOUNDS_NO_CLICK").commit();
                 return;
             }
             boolean consumed = prefs.edit().putBoolean("click_pending", false)
-                .putString("click_status", "CLICK_ATTEMPT_STARTED").commit();
+                .putString("click_status", "CLICK_ATTEMPT_STARTED_SEND_NODE"
+                    + " bounds=" + sendBounds.flattenToString()
+                    + " photo=" + c.photoCount + " edit=" + c.editCount).commit();
             if (!consumed) return;
             boolean accepted = c.send.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             prefs.edit().putString("click_status",
-                accepted ? "ACTION_CLICK_ACCEPTED_NOT_DELIVERY_PROOF"
-                         : "ACTION_CLICK_REJECTED_NO_RETRY").apply();
+                (accepted ? "ACTION_CLICK_ACCEPTED_VERIFY_QWEN" : "ACTION_CLICK_REJECTED_NO_RETRY")
+                + " bounds=" + sendBounds.flattenToString()
+                + " photo=" + c.photoCount + " edit=" + c.editCount).apply();
         } catch (Exception e) {
             prefs.edit().putBoolean("click_pending", false)
                 .putString("click_status", "ABORTED_EXCEPTION_" + e.getClass().getSimpleName()).commit();
@@ -130,9 +134,11 @@ public final class ReadOnlyProbeService extends AccessibilityService {
         SharedPreferences prefs = getSharedPreferences("probe", MODE_PRIVATE);
         if (!prefs.getBoolean("armed", false)
                 && !prefs.getBoolean("click_pending", false)) return;
+        // Sampling can be throttled, but user-authorized one-time clicks should
+        // be checked on every incoming Qwen event (20s permit already enforced).
         long elapsed = SystemClock.elapsedRealtime();
-        if (elapsed - lastSample < SAMPLE_EVERY_MS) return;
-        lastSample = elapsed;
+        boolean shouldSample = elapsed - lastSample >= SAMPLE_EVERY_MS;
+        if (shouldSample) lastSample = elapsed;
         int mode = prefs.getInt("mode", 0);
         AccessibilityNodeInfo root = null;
         try {
@@ -140,11 +146,11 @@ public final class ReadOnlyProbeService extends AccessibilityService {
             if (root == null || root.getPackageName() == null
                     || !TARGET.contentEquals(root.getPackageName())) return;
             maybeClickOnce(prefs, root);
-            if (!prefs.getBoolean("armed", false)) return;
+            if (!prefs.getBoolean("armed", false) || !shouldSample) return;
             Finding f = new Finding();
             traverse(root, f, 0, "0");
             StringBuilder out = new StringBuilder();
-            out.append("version=0.1.2\n");
+            out.append("version=0.1.3\n");
             out.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
             out.append("mode=").append(mode == 1 ? "SEND_COMPOSER" : mode == 2 ? "ANSWER_SCREEN" : "GENERAL").append('\n');
             out.append("sample=").append(++serial).append('\n');

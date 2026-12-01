@@ -55,8 +55,8 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(18), dp(18), dp(18), dp(22));
         scroll.addView(root);
         setContentView(scroll);
-        label(root, "蓝星千问客户端一次发送实验 0.1.2", 20);
-        label(root, "保益悦听保持开启。请先在千问中准备一张无敏感信息、尚未发送的测试图片，然后返回实验包点击“一次发送授权”。确认后会返回千问并尝试点击一次发送按钮。20秒超时自动失效。不会自动分享、朗读、录音或保存聊天正文。", 16);
+        label(root, "蓝星千问客户端一次发送实验 0.1.3", 20);
+        label(root, "本版只验证第1关：千问中的待发送照片能否自动发送。先在千问准备一张无敏感信息的测试图片，确认缩略图出现后返回实验包授权。会尝试对已验证的发送节点执行一次点击；20秒后自动过期。不获取回答、不朗读、不保存聊天正文。", 16);
         button(root, "打开系统无障碍设置", () -> {
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
             catch (Exception e) { Toast.makeText(this, "无法打开系统设置", Toast.LENGTH_LONG).show(); }
@@ -91,7 +91,7 @@ public final class MainActivity extends Activity {
             }
             new android.app.AlertDialog.Builder(this)
                 .setTitle("确认仅发送一次测试图片")
-                .setMessage("请确认千问里当前有一张你愿意发送的无敏感测试图片。确认后仅尝试对千问执行一次无障碍发送按钮点击；20秒内未找到安全状态就不发送。测试前请保持保益悦听开启。")
+                .setMessage("请确认千问里当前有一张你愿意发送的无敏感测试图片。确认后仅尝试对千问执行一次无障碍发送按钮点击；20秒内未找到安全状态就不发送。")
                 .setNegativeButton("取消", (d, which) -> {})
                 .setPositiveButton("确认并打开千问", (d, which) -> {
                     Intent target = getPackageManager().getLaunchIntentForPackage(TARGET);
@@ -120,7 +120,7 @@ public final class MainActivity extends Activity {
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.setType("text/plain");
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.putExtra(Intent.EXTRA_TITLE, "BlueStar_Qwen_A11y_Send_Once_v012.txt");
+            intent.putExtra(Intent.EXTRA_TITLE, "BlueStar_Qwen_A11y_Send_Once_v013.txt");
             startActivityForResult(intent, SAVE_REPORT);
         });
         report = label(root, "", 17);
@@ -162,7 +162,7 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != SAVE_REPORT || resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        String output = "BlueStar Qwen read-only accessibility probe 0.1.2\n"
+        String output = "BlueStar Qwen controlled one-shot send probe 0.1.3\n"
             + "target=" + TARGET
             + "\nservice_enabled=" + enabled()
             + "\narmed=" + preferences.getBoolean("armed", false)
