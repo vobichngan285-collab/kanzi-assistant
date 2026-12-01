@@ -1,4 +1,4 @@
-# 蓝星 vivo JoviKit 代理诊断 v0.0.6
-基于 v005 56d52be1e8210085b6c1ff11e21b6cad2143332b；真机 CV 190ms、NLP 9ms 正常绑定，两者 NoSuchMethodException，未执行 getServiceInfo 的成功调用，无权限拒绝记录不等于授权。原始用户日志不上传。
-复用 v005 连接、版本检查、超时、原厂只读 APK 加载、Binder 身份校验和能力查询。新增精确阶段日志，检查两个已知 Stub 的公开方法声明，先验证无参数 getServiceInfo() 返回 Bundle，再仅接受声明于该 Stub 的 public static、精确 IBinder 单参数、精确已知接口返回值、非 synthetic/bridge 的工厂：有标准 asInterface 优先，否则仅唯一精确候选允许调用。多候选或无候选即停止，不试错，不调用非公开方法，不绕过授权，不构造 transaction、不访问受保护服务、不发送图片/提示词。该签名匹配仅是实验性工厂识别，不是已取得官方 SDK；运行原厂代理有兼容风险。每服务最多一次 getServiceInfo，以本应用身份；权限拒绝、超时停止整个查询，不重试。仅输出有限声明与过滤后的能力元数据。远程调用超时不保证取消已进入操作。建议飞行模式并关闭 Wi-Fi。未证明模型能力或离线推理。
-保留原 v004 解析回归、权限检查，新增唯一、歧义、标准入口、缺失四种工厂选择回归，不执行测试工厂。测试：覆盖安装、点击开始能力查询、导出日志。历史版本、正式版、其他分支不变。
+# 蓝星 vivo 视觉辅助入口探测 v0.0.8
+基线 v007 699d032fd72d926b95b98815a56d37a41f3e0a04。此前 v001 真机记录显示 com.vivo.visionaid.builtin 5.3.3.0 有 EasyTransferManager / ImageDesTransitActivity 无声明权限，PlatformAppFunctionService / GptKitService / ExpressAbilityService 有保护。其他候选 NlpService、SceneSysService、IntentionPlusService；LLM/LVM、ChatInteractionService 受保护。原始日志不上传。
+本版只读 PackageManager 元数据：固定五个 OEM 系统包，选定十个服务和两个活动，记录导出、启用、权限保护级别和调用方实际授权、声明 metadata 键名（不读值）；使用 Android 标准 ACTION_SEND/SEND_MULTIPLE/VIEW/EDIT/PROCESS_TEXT 进行包限定的 intent resolution，检查视觉辅助与蓝心小V是否存在普通应用图片接收入口。VIEW/EDIT 使用仅供解析的虚构 URI，不发送、不授予、不访问。检查 AppFunctions 执行和发现权限，不执行 AppFunctions。参考 https://developer.android.com/ai/appfunctions 与 https://developer.android.com/reference/kotlin/android/app/appfunctions/AppFunctionManager 。不启动任何第三方组件、不绑定任何服务、不读 provider/人脸数据、不加载原厂代码、不扫描应用文件、不调用模型、不联网。无权限声明和 Intent 匹配均不等于后台或模型调用授权。若只发现 Activity，则不能当作符合用户要求的无界面后台接口。无新能力证据不作成功率估计。
+复用 v004 用户触发、线程、UI、日志导出与既有签名构建，移除本实验编译目录中旧代理/DEX探测实现，历史提交和版本保留。测试：覆盖安装，点击开始公开入口探测，导出日志。无需电脑、Root、开发者申请或自行部署模型。

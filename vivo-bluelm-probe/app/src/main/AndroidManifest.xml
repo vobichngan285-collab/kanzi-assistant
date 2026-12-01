@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <queries><package android:name="com.vivo.aiservice"/></queries>
+    <queries>
+        <package android:name="com.vivo.aiservice"/>
+        <package android:name="com.vivo.visionaid.builtin"/>
+        <package android:name="com.vivo.aiengine"/>
+        <package android:name="com.vivo.agent"/>
+        <package android:name="com.vivo.ai.base.copilot"/>
+    </queries>
     <application android:label="蓝星 vivo AI 接口探测" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:supportsRtl="true">
         <activity android:name=".ProbeActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
