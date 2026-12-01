@@ -6,6 +6,8 @@
 #include <string>
 #include <memory>
 #include <chrono>
+#include <algorithm>
+#include <unordered_set>
 #include <unistd.h>
 #include <sys/auxv.h>
 #ifdef BD_JNI_WORKER
@@ -65,18 +67,60 @@ static int run_main(int argc,char** argv,int strict){
     bd_phase(0);auto t=ms();
     std::unique_ptr<Llm,void(*)(Llm*)> llm(Llm::createLLM(argv[1]),Llm::destroy);
     if(!llm||!llm->load()){puts("BD_LOAD_FAIL");return 3;}
+    printf("BD_EFFECTIVE_CONFIG %s\n",llm->dump_config().c_str());
     printf("BD_READY load_ms=%lld\n",ms()-t);bd_report(0);
     std::string line;
     while(std::getline(std::cin,line)){
         if(line=="QUIT")break;
-        std::istringstream in(line);std::string cmd,file;int w=0,h=0,limit=0;in>>cmd>>w>>h>>limit>>file;
-        if(cmd!="RUN"||w<32||h<32||limit<1||file.empty()){puts("BD_ERROR invalid_request");continue;}
+        std::istringstream in(line);std::string cmd,file;int w=0,h=0,limit=0,scheme=0;in>>cmd>>w>>h>>limit>>scheme>>file;
+        if(cmd!="RUN"||w<32||h<32||limit<1||scheme<1||scheme>6||file.empty()){puts("BD_ERROR invalid_request");continue;}
         llm->reset();bd_reset();auto start=ms();
         printf("BD_RUN requested_w=%d requested_h=%d limit=%d\n",w,h,limit);
-        std::string prompt="<img><hw>"+std::to_string(h)+","+std::to_string(w)+"</hw>"+file+"</img>按从上到下的正常阅读顺序逐字转录图片中的文字和数字，不要分析，不要补充，不要编造。若没有文字，只输出无文字。";
+        const std::string instruction="按从上到下的正常阅读顺序逐字转录图片中的文字和数字，不要分析，不要补充，不要编造。若没有文字，只输出无文字。";
+        std::string prompt="<img><hw>"+std::to_string(h)+","+std::to_string(w)+"</hw>"+file+"</img>"+instruction;
+        const bool structured=scheme==3||scheme==6;
+        printf("BD_CORRECTNESS scheme=%d api=%s\n",scheme,structured?"structured_step":"string_continuous");
         Stream stream;std::ostream out(&stream);
-        llm->response(prompt,&out,"",limit);out.flush();
+        if(!structured) {
+            llm->response(prompt,&out,"",limit);
+        } else {
+            // The official Android path uses response(..., 0) and generate(1).
+            // Buffer one step so intermediate <eop> markers never reach OCR/TTS.
+            std::ostringstream step;
+            auto drain=[&](){
+                std::string part=step.str();
+                step.str("");step.clear();
+                const std::string eop="<eop>";
+                size_t pos;
+                bool marker=false;
+                while((pos=part.find(eop))!=std::string::npos){part.erase(pos,eop.size());marker=true;}
+                if(!part.empty())out<<part;
+                return marker;
+            };
+            if(!llm->bdStructuredPrefill(file,w,h,instruction,&step)){
+                puts("BD_ERROR structured_image_failed");return 4;
+            }
+            drain();
+            auto* ctx=llm->getContext();
+            for(int count=0;count<limit;++count){
+                if(ctx->status==LlmStatus::INTERNAL_ERROR||ctx->status==LlmStatus::TIMEOUT||ctx->status==LlmStatus::USER_CANCEL)break;
+                if(ctx->gen_seq_len>0&&llm->stoped())break;
+                if(ctx->status==LlmStatus::MAX_TOKENS_FINISHED||ctx->status==LlmStatus::NORMAL_FINISHED)
+                    const_cast<LlmContext*>(ctx)->status=LlmStatus::RUNNING;
+                const int before=ctx->gen_seq_len;
+                llm->generate(1);
+                bool marker=drain();
+                if(llm->stoped())break;
+                if(marker&&ctx->status==LlmStatus::NORMAL_FINISHED)break;
+                if(ctx->gen_seq_len<=before){
+                    fprintf(stderr,"BD_ERROR stepping_no_progress status=%d before=%d after=%d\n",int(ctx->status),before,ctx->gen_seq_len);return 4;
+                }
+            }
+            fprintf(stderr,"BD_STEP_END gen=%d status=%d stop=%d\n",ctx->gen_seq_len,int(ctx->status),int(llm->stoped()));
+        }
+        out.flush();
         auto c=llm->getContext();
+        {const auto& ids=c->output_tokens;std::unordered_set<int> unique(ids.begin(),ids.end());size_t longest=0,streak=0;int prev=-1;for(int id:ids){streak=id==prev?streak+1:1;prev=id;longest=std::max(longest,streak);}fprintf(stderr,"BD_OUTPUT_SUMMARY tokens=%zu unique=%zu longest_same_token=%zu status=%d\n",ids.size(),unique.size(),longest,int(c->status));}
         bd_report(1);bd_report(2);bd_report(3);bd_require(3);
         printf("BD_METRICS vision_us=%lld prefill_us=%lld decode_us=%lld sample_us=%lld prompt_tokens=%d output_tokens=%d pixels_mp=%.6f status=%d native_total_ms=%lld\n",(long long)c->vision_us,(long long)c->prefill_us,(long long)c->decode_us,(long long)c->sample_us,c->prompt_len,c->gen_seq_len,c->pixels_mp,int(c->status),ms()-start);
         if(strict>=2){auto cacheStart=ms();puts("BD_CACHE_SAVE_BEGIN");llm->bdSaveGpuCache();printf("BD_CACHE_SAVE_END ms=%lld\n",ms()-cacheStart);}

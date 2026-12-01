@@ -198,7 +198,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose --print-certs "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.mnnvlmlab' versionCode='3' versionName='0.1.8'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.mnnvlmlab' versionCode='4' versionName='0.1.9'" badging.txt
           python - "$APK" <<'PY'
           import pathlib,zipfile,hashlib,sys
           with zipfile.ZipFile(sys.argv[1]) as z:
@@ -211,12 +211,12 @@ jobs:
               assert not any(n.endswith('.mnn.weight') for n in z.namelist())
           PY
           mkdir -p release
-          cp "$APK" release/BlueStar_MNN_VLM_Lab_0.1.8.apk
+          cp "$APK" release/BlueStar_MNN_VLM_Lab_0.1.9.apk
           cp mnn-vlm-lab/README.md mnn-vlm-lab/app/src/main/assets/weights.json plain/plain-config.txt kai/kai-config.txt plain/plain-deps.txt kai/kai-deps.txt kai/worker-deps.txt kai/worker-elf.txt badging.txt certificate-check.txt release/
           (cd release && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: bluestar-mnn-vlm-v018
+          name: bluestar-mnn-vlm-v019
           path: release/
   publish:
     needs: build
@@ -226,7 +226,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: bluestar-mnn-vlm-v018
+          name: bluestar-mnn-vlm-v019
           path: release
       - name: Publish verified experimental APK
         env:
@@ -235,7 +235,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd release && sha256sum -c SHA256SUMS.txt)
-          gh release create bluestar-mnn-vlm-v018-20261201 release/* --target "$GITHUB_SHA" --title "蓝星MNN视觉实验室 0.1.8" --notes-file release/README.md --prerelease
+          gh release create bluestar-mnn-vlm-v019-20261201 release/* --target "$GITHUB_SHA" --title "蓝星MNN视觉实验室 0.1.9" --notes-file release/README.md --prerelease
 
   model_zip:
     runs-on: ubuntu-latest
@@ -259,5 +259,5 @@ jobs:
           fi
           python -m pip install huggingface_hub
           python mnn-vlm-lab/package_model.py
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "BlueStar MNN reusable model 9e49ec71" --notes "Official taobao-mnn Qwen3-VL-2B-Instruct-MNN pinned revision 9e49ec71ded22500a997ed0f9961e1e92b85bbc9. ZIP contains seven verified files. Import directly in v0.1.8 or later; retain independently of APK." --prerelease
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "BlueStar MNN reusable model 9e49ec71" --notes "Official taobao-mnn Qwen3-VL-2B-Instruct-MNN pinned revision 9e49ec71ded22500a997ed0f9961e1e92b85bbc9. ZIP contains seven verified files. Import directly in v0.1.9 or later; retain independently of APK." --prerelease
           gh release upload "$TAG" model-release/* --clobber
