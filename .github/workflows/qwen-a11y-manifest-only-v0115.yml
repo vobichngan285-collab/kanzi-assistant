@@ -31,8 +31,8 @@ jobs:
           import xml.etree.ElementTree as ET
           original = subprocess.check_output(["git","show","398af8fd37d93f53a469b4f57cecb5fcb1acd30e:qwen-bridge-lab/app/src/main/AndroidManifest.xml"],text=True)
           actual = Path("qwen-bridge-lab/app/src/main/AndroidManifest.xml").read_text()
-          block = ' <activity android:name=".ReaderCheckActivity" android:exported="true" android:label="蓝星读屏对照">\\n  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>\\n </activity>'
-          expected = block.replace('  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>\\n','')
+          block = ' <activity android:name=".ReaderCheckActivity" android:exported="true" android:label="蓝星读屏对照">\n  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>\n </activity>'
+          expected = block.replace('  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>\n','')
           if original.count(block) != 1 or actual != original.replace(block, expected):
               raise SystemExit("Unexpected manifest delta: must only remove second launcher intent-filter")
           ns = '{http://schemas.android.com/apk/res/android}'
