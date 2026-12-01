@@ -1,0 +1,23 @@
+from pathlib import Path
+import xml.etree.ElementTree as ET
+b=Path("qwen-integrated-lab")
+j=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/LabActivity.java").read_text()
+s=(b/"app/src/main/java/com/vobich/bluestar/qwenintegrated/QwenAutoSendService.java").read_text()
+m=(b/"app/src/main/AndroidManifest.xml").read_text()
+x=(b/"app/src/main/res/xml/probe_accessibility.xml").read_text()
+g=(b/"app/build.gradle").read_text()
+assert "versionName '0.1.0'" in g and "versionCode 1" in g
+assert "com.vobich.bluestar.qwenintegrated" in g
+assert m.count("android.intent.category.LAUNCHER")==1
+assert "QwenAutoSendService" in m and "BIND_ACCESSIBILITY_SERVICE" in m
+assert "com.aliyun.tongyi" in x and 'canRetrieveWindowContent="true"' in x
+assert "flagRequestTouchExplorationMode" not in x
+assert "authorizeCapturedPhotoSend()" in j and "PROMPT_IMAGE_LAUNCHED auto_send_armed=true" in j
+assert "AUTO_SEND_SERVICE_NOT_ENABLED" in j
+assert "CLICK_TTL_MS = 20000L" in s and "inSameComposer(c)" in s
+assert s.count(".performAction(")==1
+assert not any(t in s for t in ["dispatchGesture(","performGlobalAction(","onKeyEvent(","takeScreenshot(","getClipboard"])
+assert "NO_CHAT_TEXT_SAVED_OR_EXPORTED" in s
+for t in ['ScrollView scroll=new ScrollView(this);','shareWeb=new WebView(this);','logOwnAccessibility(', 'logView=label(root,"");logView.setTextIsSelectable(true);']:assert t in j,t
+ET.fromstring(m);ET.fromstring(x)
+print("INTEGRATED_CAPTURE_SEND_STATIC_GUARD=PASS")

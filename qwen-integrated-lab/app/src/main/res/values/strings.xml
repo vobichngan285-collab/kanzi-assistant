@@ -1,0 +1,1 @@
+<resources><string name="service_name">蓝星千问整合实验自动发送</string><string name="service_description">仅在用户拍照确认并传图到千问后，20秒内验证图片、编辑框与发送按钮，执行一次语义点击。不改变读屏设置，不执行手势。</string></resources>
