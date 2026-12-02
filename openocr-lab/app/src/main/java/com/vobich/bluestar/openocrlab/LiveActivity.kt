@@ -126,7 +126,7 @@ class LiveActivity:ComponentActivity(){
   Button(this).apply{text="清空诊断（停止后）";root.addView(this);setOnClickListener{LiveLog.clear(this@LiveActivity)}}
   state=label(LiveLog.status)
   text=label(LiveLog.raw);text.setTextIsSelectable(true)
-  LiveLog.append(this,"APP PHONE v0.0.3 model="+Build.MODEL+" sdk="+Build.VERSION.SDK_INT)
+  LiveLog.append(this,"APP PHONE v0.0.5 model="+Build.MODEL+" sdk="+Build.VERSION.SDK_INT)
  }
  private fun copy(s:String){
   (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("蓝星",s))
@@ -244,6 +244,7 @@ class LiveService:Service(){
  private var targetText="蜜雪冰城"
  private var missCount=0
  private var lastAutoAt=0L
+ private val searchIntervalMs=600L
  private var lastSpoken=""
  private var invalidatedId=0L
  private var invalidatedAt=0L
@@ -296,7 +297,7 @@ class LiveService:Service(){
      lastConsumed=0
      lastAutoAt=0
      status("正在寻找："+requested)
-     log("SEARCH_ON target_chars="+requested.length+" interval_ms=1200")
+     log("SEARCH_ON target_chars="+requested.length+" interval_ms="+searchIntervalMs)
      gate.notifyAll()
     }
     return START_NOT_STICKY
@@ -380,7 +381,7 @@ class LiveService:Service(){
    if(automatic)gate.notifyAll()
   }
  }
- private fun autoReady()=automatic&&latestSeq>lastConsumed&&clock()-latestAt<=500&&(lastAutoAt==0L||clock()-lastAutoAt>=1200L)
+ private fun autoReady()=automatic&&latestSeq>lastConsumed&&clock()-latestAt<=500&&(lastAutoAt==0L||clock()-lastAutoAt>=searchIntervalMs)
  private fun alive(id:Long):Boolean=synchronized(gate){active&&generation==id}
  private fun ensure(id:Long){if(!alive(id))throw InterruptedException("stale frame")}
  private fun ocrLoop(){
@@ -436,10 +437,10 @@ class LiveService:Service(){
    val roi=plan?.roi
    val boxes=found.filter{b->roi==null||(b.rect.centerX()>=roi.l&&b.rect.centerX()<roi.r&&b.rect.centerY()>=roi.t&&b.rect.centerY()<roi.b)}
    val rows=if(official)OfficialGeometry.order(boxes).map{listOf(it)} else RowPlanner.plan(boxes,image.width,image.height,1.6f,true).rows
-   if(official){Utils.bitmapToMat(image,rgba);Imgproc.cvtColor(rgba,bgr,Imgproc.COLOR_RGBA2BGR);rgba.release()}
+   if(official){Imgproc.cvtColor(rgba,bgr,Imgproc.COLOR_RGBA2BGR)}
    val lines=mutableListOf<String>();var dropped=0;var count=0;var part=0
    val batch=if(official)r.officialBatchSize else 1
-   for(index in rows.indices step batch){
+   searchLoop@ for(index in rows.indices step batch){
     ensure(f.id)
     val chunk=rows.subList(index,min(rows.size,index+batch))
     val answers=if(official)r.readOfficial(bgr,chunk.flatten(),o) else emptyList()
@@ -454,24 +455,30 @@ class LiveService:Service(){
       if(keep&&a.text.isNotBlank())raw.add(a.text)
      }
      if(raw.isNotEmpty())lines.add(raw.joinToString(" "))
-    }
-    val newLines=lines.drop(part)
-    if(newLines.isNotEmpty()){
-     synchronized(gate){
-      if(!active||generation!=f.id)throw InterruptedException("stale speech")
-      val speech=newLines.joinToString("\n")
-      LiveLog.raw=lines.joinToString("\n")
-      if(part==0)log("FIRST_TEXT id="+f.id+" frame_ms="+(clock()-f.at)+" trigger_ms="+(clock()-f.requested)+" chars="+speech.length)
-      if(f.manual&&voiceReady){
-       val queued=clock()
-       val chunks=SpeechChunks.split(speech,TextToSpeech.getMaxSpeechInputLength())
-       for((idx,s) in chunks.withIndex()){
-        val rc=tts?.speak(s,if(part==0&&idx==0)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,f.id.toString()+":"+f.at+":"+queued+":"+(part+idx)+":"+f.requested)
-        if(rc!=TextToSpeech.SUCCESS)log("TTS_ENQUEUE_ERROR id="+f.id+" rc="+rc)
+     val newLines=lines.drop(part)
+     var targetFound=false
+     if(newLines.isNotEmpty()){
+      synchronized(gate){
+       if(!active||generation!=f.id)throw InterruptedException("stale speech")
+       val speech=newLines.joinToString("\n")
+       LiveLog.raw=lines.joinToString("\n")
+       if(part==0)log("FIRST_TEXT id="+f.id+" frame_ms="+(clock()-f.at)+" trigger_ms="+(clock()-f.requested)+" chars="+speech.length)
+       if(f.manual&&voiceReady){
+        val queued=clock()
+        val chunks=SpeechChunks.split(speech,TextToSpeech.getMaxSpeechInputLength())
+        for((idx,s) in chunks.withIndex()){
+         val rc=tts?.speak(s,if(part==0&&idx==0)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,f.id.toString()+":"+f.at+":"+queued+":"+(part+idx)+":"+f.requested)
+         if(rc!=TextToSpeech.SUCCESS)log("TTS_ENQUEUE_ERROR id="+f.id+" rc="+rc)
+        }
+        if(part==0)log("TTS_ENQUEUE id="+f.id+" frame_ms="+(queued-f.at)+" trigger_ms="+(queued-f.requested))
        }
-       if(part==0)log("TTS_ENQUEUE id="+f.id+" frame_ms="+(queued-f.at)+" trigger_ms="+(queued-f.requested))
+       part=lines.size
+       targetFound=!f.manual&&automatic&&TargetSearchPolicy.matches(LiveLog.raw,targetText)
       }
-      part=lines.size
+     }
+     if(targetFound){
+      log("SEARCH_EARLY_MATCH id="+f.id+" processed_crops="+count+" total_boxes="+found.size+" frame_ms="+(clock()-f.at))
+      break@searchLoop
      }
     }
    }
