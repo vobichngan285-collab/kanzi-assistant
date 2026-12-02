@@ -47,7 +47,34 @@ PROMPTS = {
     ],
 }
 
-# The boxes are normalized fractions measured on the Commons reference photo:
+SINGLE_PROMPTS = {
+    "english": [
+        "men's restroom sign",
+        "male restroom symbol",
+        "male toilet pictogram",
+        "women's restroom sign",
+        "female restroom symbol",
+        "female toilet pictogram",
+        "accessible restroom symbol",
+        "emergency exit sign",
+        "elevator symbol",
+        "stairs symbol",
+    ],
+    "chinese": [
+        "男卫生间标识",
+        "男厕标志",
+        "男厕所图标",
+        "女卫生间标识",
+        "女厕标志",
+        "女厕所图标",
+        "无障碍卫生间标志",
+        "紧急出口标志",
+        "电梯标志",
+        "楼梯标志",
+    ],
+}
+
+# The boxes are normalized fractions measured on the generated reference fixture:
 # male pictogram at left, female pictogram at right. They are converted to
 # source-image pixels after verifying the downloaded image dimensions.
 VISUAL_REFERENCE_BOXES_NORM = np.asarray(
@@ -308,16 +335,50 @@ def run_text_profile(
             flush=True,
         )
 
+    # Also test each phrase alone. This avoids class competition between
+    # near-duplicate open-vocabulary labels and exposes prompt wording effects.
+    single_prompt_results: dict[str, Any] = {}
+    for prompt_index, prompt in enumerate(SINGLE_PROMPTS[profile_name]):
+        model.set_classes([prompt])
+        per_prompt_images: dict[str, Any] = {}
+        for asset_id in ("restroom_signs_target", "facility_signs"):
+            asset = assets[asset_id]
+            start = time.perf_counter()
+            prediction = model.predict(
+                asset["path"],
+                imgsz=640,
+                conf=0.25,
+                agnostic_nms=True,
+                device="cpu",
+                verbose=False,
+                max_det=100,
+            )[0]
+            elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
+            rendered_path = output_dir / f"text_single_{profile_name}_{prompt_index:02d}_{asset_id}.jpg"
+            payload = collect_result(prediction, rendered_path)
+            per_prompt_images[asset_id] = {
+                "inference_ms": elapsed_ms,
+                **payload,
+            }
+        single_prompt_results[prompt] = per_prompt_images
+        print(
+            f"[TEXT-SINGLE:{profile_name}] {prompt}: "
+            f"{sum(x['detection_count'] for x in per_prompt_images.values())} boxes across two images",
+            flush=True,
+        )
+
     del model
     gc.collect()
     return {
         "mode": "text_prompt",
         "profile": profile_name,
         "prompts": prompts,
+        "single_prompt_variants": SINGLE_PROMPTS[profile_name],
         "model_load_ms": load_ms,
         "prompt_setup_ms": prompt_ms,
         "warmup_ms": warmup_ms,
         "images": results,
+        "single_prompt_images": single_prompt_results,
     }
 
 
