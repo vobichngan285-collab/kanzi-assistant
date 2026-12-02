@@ -410,7 +410,7 @@ def main() -> int:
         },
         "notes": [
             "Host CPU measurements are not vivo X200 Pro measurements.",
-            "This small public-image set is a capability smoke test, not a benchmark.",
+            "Synthetic pictograms are a repeatable pipeline smoke test, not a real-world accuracy benchmark.",
             "No detection is a valid recorded outcome; the probe does not invent a pass.",
             "A successful synthetic test must be followed by testing on real user-captured signs before product decisions.",
         ],
