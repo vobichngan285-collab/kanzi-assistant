@@ -98,7 +98,7 @@ class LiveActivity:ComponentActivity(){
   val scroll=ScrollView(this);scroll.addView(root);setContentView(scroll)
   if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(s:String)=TextView(this).apply{text=s;textSize=18f;root.addView(this)}
-  label("蓝星智能找店手机实验版 v0.0.4\n手机后置摄像头 · 蓝星 OpenOCR 离线关键词搜索")
+  label("蓝星智能找店手机实验版 v0.0.6\n手机后置摄像头 · 蓝星 OpenOCR 离线关键词搜索")
   preview=PreviewView(this).apply{
    contentDescription="手机后置摄像头实时预览"
    implementationMode=PreviewView.ImplementationMode.COMPATIBLE
@@ -232,6 +232,12 @@ class LiveService:Service(){
  @Volatile private var active=false
  private var closing=false
  private var official=true
+ private var gpu:GpuClient?=null
+ private var gpuThreads=0
+ private var gpuGeneration=0L
+ private val recognizerThreads=6
+ private val coopMode=CoopMode.MIXED_EXACT
+ private val gpuTuning=GpuTuning.NONE_LOW
  private var wake:PowerManager.WakeLock?=null
  private var tts:TextToSpeech?=null
  @Volatile private var voiceReady=false
@@ -315,7 +321,7 @@ class LiveService:Service(){
    wake=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,packageName+":live").apply{setReferenceCounted(false);acquire()}
    previousInteractive=pm.isInteractive
    targetText=LiveLog.target
-   log("START mode="+(if(official)"official" else "focus")+" db=1280 cpu=4 source=PHONE_BACK_CAMERA yuv420_888_to_yuy2 no_network=1 keyword_search=1")
+   log("START mode="+(if(official)"official" else "focus")+" db=1280 cpu=6 gpu=MNN_OPENCL tuning=NONE_LOW coop=MIXED_EXACT source=PHONE_BACK_CAMERA yuv420_888_to_yuy2 no_network=1 keyword_search=1")
    status("初始化蓝星离线OCR与TTS，等待手机后置摄像头")
    initTts()
    ocrWorker.execute{ocrLoop()}
@@ -384,14 +390,41 @@ class LiveService:Service(){
  private fun autoReady()=automatic&&latestSeq>lastConsumed&&clock()-latestAt<=500&&(lastAutoAt==0L||clock()-lastAutoAt>=searchIntervalMs)
  private fun alive(id:Long):Boolean=synchronized(gate){active&&generation==id}
  private fun ensure(id:Long){if(!alive(id))throw InterruptedException("stale frame")}
+ private fun ensureGpu(forceNew:Boolean=false){
+  val old=gpu
+  val unavailable=old?.unavailableReason(probe=true)
+  val reason=when{
+   forceNew->"confirmed_pre_dispatch_transport_loss"
+   old==null->"no_client"
+   unavailable!=null->unavailable
+   gpuThreads!=recognizerThreads->"thread_configuration_changed"
+   old.tuning!=gpuTuning->"tuning_configuration_changed"
+   else->null
+  }
+  val existing=old!=null&&reason==null
+  log("GPU_CONNECTION_CHECK generation=$gpuGeneration live=$existing reason="+(reason?:"alive")+" tuning=$gpuTuning")
+  if(!existing){
+   if(old!=null){
+    log("GPU_SESSION_CLOSE generation=$gpuGeneration reason=$reason")
+    gpu=null
+    old.close()
+   }
+   val created=GpuClient(applicationContext,recognizerThreads,gpuTuning)
+   gpu=created;gpuThreads=recognizerThreads;gpuGeneration++
+   log("GPU_CONNECTION_READY generation=$gpuGeneration reason=$reason "+created.loadDetail)
+  }else{
+   log("GPU_SESSION_REUSED generation=$gpuGeneration "+old!!.loadDetail)
+  }
+ }
  private fun ocrLoop(){
   var detector:DbLocator?=null;var reader:Reader?=null
   try{
    val init=clock()
-   val d=DbLocator(this,4);detector=d
+   val d=DbLocator(this,recognizerThreads);detector=d
    if(!active)return
-   val r=Reader(this,"rep.onnx",4);reader=r
-   log("MODELS_READY init_ms="+(clock()-init)+" batch="+r.officialBatchSize)
+   val r=Reader(this,"rep.onnx",recognizerThreads);reader=r
+   ensureGpu()
+   log("MODELS_READY init_ms="+(clock()-init)+" batch="+r.officialBatchSize+" cpu_threads="+recognizerThreads+" gpu_tuning="+gpuTuning+" gpu_generation="+gpuGeneration)
    while(active){
     val work=synchronized(gate){
      while(active&&pending==null&&!autoReady())gate.wait()
@@ -411,7 +444,7 @@ class LiveService:Service(){
     }
    }
   }catch(e:Throwable){log("MODEL_ERROR "+e);main.post{halt("MODEL_ERROR")}}
-  finally{runCatching{reader?.close()};runCatching{detector?.close()};log("OCR_RELEASED")}
+  finally{runCatching{gpu?.close()};gpu=null;gpuThreads=0;runCatching{reader?.close()};runCatching{detector?.close()};log("OCR_RELEASED") }
  }
  private fun recognize(d:DbLocator,r:Reader,f:Frame,o:OrtSession.RunOptions){
   val start=clock();ensure(f.id)
@@ -438,53 +471,79 @@ class LiveService:Service(){
    val boxes=found.filter{b->roi==null||(b.rect.centerX()>=roi.l&&b.rect.centerX()<roi.r&&b.rect.centerY()>=roi.t&&b.rect.centerY()<roi.b)}
    val rows=if(official)OfficialGeometry.order(boxes).map{listOf(it)} else RowPlanner.plan(boxes,image.width,image.height,1.6f,true).rows
    if(official){Imgproc.cvtColor(rgba,bgr,Imgproc.COLOR_RGBA2BGR)}
-   val lines=mutableListOf<String>();var dropped=0;var count=0;var part=0
-   val batch=if(official)r.officialBatchSize else 1
-   searchLoop@ for(index in rows.indices step batch){
+   ensureGpu()
+   val initialClient=gpu?:error("GPU client unavailable; CPU fallback is disabled")
+   var earlyLogged=false
+   val progress:(List<Reader.Answer?>)->Boolean={snapshot->
     ensure(f.id)
-    val chunk=rows.subList(index,min(rows.size,index+batch))
-    val answers=if(official)r.readOfficial(bgr,chunk.flatten(),o) else emptyList()
-    var ai=0
-    for(row in chunk){
-     val raw=mutableListOf<String>()
-     for(b in row){
-      ensure(f.id)
-      val a=if(official)answers[ai++] else r.read(image,b,true,o)
-      count++;val keep=!official||a.confidence>=.5f
-      if(!keep)dropped++
-      if(keep&&a.text.isNotBlank())raw.add(a.text)
-     }
-     if(raw.isNotEmpty())lines.add(raw.joinToString(" "))
-     val newLines=lines.drop(part)
-     var targetFound=false
-     if(newLines.isNotEmpty()){
-      synchronized(gate){
-       if(!active||generation!=f.id)throw InterruptedException("stale speech")
-       val speech=newLines.joinToString("\n")
-       LiveLog.raw=lines.joinToString("\n")
-       if(part==0)log("FIRST_TEXT id="+f.id+" frame_ms="+(clock()-f.at)+" trigger_ms="+(clock()-f.requested)+" chars="+speech.length)
-       if(f.manual&&voiceReady){
-        val queued=clock()
-        val chunks=SpeechChunks.split(speech,TextToSpeech.getMaxSpeechInputLength())
-        for((idx,s) in chunks.withIndex()){
-         val rc=tts?.speak(s,if(part==0&&idx==0)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,f.id.toString()+":"+f.at+":"+queued+":"+(part+idx)+":"+f.requested)
-         if(rc!=TextToSpeech.SUCCESS)log("TTS_ENQUEUE_ERROR id="+f.id+" rc="+rc)
-        }
-        if(part==0)log("TTS_ENQUEUE id="+f.id+" frame_ms="+(queued-f.at)+" trigger_ms="+(queued-f.requested))
-       }
-       part=lines.size
-       targetFound=!f.manual&&automatic&&TargetSearchPolicy.matches(LiveLog.raw,targetText)
-      }
-     }
-     if(targetFound){
-      log("SEARCH_EARLY_MATCH id="+f.id+" processed_crops="+count+" total_boxes="+found.size+" frame_ms="+(clock()-f.at))
-      break@searchLoop
-     }
+    val prefix=snapshot.takeWhile{it!=null}.filterNotNull()
+    val prefixText=prefix.filter{!official||it.confidence>=.5f}.mapNotNull{it.text.takeIf{v->v.isNotBlank()}}.joinToString("\n")
+    val hit=synchronized(gate){
+     if(!active||generation!=f.id)throw InterruptedException("stale frame")
+     LiveLog.raw=prefixText
+     !f.manual&&automatic&&TargetSearchPolicy.matches(prefixText,targetText)
+    }
+    if(hit&&!earlyLogged){
+     earlyLogged=true
+     log("SEARCH_EARLY_MATCH id="+f.id+" cooperative_prefix_crops="+prefix.size+" total_boxes="+found.size+" frame_ms="+(clock()-f.at))
+    }
+    hit
+   }
+   fun cooperate(client:GpuClient)=r.cooperate(
+    image,bgr,rows.flatten(),official,client,coopMode,::log,
+    runOptions=o,ensure={ensure(f.id)},onProgress=progress
+   )
+   val before=initialClient.completedInferences
+   val parallel=try{cooperate(initialClient)}catch(t:GpuTransportLost){
+    if(!GpuRecoveryPolicy.allow(coopMode,t.beforeSend,before,initialClient.completedInferences))throw t
+    log("GPU_PRE_DISPATCH_RECOVERY attempt=1 discarded_partial_results=1 reason="+t.message)
+    initialClient.close();gpu=null
+    ensureGpu(forceNew=true)
+    cooperate(gpu?:error("GPU reinitialization failed; CPU fallback is disabled"))
+   }
+   val lines=mutableListOf<String>();var dropped=0;var count=0;var first=-1L
+   var answerIndex=0
+   searchLoop@ for(row in rows){
+    ensure(f.id)
+    val raw=mutableListOf<String>()
+    for(b in row){
+     ensure(f.id)
+     val answer=parallel.getOrNull(answerIndex++)
+     if(answer==null)break@searchLoop
+     count++
+     val keep=!official||answer.confidence>=.5f
+     if(!keep)dropped++
+     if(keep&&answer.text.isNotBlank())raw.add(answer.text)
+    }
+    if(raw.isNotEmpty())lines.add(raw.joinToString(" "))
+    val current=lines.joinToString("\n")
+    synchronized(gate){
+     if(!active||generation!=f.id)throw InterruptedException("stale frame")
+     LiveLog.raw=current
+    }
+    if(first<0&&current.isNotBlank()){
+     first=clock()-start
+     log("FIRST_TEXT id="+f.id+" frame_ms="+(clock()-f.at)+" trigger_ms="+(clock()-f.requested)+" chars="+current.length)
+    }
+    if(!f.manual&&automatic&&TargetSearchPolicy.matches(current,targetText)){
+     log("SEARCH_EARLY_MATCH id="+f.id+" processed_crops="+count+" total_boxes="+found.size+" frame_ms="+(clock()-f.at))
+     break@searchLoop
     }
    }
+   val original=lines.joinToString("\n")
    synchronized(gate){
     if(!active||generation!=f.id)throw InterruptedException("stale completion")
-    completed++;LiveLog.raw=lines.joinToString("\n")
+    completed++;LiveLog.raw=original
+    if(f.manual&&voiceReady&&original.isNotBlank()){
+     val queued=clock()
+     val chunks=SpeechChunks.split(original,TextToSpeech.getMaxSpeechInputLength())
+     for((idx,chunk) in chunks.withIndex()){
+      val utterance=f.id.toString()+":"+f.at+":"+queued+":"+idx+":"+f.requested
+      val rc=tts?.speak(chunk,if(idx==0)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,utterance)
+      if(rc!=TextToSpeech.SUCCESS)log("TTS_ENQUEUE_ERROR id="+f.id+" rc="+rc)
+     }
+     log("TTS_ENQUEUE id="+f.id+" chunks="+chunks.size+" frame_ms="+(queued-f.at)+" trigger_ms="+(queued-f.requested))
+    }
     if(!f.manual&&voiceReady&&automatic){
      val current=LiveLog.raw
      val target=targetText
@@ -506,8 +565,8 @@ class LiveService:Service(){
      }
     }
     val summary=if(!f.manual&&automatic){if(TargetSearchPolicy.matches(LiveLog.raw,targetText))"已找到："+targetText else "正在寻找："+targetText+"（当前画面未命中）"}else if(f.manual)"单帧OCR完成" else "搜索已停止"
-    status(summary+" · "+(clock()-f.requested)+" ms · "+lines.size+" 行")
-    log("OCR_DONE id="+f.id+" source=PHONE_BACK "+FrameSize.W+"x"+FrameSize.H+" rotation="+f.rotation+" wait_ms="+(start-f.at)+" convert_ms="+(decoded-start)+" detect_ms="+(detected-decoded)+" total_ms="+(clock()-start)+" frame_ms="+(clock()-f.at)+" trigger_ms="+(clock()-f.requested)+" manual="+f.manual+" boxes="+found.size+" crops="+count+" dropped="+dropped+" lines="+lines.size+" pss_kb="+Debug.getPss())
+    status(summary+" · "+(clock()-f.requested)+" ms · "+lines.size+" 行 · CPU6＋GPU协同")
+    log("OCR_DONE id="+f.id+" source=PHONE_BACK "+FrameSize.W+"x"+FrameSize.H+" rotation="+f.rotation+" wait_ms="+(start-f.at)+" convert_ms="+(decoded-start)+" detect_ms="+(detected-decoded)+" total_ms="+(clock()-start)+" frame_ms="+(clock()-f.at)+" trigger_ms="+(clock()-f.requested)+" manual="+f.manual+" boxes="+found.size+" crops="+count+" dropped="+dropped+" lines="+lines.size+" first_text_ms="+first+" cpu_threads="+recognizerThreads+" gpu_tuning="+gpuTuning+" pss_kb="+Debug.getPss())
     log(d.lastDiagnostic)
    }
   }finally{bm?.recycle();yuyv.release();rawRgba.release();rgba.release();bgr.release();d.clearProbability()}
