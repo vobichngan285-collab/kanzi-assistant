@@ -207,7 +207,7 @@ class LiveActivity:ComponentActivity(){
   cameraStarting=false
   lastFrameAt=0L
  }
- override fun onRequestPermissionsResult(r:Int,p:Array<out String>,g:IntArray){
+ override fun onRequestPermissionsResult(r:Int,p:Array<String>,g:IntArray){
   super.onRequestPermissionsResult(r,p,g)
   if(r==10&&g.firstOrNull()==PackageManager.PERMISSION_GRANTED)begin()
   else if(r==10)LiveLog.status="相机权限未授予"
