@@ -30,7 +30,10 @@ from probe import (
 )
 
 PF_WEIGHTS = "yoloe-26n-seg-pf.pt"
-HEADERS = {"User-Agent": "BlueStar-YOLOE-Research/0.1 (research benchmark)"}
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (compatible; BlueStar-YOLOE-Research/0.1; benchmark)",
+    "Referer": "https://commons.wikimedia.org/",
+}
 
 # Publicly accessible real photographs. Attribution and license metadata are
 # retained in the JSON report and must accompany any redistribution.
@@ -129,9 +132,38 @@ def download_assets(directory: Path) -> dict[str, dict[str, Any]]:
     for asset_id, meta in ASSETS.items():
         path = directory / f"{asset_id}.jpg"
         if not path.exists() or path.stat().st_size == 0:
-            response = requests.get(meta["url"], headers=HEADERS, timeout=90)
-            response.raise_for_status()
-            path.write_bytes(response.content)
+            last_error = None
+            for attempt in range(7):
+                try:
+                    response = requests.get(meta["url"], headers=HEADERS, timeout=90)
+                    if response.status_code == 429 or response.status_code >= 500:
+                        retry_after = response.headers.get("Retry-After")
+                        delay = min(float(retry_after), 90.0) if retry_after else min(3.0 * (2 ** attempt), 90.0)
+                        print(
+                            f"[DATA] {asset_id}: HTTP {response.status_code}; "
+                            f"retry {attempt + 1}/7 after {delay:.1f}s",
+                            flush=True,
+                        )
+                        time.sleep(delay)
+                        continue
+                    response.raise_for_status()
+                    path.write_bytes(response.content)
+                    last_error = None
+                    break
+                except requests.RequestException as exc:
+                    last_error = exc
+                    delay = min(3.0 * (2 ** attempt), 90.0)
+                    print(
+                        f"[DATA] {asset_id}: {exc}; retry {attempt + 1}/7 after {delay:.1f}s",
+                        flush=True,
+                    )
+                    time.sleep(delay)
+            if last_error is not None:
+                raise last_error
+            if not path.exists() or path.stat().st_size == 0:
+                raise RuntimeError(f"Could not download benchmark image: {asset_id}")
+            # Keep requests to Wikimedia Commons sequential and gentle.
+            time.sleep(2.0)
         with Image.open(path) as image:
             image.verify()
         with Image.open(path) as image:
@@ -307,10 +339,10 @@ def run_visual_prompt(
 
 
 def run_visual_profiles(assets: dict[str, dict[str, Any]], output: Path) -> dict[str, Any]:
-    model = YOLOE(WEIGHTS)
     # Boxes are approximate pixel coordinates on the downloaded, full-resolution
     # reference photographs. They deliberately include the full sign pictogram.
     # Boxes are specified in original-image pixel coordinates, not preview coordinates.
+    model = YOLOE(WEIGHTS)
     restroom_reference = assets["restroom_signs"]
     restroom_scale_x = restroom_reference["width"] / 1000.0
     restroom_scale_y = restroom_reference["height"] / 750.0
@@ -326,6 +358,11 @@ def run_visual_profiles(assets: dict[str, dict[str, Any]], output: Path) -> dict
         "restroom pictogram",
         output,
     )
+    del model
+    gc.collect()
+
+    # Use a fresh unfused checkpoint for the second independent visual profile.
+    model = YOLOE(WEIGHTS)
     elevator_reference = assets["osaka_elevator_sign"]
     elevator_scale_x = elevator_reference["width"] / 1000.0
     elevator_scale_y = elevator_reference["height"] / 667.0
