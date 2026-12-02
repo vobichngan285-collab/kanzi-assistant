@@ -3,11 +3,11 @@ name: BlueStar Official YOLOE-26n Prompt-Free Android v0.0.2
 on:
   push:
     branches:
-      - exp/bluestar-smart-finder-yoloe-v002-20261202
+      - exp/bluestar-smart-finder-yoloe-v002-official-defaults-20261203
     paths:
       - 'yoloe-android-lab/**'
       - 'yoloe-lab/export_official_pf_android.py'
-      - '.github/workflows/bluestar-yoloe-original-phone.yml'
+      - '.github/workflows/bluestar-yoloe-original-phone-v002.yml'
   workflow_dispatch:
 
 permissions:
