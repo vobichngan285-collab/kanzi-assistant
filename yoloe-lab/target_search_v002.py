@@ -167,7 +167,7 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
 
 
 def run_text_prompts(
-    assets: dict[str, dict[str, Any]], output: Path, report_path: Path
+    assets: dict[str, dict[str, Any]], output: Path, full_report: dict[str, Any]
 ) -> dict[str, Any]:
     print(f"[TEXT] loading {lab.WEIGHTS}", flush=True)
     model = YOLOE(lab.WEIGHTS)
@@ -184,6 +184,8 @@ def run_text_prompts(
             "Confidence is not calibrated probability; no mAP is claimed because manual ground truth boxes are not yet annotated.",
         ],
     }
+    full_report["text_prompt"] = results
+    save_report(full_report, output)
     for group, phrases in PROMPT_GROUPS.items():
         group_results: dict[str, Any] = {}
         for index, phrase in enumerate(phrases, start=1):
@@ -232,7 +234,8 @@ def run_text_prompts(
                 group_results[phrase] = {"error": repr(exc)}
                 print(f"[TEXT] prompt setup failed for {phrase}: {exc!r}", flush=True)
             results["prompt_groups"][group] = group_results
-            save_report(report, output)
+            full_report["text_prompt"] = results
+            save_report(full_report, output)
         results["prompt_groups"][group] = group_results
     del model
     gc.collect()
