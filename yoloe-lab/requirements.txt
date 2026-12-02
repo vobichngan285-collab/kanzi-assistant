@@ -1,4 +1,4 @@
-ultralytics==8.4.0
+ultralytics==8.4.225
 Pillow>=10.0,<13.0
 numpy>=1.26,<3.0
 onnx==1.18.0
