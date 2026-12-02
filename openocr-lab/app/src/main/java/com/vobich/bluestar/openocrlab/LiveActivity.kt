@@ -66,8 +66,8 @@ internal object LiveLog {
    f.appendText(System.currentTimeMillis().toString()+" "+s+"\n")
   }catch(_:Exception){}
  }
- fun read(c:Context)=synchronized(lock){runCatching{File(c.filesDir,"live-ocr.log").readText()}.getOrDefault("")}
- fun clear(c:Context)=synchronized(lock){if(!running)File(c.filesDir,"live-ocr.log").delete()}
+ fun read(c:Context)=synchronized(lock){runCatching{File(c.filesDir,"smart-finder.log").readText()}.getOrDefault("")}
+ fun clear(c:Context)=synchronized(lock){if(!running)File(c.filesDir,"smart-finder.log").delete()}
 }
 class LiveActivity:Activity(){
  private val main=Handler(Looper.getMainLooper())
@@ -103,7 +103,7 @@ class LiveActivity:Activity(){
   val scroll=ScrollView(this);scroll.addView(root);setContentView(scroll)
   if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(s:String)=TextView(this).apply{text=s;textSize=18f;root.addView(this)}
-  label("蓝星智能找店实验版 v0.0.1\nC110 实时画面 · 蓝星 OpenOCR 离线关键词搜索")
+  label("蓝星智能找店实验版 v0.0.2\nC110 实时画面 · 蓝星 OpenOCR 离线关键词搜索")
   preview=SurfaceView(this).apply{
    contentDescription="C110实时预览，仅显示，不参与OCR取图"
    val width=(resources.displayMetrics.widthPixels-48).coerceAtLeast(160)
@@ -143,7 +143,7 @@ class LiveActivity:Activity(){
   if(Build.VERSION.SDK_INT>=33)registerReceiver(permissionReceiver,IntentFilter(permissionAction),Context.RECEIVER_NOT_EXPORTED)
   else registerReceiver(permissionReceiver,IntentFilter(permissionAction))
   receiverRegistered=true
-  LiveLog.append(this,"APP v0.0.1 model="+Build.MODEL+" sdk="+Build.VERSION.SDK_INT)
+  LiveLog.append(this,"APP v0.0.2 model="+Build.MODEL+" sdk="+Build.VERSION.SDK_INT)
  }
  private fun copy(s:String){(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("蓝星",s));Toast.makeText(this,"已复制",Toast.LENGTH_SHORT).show()}
  override fun onResume(){super.onResume();preview.visibility=if(previewWanted)View.VISIBLE else View.GONE;main.removeCallbacks(refresh);main.post(refresh)}
