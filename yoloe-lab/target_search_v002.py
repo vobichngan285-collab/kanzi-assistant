@@ -266,8 +266,8 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
                 }
                 continue
             category_results: dict[str, Any] = {}
-            for asset_id in ALL_ASSETS:
-                asset = assets[asset_id]
+            for asset_id in pf_asset_ids:
+                asset = pf_assets[asset_id]
                 try:
                     start = time.perf_counter()
                     prediction = model.predict(
