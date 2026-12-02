@@ -12,8 +12,8 @@ def write(p,s):
     p.write_text(s)
 p=root/"app/build.gradle.kts"
 patch(p,'applicationId = "com.vobich.bluestar.openocrlab.fielddb"','applicationId = "com.vobich.bluestar.smartfinderphone"')
-patch(p,'versionCode = 17','versionCode = 3')
-patch(p,'versionName = "0.4.8"','versionName = "0.0.3"')
+patch(p,'versionCode = 17','versionCode = 4')
+patch(p,'versionName = "0.4.8"','versionName = "0.0.4"')
 patch(p,'dependencies {\n','''dependencies {
  implementation("androidx.activity:activity-ktx:1.10.1")
  implementation("androidx.camera:camera-camera2:1.4.2")

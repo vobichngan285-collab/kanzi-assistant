@@ -1,4 +1,4 @@
-# 蓝星智能找店手机实验版 v0.0.3
+# 蓝星智能找店手机实验版 v0.0.4
 
 ## 本版目标
 
@@ -8,16 +8,24 @@
 
 ## 本版实际包含
 
-- 摄像头：CameraX DEFAULT_BACK_CAMERA，目标分析分辨率 1920×1080（由设备实际支持尺寸决定），KEEP_ONLY_LATEST，约每 120 ms 最多处理一帧。
+- 摄像头：CameraX DEFAULT_BACK_CAMERA，优先请求 16:9、1280×720 分析分辨率（由设备实际支持尺寸决定），KEEP_ONLY_LATEST，约每 120 ms 最多处理一帧。
 - 预览：CameraX PreviewView，自动适配手机屏幕方向。
-- 取帧：CameraX YUV_420_888，按 plane rowStride/pixelStride 转成 YUY2，随后按 imageInfo.rotationDegrees 自动旋转供 OCR 使用。
-- OCR：蓝星 OpenOCR v0.4.8 冻结模型资产与识别代码（RepViT-DB 检测 + RepSVTR 识别、ONNX Runtime、OpenCV）；未引入百度 OCR。
+- 取帧：CameraX YUV_420_888，按 plane rowStride/pixelStride 转成 YUY2；分析线程复用 YUY2 缓冲区，避免每帧重复分配大数组；随后按 imageInfo.rotationDegrees 自动旋转供 OCR 使用。
+- OCR：蓝星 OpenOCR v0.4.8 冻结模型资产与识别代码（RepViT-DB 检测 + RepSVTR 识别、ONNX Runtime、OpenCV）；DB 检测输入长边由 1600 调整为 1280，以降低推理计算量和内存峰值；模型文件、识别字典、阈值及识别后处理不变；未引入百度 OCR。
 - 搜索：对完整画面执行 OCR，再对识别文本做空白/常见标点归一化和目标关键词包含匹配。
 - 播报：命中目标时，通过手机已安装的本地中文 TTS 播报“找到目标，蜜雪冰城”（按输入目标变化）。
 - 搜索节流：最多每 1.2 秒启动一轮 OCR；CameraX 分析端约每 120 ms 取一帧，实际识别频率由单轮 OCR 耗时决定。
 - 独立应用包名：`com.vobich.bluestar.smartfinderphone`，与蓝星正式版及 C110 实验版并存。
 - 网络：移除 INTERNET 权限；图像、OCR 和目标匹配在本地运行。
 - 推理后端：ONNX Runtime CPU4；未启用天玑 NPU / Qualcomm QNN。
+
+## v0.0.4 本轮性能优化
+
+- 不增加任何模型或识别功能；保留 v0.0.3 的 DB + OpenOCR + 关键词匹配 + 本地 TTS 链路。
+- CameraX 分析流请求 16:9、1280×720，实际输出以设备协商结果为准，启动日志记录目标分辨率和首帧实际分辨率。
+- YUV 转 YUY2 的输出数组在单线程分析器中复用，避免每 120 ms 新建约 9 MB 的数组（实际大小随相机分辨率变化）。
+- DB 输入长边设为 1280，降低检测模型计算量；原始 ONNX 模型、识别模型、字典、置信阈值和 OCR 文字匹配逻辑均不改。
+- 这是速度/内存与小字识别能力之间的实验性折中，需要在 vivo X200 Pro 上用同一组场景对比 v0.0.3。
 
 ## 明确不包含
 
@@ -46,8 +54,6 @@
 
 ## 后续迭代
 
-- v0.0.4：增加 YOLO-World 候选招牌定位，与本版 OCR-only 结果对照。
-- v0.0.5：候选区域交给同一套蓝星 OpenOCR 二次校验，并加入跨帧稳定判断。
-- v0.0.6：再评估方位播报、目标跟踪和性能调度。
+- 后续视觉模型集成另行立项；本版不加入 YOLO-World 或其他视觉模型。
 
 CI 构建通过不等于真机验收；本版重点是先验证手机后置摄像头、蓝星 OpenOCR、关键词匹配和本地 TTS 的完整闭环。

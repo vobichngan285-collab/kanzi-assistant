@@ -19,6 +19,9 @@ import androidx.activity.ComponentActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -95,7 +98,7 @@ class LiveActivity:ComponentActivity(){
   val scroll=ScrollView(this);scroll.addView(root);setContentView(scroll)
   if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(s:String)=TextView(this).apply{text=s;textSize=18f;root.addView(this)}
-  label("蓝星智能找店手机实验版 v0.0.3\n手机后置摄像头 · 蓝星 OpenOCR 离线关键词搜索")
+  label("蓝星智能找店手机实验版 v0.0.4\n手机后置摄像头 · 蓝星 OpenOCR 离线关键词搜索")
   preview=PreviewView(this).apply{
    contentDescription="手机后置摄像头实时预览"
    implementationMode=PreviewView.ImplementationMode.COMPATIBLE
@@ -159,21 +162,28 @@ class LiveActivity:ComponentActivity(){
      val rotation=preview.display?.rotation?:Surface.ROTATION_0
      val previewUseCase=Preview.Builder().setTargetRotation(rotation).build().also{it.setSurfaceProvider(preview.surfaceProvider)}
      val analysis=ImageAnalysis.Builder()
-      .setTargetResolution(Size(1920,1080))
+      .setResolutionSelector(ResolutionSelector.Builder()
+       .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+       .setResolutionStrategy(ResolutionStrategy(Size(1280,720),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+       .build())
       .setTargetRotation(rotation)
       .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
       .build()
+     // The analyzer runs on one executor. Reuse its packed frame buffer; submitPhoneFrame
+     // copies synchronously into the service-owned latest-frame buffer before this is reused.
+     var reusableYuy2=ByteArray(0)
      analysis.setAnalyzer(analyzerExecutor){proxy->
       try{
        val now=SystemClock.elapsedRealtime()
        if(now-lastFrameAt>=120L){
         val p=proxy.planes
-        val bytes=ByteArray(proxy.width*proxy.height*2)
+        val required=proxy.width*proxy.height*2
+        if(reusableYuy2.size!=required)reusableYuy2=ByteArray(required)
         PhoneYuv420Converter.toYuy2(proxy.width,proxy.height,
          p[0].buffer,p[0].rowStride,p[0].pixelStride,
          p[1].buffer,p[1].rowStride,p[1].pixelStride,
-         p[2].buffer,p[2].rowStride,p[2].pixelStride,bytes)
-        LiveService.submitPhoneFrame(bytes,proxy.width,proxy.height,proxy.imageInfo.rotationDegrees)
+         p[2].buffer,p[2].rowStride,p[2].pixelStride,reusableYuy2)
+        LiveService.submitPhoneFrame(reusableYuy2,proxy.width,proxy.height,proxy.imageInfo.rotationDegrees)
         lastFrameAt=now
        }
       }catch(t:Throwable){LiveLog.append(this@LiveActivity,"CAMERA_FRAME_ERROR "+t)}
@@ -184,7 +194,7 @@ class LiveActivity:ComponentActivity(){
      imageAnalysis=analysis
      cameraStarting=false
      LiveLog.status="手机后置摄像头启动中，等待第一帧"
-     LiveLog.append(this,"CAMERAX_BOUND target=1920x1080 back_camera=1 strategy=KEEP_ONLY_LATEST throttle_ms=120")
+     LiveLog.append(this,"CAMERAX_BOUND target=1280x720 aspect=16:9 back_camera=1 strategy=KEEP_ONLY_LATEST throttle_ms=120 reusable_yuy2=1")
     }catch(e:Throwable){
      cameraStarting=false
      LiveLog.status="手机摄像头启动失败："+e.message
@@ -304,7 +314,7 @@ class LiveService:Service(){
    wake=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,packageName+":live").apply{setReferenceCounted(false);acquire()}
    previousInteractive=pm.isInteractive
    targetText=LiveLog.target
-   log("START mode="+(if(official)"official" else "focus")+" db=1600 cpu=4 source=PHONE_BACK_CAMERA yuv420_888_to_yuy2 no_network=1 keyword_search=1")
+   log("START mode="+(if(official)"official" else "focus")+" db=1280 cpu=4 source=PHONE_BACK_CAMERA yuv420_888_to_yuy2 no_network=1 keyword_search=1")
    status("初始化蓝星离线OCR与TTS，等待手机后置摄像头")
    initTts()
    ocrWorker.execute{ocrLoop()}
@@ -421,7 +431,7 @@ class LiveService:Service(){
    if(f.manual)log("OCR_INPUT id="+f.id+" bitmap="+image.width+"x"+image.height+" rotation="+f.rotation+" pixels="+(image.width*image.height)+" source_bytes="+f.bytes.size+" trigger_ms="+(clock()-f.requested))
    ensure(f.id);val decoded=clock()
    d.clearProbability()
-   val found=d.locate(image,1600,official,o);val detected=clock();ensure(f.id)
+   val found=d.locate(image,1280,official,o);val detected=clock();ensure(f.id)
    val plan=if(official)null else FocusPlanner.plan(found.map{q->q.rect.let{FocusPlanner.R(it.left,it.top,it.right,it.bottom,q.score)}},image.width,image.height)
    val roi=plan?.roi
    val boxes=found.filter{b->roi==null||(b.rect.centerX()>=roi.l&&b.rect.centerX()<roi.r&&b.rect.centerY()>=roi.t&&b.rect.centerY()<roi.b)}
