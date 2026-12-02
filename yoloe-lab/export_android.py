@@ -87,18 +87,31 @@ def main() -> int:
             prompt_payload["detections"], 0.5
         )
 
+        # Ultralytics 8.4.0 has no public save/load_prompt_embeddings helpers.
+        # The configured visual embeddings are stored on the underlying YOLOE model
+        # as .pe, so persist them explicitly and restore them with set_classes().
+        visual_embeddings = prompt_model.model.pe.detach().cpu().numpy()
         profile_path = output / "restroom_visual_prompt_profile.npz"
-        prompt_model.save_prompt_embeddings(str(profile_path))
+        np.savez(
+            profile_path,
+            names=np.asarray(VISUAL_PROMPT_LABELS),
+            embeddings=visual_embeddings,
+        )
         report["prompt_profile"] = {
             "file": profile_path.name,
             "bytes": profile_path.stat().st_size,
             "sha256": sha256_file(profile_path),
+            "embedding_shape": list(visual_embeddings.shape),
         }
         del prompt_model
 
         # Remove the segmentation/mask head to reduce mobile runtime cost.
         detect_model = YOLOE("yoloe-26n.yaml").load(WEIGHTS)
-        detect_model.load_prompt_embeddings(str(profile_path))
+        profile = np.load(profile_path, allow_pickle=False)
+        names = profile["names"].astype(str).tolist()
+        embeddings = torch.from_numpy(profile["embeddings"])
+        detect_model.model.set_classes(names, embeddings)
+        detect_model.model.names = names
         export_start = time.perf_counter()
         exported_path = Path(
             detect_model.export(
