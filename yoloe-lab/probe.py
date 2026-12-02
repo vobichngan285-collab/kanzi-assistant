@@ -259,10 +259,15 @@ def collect_result(result: Any, output_path: Path) -> dict[str, Any]:
         cls = result.boxes.cls.detach().cpu().numpy().astype(int)
         names = result.names
         for coords, score, class_id in zip(xyxy, conf, cls):
+            class_index = int(class_id)
+            if isinstance(names, dict):
+                class_name = names.get(class_index, class_index)
+            else:
+                class_name = names[class_index] if 0 <= class_index < len(names) else class_index
             boxes.append(
                 {
-                    "class_id": int(class_id),
-                    "class_name": str(names.get(int(class_id), class_id)),
+                    "class_id": class_index,
+                    "class_name": str(class_name),
                     "confidence": round(float(score), 6),
                     "xyxy": [round(float(v), 2) for v in coords.tolist()],
                 }
@@ -282,6 +287,30 @@ def collect_result(result: Any, output_path: Path) -> dict[str, Any]:
         "annotated_image": str(output_path),
     }
 
+
+
+def class_agnostic_nms(detections: list[dict[str, Any]], iou_threshold: float = 0.5) -> list[dict[str, Any]]:
+    """Suppress duplicate/competing classes for the same visual sign."""
+    ordered = sorted(detections, key=lambda item: item["confidence"], reverse=True)
+    kept: list[dict[str, Any]] = []
+    for candidate in ordered:
+        ax1, ay1, ax2, ay2 = candidate["xyxy"]
+        area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+        suppress = False
+        for selected in kept:
+            bx1, by1, bx2, by2 = selected["xyxy"]
+            ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+            ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+            intersection = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+            area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+            union = area_a + area_b - intersection
+            iou = intersection / union if union > 0 else 0.0
+            if iou >= iou_threshold:
+                suppress = True
+                break
+        if not suppress:
+            kept.append(candidate)
+    return kept
 
 def run_text_profile(
     profile_name: str,
@@ -439,6 +468,9 @@ def run_visual_profile(
         "model_load_ms": load_ms,
         "inference_ms": elapsed_ms,
         **payload,
+        "filtered_detections": class_agnostic_nms(payload["detections"], 0.5),
+        "filtered_detection_count": len(class_agnostic_nms(payload["detections"], 0.5)),
+        "postprocess": "confidence-descending class-agnostic NMS, IoU=0.50",
     }
 
 
