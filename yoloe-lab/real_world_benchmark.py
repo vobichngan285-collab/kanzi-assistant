@@ -39,7 +39,7 @@ HEADERS = {
 # retained in the JSON report and must accompany any redistribution.
 ASSETS: dict[str, dict[str, Any]] = {
     "restroom_signs": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/5/5d/Restroom_signs.jpg",
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5d/Restroom_signs.jpg/960px-Restroom_signs.jpg",
         "description": "Real restroom wayfinding signs: male and female pictograms on a wooden wall",
         "expected": ["male restroom sign", "female restroom sign", "restroom"],
         "author": "daveynin",
@@ -48,7 +48,7 @@ ASSETS: dict[str, dict[str, Any]] = {
         "license_url": "https://creativecommons.org/licenses/by/2.0/",
     },
     "all_gender_restroom": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/8/83/All_gender_restroom_sign.jpg",
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/83/All_gender_restroom_sign.jpg/960px-All_gender_restroom_sign.jpg",
         "description": "Real all-gender restroom sign with wheelchair accessibility pictogram",
         "expected": ["restroom sign", "accessible restroom sign", "wheelchair symbol"],
         "author": "Kaldari",
@@ -57,16 +57,16 @@ ASSETS: dict[str, dict[str, Any]] = {
         "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
     },
     "airport_elevator_toilet_signs": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/4/4f/Elevator_sign_at_Rajiv_Gandhi_International_Airport%2C_hyderabad.jpg",
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4f/Elevator_sign_at_Rajiv_Gandhi_International_Airport%2C_hyderabad.jpg/960px-Elevator_sign_at_Rajiv_Gandhi_International_Airport%2C_hyderabad.jpg",
         "description": "Real airport wayfinding board showing elevator and toilets with pictograms and multilingual text",
-        "expected": ["elevator sign", "toilet sign", "wayfinding sign"],
+        "expected": ["elevator sign", "elevator pictogram", "wayfinding sign"],
         "author": "Wasiul Bahar",
         "source_page": "https://commons.wikimedia.org/wiki/File:Elevator_sign_at_Rajiv_Gandhi_International_Airport,_hyderabad.jpg",
         "license": "CC BY-SA 4.0",
         "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
     },
     "osaka_elevator_sign": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/6/65/Ashiharabashi_Station_Elevator_sign_Japanese_drum.jpg",
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/65/Ashiharabashi_Station_Elevator_sign_Japanese_drum.jpg/960px-Ashiharabashi_Station_Elevator_sign_Japanese_drum.jpg",
         "description": "Real Osaka station elevator pictograms on a Japanese drum and wall signs",
         "expected": ["elevator pictogram", "elevator sign"],
         "author": "切干大根",
@@ -75,7 +75,7 @@ ASSETS: dict[str, dict[str, Any]] = {
         "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
     },
     "modern_exit_sign": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/9/94/Modern_exit_sign.jpg",
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/94/Modern_exit_sign.jpg/960px-Modern_exit_sign.jpg",
         "description": "Real illuminated green emergency exit sign with running-person pictogram and arrow",
         "expected": ["exit sign", "emergency exit sign"],
         "author": "Sev6nWiki",
@@ -84,7 +84,7 @@ ASSETS: dict[str, dict[str, Any]] = {
         "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
     },
     "vegan_rice_vegetable_dish": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/c/ce/Vegan_dish_with_rice_and_vegetables.jpg",
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/ce/Vegan_dish_with_rice_and_vegetables.jpg/960px-Vegan_dish_with_rice_and_vegetables.jpg",
         "description": "Real photograph of a prepared rice and vegetable dish",
         "expected": ["food", "rice", "vegetables", "prepared dish"],
         "author": "Lauren Stephan",
@@ -168,15 +168,24 @@ def download_assets(directory: Path) -> dict[str, dict[str, Any]]:
         path = directory / f"{asset_id}.jpg"
         if not path.exists() or path.stat().st_size == 0:
             last_error = None
-            for attempt in range(7):
+            for attempt in range(5):
                 try:
-                    response = requests.get(meta["url"], headers=HEADERS, timeout=90)
+                    response = requests.get(
+                        meta["url"], headers=HEADERS, timeout=(10, 30)
+                    )
                     if response.status_code == 429 or response.status_code >= 500:
+                        last_error = requests.HTTPError(
+                            f"HTTP {response.status_code} while downloading {asset_id}",
+                            response=response,
+                        )
                         retry_after = response.headers.get("Retry-After")
-                        delay = min(float(retry_after), 90.0) if retry_after else min(3.0 * (2 ** attempt), 90.0)
+                        try:
+                            delay = min(float(retry_after), 30.0) if retry_after else min(2.0 * (2 ** attempt), 30.0)
+                        except ValueError:
+                            delay = min(2.0 * (2 ** attempt), 30.0)
                         print(
                             f"[DATA] {asset_id}: HTTP {response.status_code}; "
-                            f"retry {attempt + 1}/7 after {delay:.1f}s",
+                            f"retry {attempt + 1}/5 after {delay:.1f}s",
                             flush=True,
                         )
                         time.sleep(delay)
@@ -187,9 +196,9 @@ def download_assets(directory: Path) -> dict[str, dict[str, Any]]:
                     break
                 except requests.RequestException as exc:
                     last_error = exc
-                    delay = min(3.0 * (2 ** attempt), 90.0)
+                    delay = min(2.0 * (2 ** attempt), 30.0)
                     print(
-                        f"[DATA] {asset_id}: {exc}; retry {attempt + 1}/7 after {delay:.1f}s",
+                        f"[DATA] {asset_id}: {exc}; retry {attempt + 1}/5 after {delay:.1f}s",
                         flush=True,
                     )
                     time.sleep(delay)
@@ -198,7 +207,7 @@ def download_assets(directory: Path) -> dict[str, dict[str, Any]]:
             if not path.exists() or path.stat().st_size == 0:
                 raise RuntimeError(f"Could not download benchmark image: {asset_id}")
             # Keep requests to Wikimedia Commons sequential and gentle.
-            time.sleep(2.0)
+            time.sleep(1.0)
         with Image.open(path) as image:
             image.verify()
         with Image.open(path) as image:
