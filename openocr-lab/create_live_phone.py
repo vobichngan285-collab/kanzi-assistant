@@ -12,8 +12,8 @@ def write(p,s):
     p.write_text(s)
 p=root/"app/build.gradle.kts"
 patch(p,'applicationId = "com.vobich.bluestar.openocrlab.fielddb"','applicationId = "com.vobich.bluestar.smartfinderphone"')
-patch(p,'versionCode = 17','versionCode = 5')
-patch(p,'versionName = "0.4.8"','versionName = "0.0.5"')
+patch(p,'versionCode = 17','versionCode = 6')
+patch(p,'versionName = "0.4.8"','versionName = "0.0.6"')
 patch(p,'dependencies {\n','''dependencies {
  implementation("androidx.activity:activity-ktx:1.10.1")
  implementation("androidx.camera:camera-camera2:1.4.2")
@@ -28,9 +28,11 @@ write(root/"app/src/main/AndroidManifest.xml",'''<manifest xmlns:android="http:/
 <uses-permission android:name="android.permission.WAKE_LOCK"/>
 <uses-feature android:name="android.hardware.camera.any" android:required="true"/>
 <queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
-<application android:label="蓝星智能找店手机实验版 v0.0.5" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+<application android:label="蓝星智能找店手机实验版 v0.0.6" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+<uses-native-library android:name="libOpenCL.so" android:required="false"/>
 <activity android:name=".LiveActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
 <service android:name=".LiveService" android:exported="false" android:foregroundServiceType="camera"/>
+<service android:name=".GpuWorker" android:exported="false" android:process=":gpu_worker"/>
 </application></manifest>
 ''')
 # Add cancellable ORT run options to the frozen detector and recognizer; model behavior stays unchanged.
