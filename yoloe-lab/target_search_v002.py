@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""YOLOE-26 natural-language target-search benchmark v0.0.2.
+
+This experiment compares short Chinese object labels with natural Chinese
+commands, tests the prompt-free NMS/NMS-free heads, and records false positives
+on unrelated real photographs. It is a qualitative pilot, not an mAP benchmark.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gc
+import json
+import platform
+import resource
+import time
+from pathlib import Path
+from typing import Any
+
+import torch
+from ultralytics import YOLOE
+
+import real_world_benchmark as lab
+
+
+PROMPT_GROUPS: dict[str, list[str]] = {
+    "restroom": [
+        "卫生间",
+        "厕所",
+        "洗手间",
+        "公共厕所",
+        "卫生间标识",
+        "厕所标志",
+        "男卫生间标识",
+        "女卫生间标识",
+        "无障碍卫生间标识",
+        "帮我找卫生间",
+        "帮我找厕所",
+        "找一下洗手间",
+        "find a restroom",
+        "restroom sign",
+    ],
+    "exit": [
+        "出口",
+        "安全出口",
+        "紧急出口",
+        "逃生出口",
+        "出口标识",
+        "紧急出口标识",
+        "帮我找出口",
+        "找一下紧急出口",
+        "find the exit",
+        "emergency exit sign",
+    ],
+    "elevator": [
+        "电梯",
+        "升降机",
+        "电梯标识",
+        "电梯入口",
+        "帮我找电梯",
+        "找一下电梯",
+        "find an elevator",
+        "elevator sign",
+    ],
+    "food": [
+        "食物",
+        "米饭",
+        "蔬菜",
+        "一盘米饭和蔬菜",
+        "food",
+        "rice and vegetables",
+    ],
+}
+
+ALL_ASSETS = [
+    "restroom_signs",
+    "all_gender_restroom",
+    "airport_elevator_toilet_signs",
+    "osaka_elevator_sign",
+    "modern_exit_sign",
+    "vegan_rice_vegetable_dish",
+]
+
+
+def save_report(report: dict[str, Any], output: Path) -> None:
+    report["peak_process_rss_mb"] = round(
+        resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 2
+    )
+    (output / "target-search-report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def safe_result(result: Any, image_path: Path, conf: float) -> dict[str, Any]:
+    has_boxes = result.boxes is not None and len(result.boxes) > 0
+    if has_boxes:
+        payload = lab.collect_result(result, image_path)
+    else:
+        payload = {
+            "detections": [],
+            "detection_count": 0,
+            "mask_count": 0,
+            "annotated_image": None,
+        }
+    detections = payload["detections"]
+    payload["filtered_detections"] = lab.class_agnostic_nms(detections, 0.5)
+    payload["raw_detection_count"] = len(detections)
+    payload["filtered_detection_count"] = len(payload["filtered_detections"])
+    payload["confidence_threshold"] = conf
+    payload["counts_at_thresholds"] = {
+        str(t): sum(d["confidence"] >= t for d in detections)
+        for t in (0.05, 0.10, 0.20, 0.30, 0.50)
+    }
+    payload["max_confidence"] = max(
+        (d["confidence"] for d in detections), default=0.0
+    )
+    return payload
+
+
+def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str, Any]:
+    report: dict[str, Any] = {
+        "checkpoint": lab.PF_WEIGHTS,
+        "purpose": "Compare YOLOE-26 prompt-free one-to-many NMS and NMS-free heads",
+        "confidence_threshold": 0.25,
+        "max_det": 50,
+        "modes": {},
+    }
+    for nms in (True, False):
+        mode_name = "nms" if nms else "nms_free"
+        print(f"[PF] starting {mode_name}", flush=True)
+        model = YOLOE(lab.PF_WEIGHTS)
+        mode_results: dict[str, Any] = {}
+        for asset_id in ALL_ASSETS:
+            asset = assets[asset_id]
+            try:
+                start = time.perf_counter()
+                prediction = model.predict(
+                    asset["path"],
+                    imgsz=640,
+                    conf=0.25,
+                    device="cpu",
+                    verbose=False,
+                    max_det=50,
+                    nms=nms,
+                )[0]
+                elapsed = round((time.perf_counter() - start) * 1000, 2)
+                payload = safe_result(
+                    prediction,
+                    output / f"pf_{mode_name}_{asset_id}.jpg",
+                    0.25,
+                )
+                payload["inference_ms"] = elapsed
+                mode_results[asset_id] = payload
+                print(
+                    f"[PF:{mode_name}] {asset_id}: "
+                    f"{payload['detection_count']} boxes; "
+                    f"top={[(d['class_name'], d['confidence']) for d in payload['detections'][:6]]}",
+                    flush=True,
+                )
+            except Exception as exc:
+                mode_results[asset_id] = {"error": repr(exc)}
+                print(f"[PF:{mode_name}] {asset_id} failed: {exc!r}", flush=True)
+        report["modes"][mode_name] = mode_results
+        del model
+        gc.collect()
+    return report
+
+
+def run_text_prompts(
+    assets: dict[str, dict[str, Any]], output: Path, report_path: Path
+) -> dict[str, Any]:
+    print(f"[TEXT] loading {lab.WEIGHTS}", flush=True)
+    model = YOLOE(lab.WEIGHTS)
+    results: dict[str, Any] = {
+        "checkpoint": lab.WEIGHTS,
+        "device": "CPU",
+        "imgsz": 640,
+        "confidence_threshold": 0.05,
+        "prompt_groups": {},
+        "notes": [
+            "Each phrase is tested alone so labels do not compete in one multi-class prompt.",
+            "Every phrase is tested against all six images, including unrelated negative scenes.",
+            "Natural-language commands are compared with short noun labels.",
+            "Confidence is not calibrated probability; no mAP is claimed because manual ground truth boxes are not yet annotated.",
+        ],
+    }
+    for group, phrases in PROMPT_GROUPS.items():
+        group_results: dict[str, Any] = {}
+        for index, phrase in enumerate(phrases, start=1):
+            print(f"[TEXT] group={group} phrase={phrase}", flush=True)
+            try:
+                start = time.perf_counter()
+                model.set_classes([phrase])
+                setup_ms = round((time.perf_counter() - start) * 1000, 2)
+                phrase_results: dict[str, Any] = {}
+                for asset_id in ALL_ASSETS:
+                    asset = assets[asset_id]
+                    try:
+                        start = time.perf_counter()
+                        prediction = model.predict(
+                            asset["path"],
+                            imgsz=640,
+                            conf=0.05,
+                            device="cpu",
+                            verbose=False,
+                            max_det=100,
+                        )[0]
+                        elapsed = round((time.perf_counter() - start) * 1000, 2)
+                        payload = safe_result(
+                            prediction,
+                            output / f"text_{group}_{index:02d}_{asset_id}.jpg",
+                            0.05,
+                        )
+                        payload["inference_ms"] = elapsed
+                        phrase_results[asset_id] = payload
+                    except Exception as exc:
+                        phrase_results[asset_id] = {"error": repr(exc)}
+                group_results[phrase] = {
+                    "prompt_setup_ms": setup_ms,
+                    "assets": phrase_results,
+                }
+                concise = {
+                    aid: (
+                        round(value.get("max_confidence", 0.0), 4),
+                        value.get("filtered_detection_count", 0),
+                    )
+                    for aid, value in phrase_results.items()
+                    if "error" not in value
+                }
+                print(f"[TEXT] {phrase}: {concise}", flush=True)
+            except Exception as exc:
+                group_results[phrase] = {"error": repr(exc)}
+                print(f"[TEXT] prompt setup failed for {phrase}: {exc!r}", flush=True)
+            results["prompt_groups"][group] = group_results
+            save_report(report, output)
+        results["prompt_groups"][group] = group_results
+    del model
+    gc.collect()
+    return results
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("yoloe-lab/out/target-search-v002"),
+    )
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    torch.set_num_threads(2)
+    torch.set_num_interop_threads(1)
+
+    assets = lab.download_assets(output / "source_images")
+    report: dict[str, Any] = {
+        "benchmark": "BlueStar YOLOE-26 natural-language target-search v0.0.2",
+        "environment": {
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "torch": torch.__version__,
+            "device": "CPU",
+            "torch_threads": 2,
+        },
+        "assets": {
+            aid: {
+                k: v
+                for k, v in asset.items()
+                if k not in {"path"}
+            }
+            for aid, asset in assets.items()
+        },
+        "status": "running",
+        "errors": {},
+    }
+    save_report(report, output)
+
+    try:
+        report["prompt_free"] = run_prompt_free(assets, output)
+    except Exception as exc:
+        report["errors"]["prompt_free"] = repr(exc)
+    save_report(report, output)
+
+    try:
+        report["text_prompt"] = run_text_prompts(assets, output, report)
+    except Exception as exc:
+        report["errors"]["text_prompt"] = repr(exc)
+    report["status"] = "completed" if not report["errors"] else "partial_failure"
+    save_report(report, output)
+    print(
+        f"[DONE] status={report['status']} errors={report['errors']}",
+        flush=True,
+    )
+    return 0 if not report["errors"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
