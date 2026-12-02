@@ -28,49 +28,6 @@ from ultralytics import YOLOE
 
 
 WEIGHTS = "yoloe-26n-seg.pt"
-ASSETS = [
-    {
-        "id": "restroom_signs_reference",
-        "filename": "Restroom_signs.jpg",
-        "url": "https://upload.wikimedia.org/wikipedia/commons/5/5d/Restroom_signs.jpg",
-        "source": "https://commons.wikimedia.org/wiki/File:Restroom_signs.jpg",
-        "author": "daveynin",
-        "license": "CC BY 2.0",
-        "expected_sha1": "a7966d541795f944a57380ed7dd942d7fdb01c35",
-        "role": "visual_prompt_reference",
-    },
-    {
-        "id": "restroom_signs_target",
-        "filename": "Restroom_sgn.jpeg",
-        "url": "https://upload.wikimedia.org/wikipedia/commons/c/c1/Restroom_sgn.jpeg",
-        "source": "https://commons.wikimedia.org/wiki/File:Restroom_sgn.jpeg",
-        "author": "justinoberman",
-        "license": "CC BY-SA 2.0",
-        "expected_sha1": "618051543b84e20df93b9a101f65bc9eb65ec3d5",
-        "role": "text_and_visual_prompt_target",
-    },
-    {
-        "id": "emergency_exit_sign",
-        "filename": "Modern_exit_sign.jpg",
-        "url": "https://upload.wikimedia.org/wikipedia/commons/9/94/Modern_exit_sign.jpg",
-        "source": "https://commons.wikimedia.org/wiki/File:Modern_exit_sign.jpg",
-        "author": "Sev6nWiki",
-        "license": "CC0 1.0",
-        "expected_sha1": None,
-        "role": "text_prompt_target",
-    },
-    {
-        "id": "elevator_symbol",
-        "filename": "Elevator_Symbol.png",
-        "url": "https://upload.wikimedia.org/wikipedia/commons/6/62/Elevator_Symbol.png",
-        "source": "https://commons.wikimedia.org/wiki/File:Elevator_Symbol.png",
-        "author": "NFord46",
-        "license": "CC BY-SA 4.0",
-        "expected_sha1": "ed345292d0495df1c6d667c9a0d76b5f1cb85ce6",
-        "role": "small_icon_smoke_test_not_field_photo",
-    },
-]
-
 PROMPTS = {
     "english": [
         "men's restroom sign",
@@ -95,8 +52,8 @@ PROMPTS = {
 # source-image pixels after verifying the downloaded image dimensions.
 VISUAL_REFERENCE_BOXES_NORM = np.asarray(
     [
-        [0.134, 0.219, 0.308, 0.456],
-        [0.687, 0.219, 0.863, 0.456],
+        [0.140625, 0.2125, 0.375, 0.7875],
+        [0.625, 0.2125, 0.859375, 0.7875],
     ],
     dtype=np.float32,
 )
@@ -119,42 +76,146 @@ def sha1_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download_assets(asset_dir: Path) -> dict[str, dict[str, Any]]:
+def _draw_human_pictogram(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], kind: str, color: tuple[int, int, int]) -> None:
+    x1, y1, x2, y2 = box
+    w, h = x2 - x1, y2 - y1
+    cx = (x1 + x2) // 2
+    head_r = max(8, int(w * 0.085))
+    head_cy = y1 + int(h * 0.16)
+    draw.ellipse((cx - head_r, head_cy - head_r, cx + head_r, head_cy + head_r), fill=color)
+    stroke = max(7, int(w * 0.055))
+
+    if kind == "male":
+        shoulder_y = y1 + int(h * 0.34)
+        waist_y = y1 + int(h * 0.62)
+        draw.rounded_rectangle((cx - int(w * 0.105), shoulder_y, cx + int(w * 0.105), waist_y), radius=stroke, fill=color)
+        draw.line((cx - int(w * 0.08), shoulder_y + stroke, cx - int(w * 0.23), y1 + int(h * 0.62)), fill=color, width=stroke)
+        draw.line((cx + int(w * 0.08), shoulder_y + stroke, cx + int(w * 0.23), y1 + int(h * 0.62)), fill=color, width=stroke)
+        draw.line((cx - int(w * 0.055), waist_y, cx - int(w * 0.13), y2 - int(h * 0.04)), fill=color, width=stroke)
+        draw.line((cx + int(w * 0.055), waist_y, cx + int(w * 0.13), y2 - int(h * 0.04)), fill=color, width=stroke)
+    elif kind == "female":
+        shoulder_y = y1 + int(h * 0.34)
+        draw.line((cx - int(w * 0.08), shoulder_y, cx - int(w * 0.23), y1 + int(h * 0.62)), fill=color, width=stroke)
+        draw.line((cx + int(w * 0.08), shoulder_y, cx + int(w * 0.23), y1 + int(h * 0.62)), fill=color, width=stroke)
+        draw.polygon([
+            (cx - int(w * 0.09), shoulder_y),
+            (cx + int(w * 0.09), shoulder_y),
+            (cx + int(w * 0.25), y1 + int(h * 0.70)),
+            (cx - int(w * 0.25), y1 + int(h * 0.70)),
+        ], fill=color)
+        draw.line((cx - int(w * 0.10), y1 + int(h * 0.70), cx - int(w * 0.13), y2 - int(h * 0.04)), fill=color, width=stroke)
+        draw.line((cx + int(w * 0.10), y1 + int(h * 0.70), cx + int(w * 0.13), y2 - int(h * 0.04)), fill=color, width=stroke)
+    elif kind == "accessible":
+        draw.line((cx, y1 + int(h * 0.31), cx + int(w * 0.13), y1 + int(h * 0.58)), fill=color, width=stroke)
+        draw.line((cx + int(w * 0.13), y1 + int(h * 0.58), cx + int(w * 0.30), y1 + int(h * 0.58)), fill=color, width=stroke)
+        draw.arc((cx - int(w * 0.20), y1 + int(h * 0.48), cx + int(w * 0.28), y2 - int(h * 0.02)), 0, 300, fill=color, width=stroke)
+        draw.line((cx - int(w * 0.02), y1 + int(h * 0.33), cx - int(w * 0.12), y1 + int(h * 0.56)), fill=color, width=stroke)
+    elif kind == "exit":
+        draw.line((cx - int(w * 0.08), y1 + int(h * 0.36), cx + int(w * 0.06), y1 + int(h * 0.52)), fill=color, width=stroke)
+        draw.line((cx + int(w * 0.06), y1 + int(h * 0.52), cx + int(w * 0.23), y1 + int(h * 0.43)), fill=color, width=stroke)
+        draw.line((cx + int(w * 0.06), y1 + int(h * 0.52), cx - int(w * 0.08), y1 + int(h * 0.72)), fill=color, width=stroke)
+        draw.line((cx + int(w * 0.06), y1 + int(h * 0.52), cx + int(w * 0.19), y1 + int(h * 0.76)), fill=color, width=stroke)
+        draw.line((cx - int(w * 0.08), y1 + int(h * 0.36), cx - int(w * 0.22), y1 + int(h * 0.48)), fill=color, width=stroke)
+        draw.line((cx + int(w * 0.20), y1 + int(h * 0.48), cx + int(w * 0.36), y1 + int(h * 0.48)), fill=color, width=stroke)
+        draw.polygon([(cx + int(w * 0.36), y1 + int(h * 0.48)), (cx + int(w * 0.25), y1 + int(h * 0.39)), (cx + int(w * 0.25), y1 + int(h * 0.57))], fill=color)
+
+
+def _draw_facility_icon(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], kind: str, color: tuple[int, int, int]) -> None:
+    x1, y1, x2, y2 = box
+    w, h = x2 - x1, y2 - y1
+    stroke = max(7, int(w * 0.055))
+    if kind in ("male", "female", "accessible", "exit"):
+        _draw_human_pictogram(draw, box, kind, color)
+    elif kind == "elevator":
+        cx = (x1 + x2) // 2
+        draw.rounded_rectangle((cx - int(w * 0.23), y1 + int(h * 0.15), cx + int(w * 0.23), y2 - int(h * 0.08)), radius=stroke, outline=color, width=stroke)
+        draw.line((cx, y1 + int(h * 0.23), cx, y2 - int(h * 0.16)), fill=color, width=max(4, stroke // 2))
+        draw.polygon([(cx, y1 + int(h * 0.06)), (cx - int(w * 0.10), y1 + int(h * 0.19)), (cx + int(w * 0.10), y1 + int(h * 0.19))], fill=color)
+        draw.polygon([(cx, y2 - int(h * 0.01)), (cx - int(w * 0.10), y2 - int(h * 0.14)), (cx + int(w * 0.10), y2 - int(h * 0.14))], fill=color)
+    elif kind == "stairs":
+        left = x1 + int(w * 0.12)
+        bottom = y2 - int(h * 0.14)
+        step_w = int(w * 0.17)
+        step_h = int(h * 0.15)
+        points = [(left, bottom), (left, bottom - step_h), (left + step_w, bottom - step_h), (left + step_w, bottom - 2 * step_h), (left + 2 * step_w, bottom - 2 * step_h), (left + 2 * step_w, bottom - 3 * step_h), (left + 3 * step_w, bottom - 3 * step_h), (left + 3 * step_w, bottom - 4 * step_h), (x2 - int(w * 0.10), bottom - 4 * step_h)]
+        draw.line(points, fill=color, width=stroke, joint="curve")
+
+
+def _draw_sign(image: Image.Image, box: tuple[int, int, int, int], kind: str, panel_color: tuple[int, int, int]) -> None:
+    draw = ImageDraw.Draw(image)
+    x1, y1, x2, y2 = box
+    # A soft shadow and a framed, high-contrast public-wayfinding panel.
+    draw.rounded_rectangle((x1 + 8, y1 + 10, x2 + 8, y2 + 10), radius=18, fill=(95, 95, 95))
+    draw.rounded_rectangle(box, radius=18, fill=panel_color, outline=(250, 250, 250), width=7)
+    pad_x = int((x2 - x1) * 0.16)
+    pad_y = int((y2 - y1) * 0.12)
+    icon_box = (x1 + pad_x, y1 + pad_y, x2 - pad_x, y2 - pad_y)
+    _draw_facility_icon(draw, icon_box, kind, (255, 255, 255))
+
+
+def create_synthetic_assets(asset_dir: Path) -> dict[str, dict[str, Any]]:
+    """Create repeatable, copyright-free pictogram test images locally."""
     asset_dir.mkdir(parents=True, exist_ok=True)
-    downloaded: dict[str, dict[str, Any]] = {}
-    headers = {"User-Agent": "BlueStar-YOLOE-Probe/0.0.1 (research validation)"}
+    assets: dict[str, dict[str, Any]] = {}
 
-    for item in ASSETS:
-        path = asset_dir / item["filename"]
-        if not path.exists():
-            response = requests.get(item["url"], headers=headers, timeout=90)
-            response.raise_for_status()
-            path.write_bytes(response.content)
+    # Reference image: two clear restroom panels. Boxes below cover each panel.
+    reference = Image.new("RGB", (1280, 800), (232, 234, 237))
+    ref_boxes = [(180, 170, 480, 630), (800, 170, 1100, 630)]
+    _draw_sign(reference, ref_boxes[0], "male", (24, 75, 135))
+    _draw_sign(reference, ref_boxes[1], "female", (24, 75, 135))
+    ref_path = asset_dir / "Restroom_signs_reference_synthetic.png"
+    reference.save(ref_path)
 
-        actual_sha1 = sha1_file(path)
-        expected_sha1 = item["expected_sha1"]
-        if expected_sha1 and actual_sha1.lower() != expected_sha1.lower():
-            raise RuntimeError(
-                f"SHA-1 mismatch for {item['filename']}: "
-                f"expected {expected_sha1}, got {actual_sha1}"
-            )
+    # Target image: same two sign concepts in a different wall/layout context.
+    target = Image.new("RGB", (1280, 720), (202, 198, 187))
+    td = ImageDraw.Draw(target)
+    td.rectangle((0, 0, 1280, 90), fill=(166, 160, 148))
+    td.rectangle((0, 620, 1280, 720), fill=(150, 145, 136))
+    target_boxes = [(235, 165, 475, 535), (770, 150, 1015, 530)]
+    _draw_sign(target, target_boxes[0], "male", (24, 75, 135))
+    _draw_sign(target, target_boxes[1], "female", (24, 75, 135))
+    target_path = asset_dir / "Restroom_signs_target_synthetic.png"
+    target.save(target_path)
 
+    # One scene containing six different common facility pictograms, without text.
+    facilities = Image.new("RGB", (1440, 980), (218, 221, 224))
+    fd = ImageDraw.Draw(facilities)
+    fd.rectangle((0, 0, 1440, 105), fill=(175, 181, 186))
+    kinds = ["male", "female", "accessible", "exit", "elevator", "stairs"]
+    colors = [(24, 75, 135), (24, 75, 135), (24, 75, 135), (20, 135, 75), (70, 78, 86), (128, 92, 35)]
+    positions = [
+        (90, 160, 440, 520), (545, 160, 895, 520), (1000, 160, 1350, 520),
+        (90, 600, 440, 940), (545, 600, 895, 940), (1000, 600, 1350, 940),
+    ]
+    for kind, color, box in zip(kinds, colors, positions):
+        _draw_sign(facilities, box, kind, color)
+    facility_path = asset_dir / "Facility_signs_synthetic.png"
+    facilities.save(facility_path)
+
+    specs = [
+        ("restroom_signs_reference", ref_path, "visual_prompt_reference", "synthetic pictogram reference; male panel then female panel"),
+        ("restroom_signs_target", target_path, "visual_prompt_target", "synthetic restroom signs in a different scene layout"),
+        ("facility_signs", facility_path, "text_prompt_target", "six synthetic facility pictograms; no words on signs"),
+    ]
+    for asset_id, path, role, description in specs:
         with Image.open(path) as image:
             width, height = image.size
             image.verify()
-
-        downloaded[item["id"]] = {
-            **item,
+        assets[asset_id] = {
+            "id": asset_id,
+            "filename": path.name,
+            "source": "generated locally by probe.py",
+            "author": "BlueStar test fixture",
+            "license": "original synthetic test image",
+            "role": role,
+            "description": description,
             "path": str(path),
             "width": width,
             "height": height,
             "bytes": path.stat().st_size,
-            "sha1": actual_sha1,
             "sha256": sha256_file(path),
         }
-
-    return downloaded
-
+    return assets
 
 def max_rss_mb() -> float:
     # GitHub Actions uses Linux; ru_maxrss is KiB there.
@@ -327,8 +388,8 @@ def main() -> int:
     torch.set_num_threads(2)
     torch.set_num_interop_threads(1)
 
-    print("[SETUP] downloading public sign samples", flush=True)
-    assets = download_assets(asset_dir)
+    print("[SETUP] generating copyright-free synthetic sign samples", flush=True)
+    assets = create_synthetic_assets(asset_dir)
 
     weight_path = Path(WEIGHTS)
     report: dict[str, Any] = {
@@ -352,6 +413,7 @@ def main() -> int:
             "Host CPU measurements are not vivo X200 Pro measurements.",
             "This small public-image set is a capability smoke test, not a benchmark.",
             "No detection is a valid recorded outcome; the probe does not invent a pass.",
+            "A successful synthetic test must be followed by testing on real user-captured signs before product decisions.",
         ],
         "text_profiles": [],
         "visual_profile": None,
