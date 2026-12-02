@@ -53,30 +53,21 @@ can show whether the text encoder handles both languages equally well.
 
 ## Visual prompt setup
 
-The reference image is Wikimedia Commons' `Restroom_signs.jpg`. Two boxes
-around the male and female pictograms are supplied as separate prompt classes.
-The target is a different photograph, `Restroom_sgn.jpeg`. YOLOE labels the
-visual prompt classes as `object0` and `object1`; the probe maps those IDs
-back to the reference order in the report.
+The probe creates three deterministic, copyright-free PNG fixtures locally:
+- a reference scene with separate male and female restroom pictogram panels;
+- a differently arranged restroom scene used as the visual-prompt target;
+- a six-panel facility scene containing restroom, accessible restroom, exit,
+  elevator, and stairs pictograms for text-prompt tests.
 
-## Test images and attribution
+Two bounding boxes around the male and female reference panels are supplied
+as separate visual prompt classes. YOLOE labels the returned classes as
+`object0` and `object1`; the probe maps those IDs back to the reference
+order in the report.
 
-Images are downloaded at run time and are not copied into the APK.
-
-- `Restroom_signs.jpg` — daveynin, Wikimedia Commons,
-  CC BY 2.0:
-  https://commons.wikimedia.org/wiki/File:Restroom_signs.jpg
-- `Restroom_sgn.jpeg` — justinoberman, Wikimedia Commons,
-  CC BY-SA 2.0:
-  https://commons.wikimedia.org/wiki/File:Restroom_sgn.jpeg
-- `Modern_exit_sign.jpg` — Sev6nWiki, Wikimedia Commons,
-  CC0 1.0:
-  https://commons.wikimedia.org/wiki/File:Modern_exit_sign.jpg
-- `Elevator_Symbol.png` — NFord46, Wikimedia Commons,
-  CC BY-SA 4.0:
-  https://commons.wikimedia.org/wiki/File:Elevator_Symbol.png
-
-The report records the downloaded file SHA-256 values.
+These fixtures verify the model/API path and prompt plumbing only. They are
+not photographs of real public signs, and results on them must not be treated
+as real-world accuracy. After the pipeline runs, test with real user-captured
+signs at varied angles, distances, lighting, and backgrounds.
 
 ## Important Android deployment constraint
 
