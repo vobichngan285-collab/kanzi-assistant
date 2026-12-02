@@ -20,10 +20,9 @@ os.environ.setdefault("MKL_NUM_THREADS", "2")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
 
 import numpy as np
-import requests
 import torch
 import ultralytics
-from PIL import Image
+from PIL import Image, ImageDraw
 from ultralytics import YOLOE
 
 
