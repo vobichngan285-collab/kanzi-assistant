@@ -1,4 +1,4 @@
-name: BlueStar Smart Finder YOLOE-26n Probe v0.0.1
+name: BlueStar Mixue Storefront YOLOE Benchmark v0.0.1
 
 on:
   push:
@@ -14,7 +14,7 @@ permissions:
 
 # A single runner avoids parallel duplicate Wikimedia downloads and rate limits.
 concurrency:
-  group: bluestar-yoloe-26n-real-photo-probe
+  group: bluestar-mixue-sign-benchmark
   cancel-in-progress: true
 
 jobs:
@@ -44,16 +44,13 @@ jobs:
           sha256sum mobileclip2_b.ts | tee yoloe-lab/out/mobileclip2_b.sha256
           ls -lh mobileclip2_b.ts
 
-      - name: Run official YOLOE-26n text and visual prompt probe
+      - name: Run Mixue storefront text and visual prompt benchmark
         run: |
-          python yoloe-lab/probe.py --skip-text --output yoloe-lab/out
-      - name: Run prompt-free vocabulary-filter and Chinese natural-language target-search
-        run: |
-          python yoloe-lab/target_search_v002.py --output yoloe-lab/out/target-search-v002
+          python yoloe-lab/mixue_sign_benchmark_v001.py --output yoloe-lab/out/mixue-sign-v001
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: bluestar-yoloe-26n-probe-v001
+          name: bluestar-mixue-sign-v001
           path: |
             yoloe-lab/out/
             yoloe-lab/out-environment.txt
