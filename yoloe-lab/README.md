@@ -69,6 +69,33 @@ not photographs of real public signs, and results on them must not be treated
 as real-world accuracy. After the pipeline runs, test with real user-captured
 signs at varied angles, distances, lighting, and backgrounds.
 
+## Real-photo pilot benchmark v0.1
+
+Run the real-photo pilot with:
+
+```bash
+python yoloe-lab/real_world_benchmark.py --output yoloe-lab/out/real-world
+```
+
+The script compares three distinct inference modes on a small set of actual
+Wikimedia Commons photographs:
+
+1. Prompt-free checkpoint: `yoloe-26n-seg-pf.pt` (automatic vocabulary detection).
+2. Text-prompt checkpoint: `yoloe-26n-seg.pt` (multi-class and one-class search prompts).
+3. Visual-prompt checkpoint: `yoloe-26n-seg.pt` (real restroom and elevator sign examples).
+
+The pilot includes restroom pictograms, an all-gender accessible restroom sign,
+airport elevator/toilet wayfinding, an Osaka station elevator pictogram, an
+illuminated exit sign, and a real rice-and-vegetable dish. Source page, author,
+and license are recorded in the generated JSON report. The photos are downloaded
+at run time and are not committed to this repository.
+
+This is a qualitative pilot only. There are no ground-truth bounding-box
+annotations, so the output must not be described as mAP, precision, recall, or
+overall recognition accuracy. Host CPU latency is not vivo X200 Pro performance.
+The images are useful to reveal obvious prompt failures and category confusion;
+a larger, annotated and user-captured dataset is still required.
+
 ## Important Android deployment constraint
 
 Ultralytics documents ONNX, LiteRT, OpenVINO, TensorRT, CoreML and RKNN export.
