@@ -415,13 +415,14 @@ def run_visual_prompt(
             payload["detections"], 0.50
         )
         results[asset_id] = payload
+        best_match = payload["summary"]["best_match_to_approx_gt"]
+        best_iou = (
+            best_match["iou_to_approx_gt"] if best_match is not None else 0.0
+        )
         print(
             f"[VISUAL] {asset_id}: n={payload['detection_count']} "
             f"max={payload['summary']['max_confidence']:.3f} "
-            f"iou={(
-                payload['summary']['best_match_to_approx_gt']['iou_to_approx_gt']
-                if payload['summary']['best_match_to_approx_gt'] else 0.0
-            ):.3f}",
+            f"iou={best_iou:.3f}",
             flush=True,
         )
 
