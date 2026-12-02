@@ -24,6 +24,7 @@ import torch
 import ultralytics
 from PIL import Image, ImageDraw
 from ultralytics import YOLOE
+from ultralytics.models.yolo.yoloe.predict import YOLOEVPSegPredictor
 
 
 WEIGHTS = "yoloe-26n-seg.pt"
@@ -343,6 +344,7 @@ def run_visual_profile(
         target["path"],
         refer_image=reference["path"],
         visual_prompts=prompts,
+        predictor=YOLOEVPSegPredictor,
         imgsz=640,
         conf=0.05,
         device="cpu",
