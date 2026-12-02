@@ -117,7 +117,7 @@ class LiveActivity:ComponentActivity(){
    if(target.isBlank()){LiveLog.status="请输入要寻找的招牌文字";return@setOnClickListener}
    startService(Intent(this@LiveActivity,LiveService::class.java).setAction(if(LiveLog.automatic)"search_off" else "search_on").putExtra("target",target))
   }}
-  Button(this).apply{text="停止摄像头与朗读";root.addView(this);setOnClickListener{stopPhoneCamera();if(LiveLog.running||cameraStarting)startService(Intent(this@LiveActivity,LiveService::class.java).setAction("stop"))}}
+  Button(this).apply{text="停止摄像头与朗读";root.addView(this);setOnClickListener{val shouldStop=LiveLog.running||cameraStarting;stopPhoneCamera();if(shouldStop)startService(Intent(this@LiveActivity,LiveService::class.java).setAction("stop"))}}
   Button(this).apply{text="复制诊断日志";root.addView(this);setOnClickListener{copy(LiveLog.read(this@LiveActivity))}}
   Button(this).apply{text="复制当前原文";root.addView(this);setOnClickListener{copy(LiveLog.raw)}}
   Button(this).apply{text="清空诊断（停止后）";root.addView(this);setOnClickListener{LiveLog.clear(this@LiveActivity)}}
@@ -132,9 +132,10 @@ class LiveActivity:ComponentActivity(){
  override fun onResume(){super.onResume();main.removeCallbacks(refresh);main.post(refresh)}
  override fun onPause(){main.removeCallbacks(refresh);super.onPause()}
  override fun onDestroy(){
+  val shouldStop=LiveLog.running||cameraStarting
   stopPhoneCamera()
   analyzerExecutor.shutdown()
-  if(LiveLog.running)runCatching{startService(Intent(this,LiveService::class.java).setAction("stop"))}
+  if(shouldStop)runCatching{startService(Intent(this,LiveService::class.java).setAction("stop"))}
   main.removeCallbacks(refresh)
   super.onDestroy()
  }
@@ -151,6 +152,7 @@ class LiveActivity:ComponentActivity(){
   try{
    val future=ProcessCameraProvider.getInstance(this)
    future.addListener({
+    if(!cameraStarting||isFinishing||isDestroyed)return@addListener
     try{
      val provider=future.get()
      cameraProvider=provider
