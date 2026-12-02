@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
+import ultralytics
 from ultralytics import YOLOE
 
 import real_world_benchmark as lab
@@ -193,9 +194,13 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
             for aid, asset in controls.items()
         },
         "purpose": (
-            "Compare prompt-free NMS heads and filter the built-in 4,585-name "
-            "vocabulary to requested target categories"
+            "Compare the actual YOLOE-26 one-to-many and one-to-one heads, "
+            "validate class filtering, and inspect the built-in 4,585-name vocabulary"
         ),
+        "ultralytics_version": ultralytics.__version__,
+        "requested_nms_mode": nms,
+        "max_det": 300,
+        "class_filter_validation": "API class filter compared with manual filtering of unfiltered detections",
         "target_categories": target_categories,
         "modes": {},
     }
@@ -220,7 +225,19 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
             report["vocabulary_matches"] = {
                 name: vocabulary.get(name) for name in target_categories
             }
-        mode_results: dict[str, Any] = {"unfiltered": {}, "class_filtered": {}}
+        mode_results: dict[str, Any] = {
+            "head_configuration": {
+                "requested_nms": nms,
+                "loaded_head_end2end": bool(getattr(model.model.model[-1], "end2end", False)),
+                "head_class": type(model.model.model[-1]).__name__,
+                "confidence_threshold": conf,
+                "max_det": 300,
+                "agnostic_nms": True,
+            },
+            "unfiltered": {},
+            "class_filtered": {},
+            "manual_class_filtered": {},
+        }
 
         # First preserve the ordinary prompt-free output for comparison.
         for asset_id in pf_asset_ids:
@@ -233,7 +250,7 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
                     conf=conf,
                     device="cpu",
                     verbose=False,
-                    max_det=50,
+                    max_det=300,
                     nms=nms,
                 )[0]
                 elapsed = round((time.perf_counter() - start) * 1000, 2)
@@ -254,8 +271,43 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
                 mode_results["unfiltered"][asset_id] = {"error": repr(exc)}
                 print(f"[PF:{mode_name}] {asset_id} failed: {exc!r}", flush=True)
 
-        # Then test each exact built-in class independently. This is the
-        # prompt-free equivalent of selecting "find restroom / exit / elevator".
+        # Compare model-side class filtering with an independent manual filter
+        # over the same unfiltered detections. This also exposes truncation issues.
+        for category in target_categories:
+            class_id = vocabulary.get(category)
+            if class_id is None:
+                mode_results["manual_class_filtered"][category] = {
+                    "class_id": None,
+                    "status": "not_in_vocabulary",
+                    "assets": {},
+                }
+                continue
+            manual_assets: dict[str, Any] = {}
+            for asset_id in pf_asset_ids:
+                source = mode_results["unfiltered"].get(asset_id, {})
+                if "error" in source:
+                    manual_assets[asset_id] = {"error": source["error"]}
+                    continue
+                selected = [
+                    detection for detection in source.get("detections", [])
+                    if detection.get("class_id") == class_id
+                ]
+                manual_assets[asset_id] = {
+                    "class_id": class_id,
+                    "detection_count": len(selected),
+                    "max_confidence": max(
+                        (d["confidence"] for d in selected), default=0.0
+                    ),
+                    "detections": selected,
+                }
+            mode_results["manual_class_filtered"][category] = {
+                "class_id": class_id,
+                "status": "tested",
+                "assets": manual_assets,
+            }
+
+        # Then test each exact built-in class independently through the API.
+        # On current Ultralytics, this must filter candidates before max_det.
         for category in target_categories:
             class_id = vocabulary.get(category)
             if class_id is None:
@@ -303,7 +355,16 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
                 for aid, value in category_results.items()
                 if "error" not in value
             }
-            print(f"[PF-FILTER:{mode_name}] {category} id={class_id}: {concise}", flush=True)
+            manual_counts = {
+                aid: value.get("detection_count", 0)
+                for aid, value in manual_assets.items()
+                if "error" not in value
+            }
+            print(
+                f"[PF-FILTER:{mode_name}] {category} id={class_id}: "
+                f"api={concise} manual={manual_counts}",
+                flush=True,
+            )
 
         report["modes"][mode_name] = mode_results
         del model
@@ -402,7 +463,7 @@ def main() -> int:
 
     assets = lab.download_assets(output / "source_images")
     report: dict[str, Any] = {
-        "benchmark": "BlueStar YOLOE-26 natural-language target-search v0.0.3",
+        "benchmark": "BlueStar YOLOE-26 natural-language target-search v0.0.4",
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
