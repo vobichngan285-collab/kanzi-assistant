@@ -399,6 +399,7 @@ def run_visual_prompt(
             predictor=YOLOEVPSegPredictor,
             imgsz=640,
             conf=0.05,
+            nms=True,
             agnostic_nms=True,
             device="cpu",
             verbose=False,
