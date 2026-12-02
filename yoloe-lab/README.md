@@ -94,6 +94,10 @@ The host probe deliberately tests both flexible prompt modes before choosing
 the Android architecture. Do not treat a successful static export as proof that
 dynamic prompting works on the phone.
 
+## Licensing gate
+
+The Ultralytics package and implementation are distributed under AGPL-3.0 by default. This probe is research-only. Before shipping YOLOE in a closed-source BlueStar product, review the applicable model/code terms and obtain the appropriate commercial licensing if required; do not assume that downloading the weights grants closed-source redistribution rights.
+
 ## Next gate
 
 Only after both prompt modes return inspectable results should we attempt
