@@ -447,6 +447,16 @@ def run_visual_profiles(assets: dict[str, dict[str, Any]], output: Path) -> dict
     return {"restroom": restroom_profile, "elevator": elevator_profile}
 
 
+def write_report(report: dict[str, Any], output: Path) -> Path:
+    report["peak_process_rss_mb"] = round(
+        resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 2
+    )
+    path = output / "real-world-report.json"
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"[REPORT] saved {path}", flush=True)
+    return path
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=Path("yoloe-lab/out/real-world"))
@@ -456,9 +466,8 @@ def main() -> int:
     torch.set_num_threads(2)
     torch.set_num_interop_threads(1)
 
-    assets = download_assets(output / "source_images")
     report: dict[str, Any] = {
-        "benchmark": "BlueStar YOLOE-26 real-photo pilot v0.1",
+        "benchmark": "BlueStar YOLOE-26 real-photo pilot v0.2",
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
@@ -473,19 +482,47 @@ def main() -> int:
             "Host CPU latency and memory are not vivo X200 Pro measurements.",
             "Text/visual prompt modes use yoloe-26n-seg.pt; prompt-free mode uses yoloe-26n-seg-pf.pt.",
             "The prompt-free and prompted checkpoints are distinct and not interchangeable.",
+            "Each inference mode is saved immediately so a later mode failure cannot erase earlier results.",
         ],
-        "assets": assets,
-        "prompt_free": run_prompt_free(assets, output),
-        "text_prompt": run_text_prompt(assets, output),
-        "visual_prompt": run_visual_profiles(assets, output),
-        "peak_process_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 2),
-        "status": "completed",
+        "assets": {},
+        "completed_modes": [],
+        "errors": {},
+        "status": "running",
     }
-    (output / "real-world-report.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    write_report(report, output)
+
+    try:
+        report["assets"] = download_assets(output / "source_images")
+        write_report(report, output)
+    except Exception as exc:
+        report["errors"]["download_assets"] = repr(exc)
+        report["status"] = "failed"
+        write_report(report, output)
+        raise
+
+    runners = [
+        ("prompt_free", run_prompt_free),
+        ("text_prompt", run_text_prompt),
+        ("visual_prompt", run_visual_profiles),
+    ]
+    for mode, runner in runners:
+        try:
+            print(f"[MODE] starting {mode}", flush=True)
+            report[mode] = runner(report["assets"], output)
+            report["completed_modes"].append(mode)
+        except Exception as exc:
+            report["errors"][mode] = repr(exc)
+            print(f"[MODE] {mode} failed: {exc!r}", flush=True)
+        write_report(report, output)
+
+    report["status"] = "completed" if not report["errors"] else "partial_failure"
+    write_report(report, output)
+    print(
+        f"[DONE] status={report['status']} "
+        f"completed_modes={report['completed_modes']} errors={list(report['errors'])}",
+        flush=True,
     )
-    print(f"[DONE] {output / 'real-world-report.json'}", flush=True)
-    return 0
+    return 0 if not report["errors"] else 1
 
 
 if __name__ == "__main__":
