@@ -474,10 +474,12 @@ class LiveService:Service(){
    ensureGpu()
    val initialClient=gpu?:error("GPU client unavailable; CPU fallback is disabled")
    var earlyLogged=false
+   var first=-1L
    val progress:(List<Reader.Answer?>)->Boolean={snapshot->
     ensure(f.id)
     val prefix=snapshot.takeWhile{it!=null}.filterNotNull()
     val prefixText=prefix.filter{!official||it.confidence>=.5f}.mapNotNull{it.text.takeIf{v->v.isNotBlank()}}.joinToString("\n")
+    if(first<0&&prefixText.isNotBlank())first=clock()-start
     val hit=synchronized(gate){
      if(!active||generation!=f.id)throw InterruptedException("stale frame")
      LiveLog.raw=prefixText
@@ -501,7 +503,7 @@ class LiveService:Service(){
     ensureGpu(forceNew=true)
     cooperate(gpu?:error("GPU reinitialization failed; CPU fallback is disabled"))
    }
-   val lines=mutableListOf<String>();var dropped=0;var count=0;var first=-1L
+   val lines=mutableListOf<String>();var dropped=0;var count=0
    var answerIndex=0
    searchLoop@ for(row in rows){
     ensure(f.id)
