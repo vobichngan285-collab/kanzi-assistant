@@ -54,7 +54,7 @@ PROMPTS = [
 # annotations for hit-ranking, not audited ground truth for an mAP claim.
 ASSETS: dict[str, dict[str, Any]] = {
     "mixue_front_day": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/d/da/Mixue_Ice_Cream_%26_Tea_shop_in_Changsha_20250505.jpg",
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/da/Mixue_Ice_Cream_%26_Tea_shop_in_Changsha_20250505.jpg/1280px-Mixue_Ice_Cream_%26_Tea_shop_in_Changsha_20250505.jpg",
         "description": "Front-facing street-level Mixue storefront with large red sign",
         "author": "Huangdan2060",
         "source_page": "https://commons.wikimedia.org/wiki/File:Mixue_Ice_Cream_%26_Tea_shop_in_Changsha_20250505.jpg",
@@ -64,7 +64,7 @@ ASSETS: dict[str, dict[str, Any]] = {
         "gt_box_norm": [0.15, 0.16, 0.75, 0.39],
     },
     "mixue_mall_front": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/0/09/Mixue_Ice_Cream_%26_Tea_20250403A.jpg",
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/09/Mixue_Ice_Cream_%26_Tea_20250403A.jpg/1280px-Mixue_Ice_Cream_%26_Tea_20250403A.jpg",
         "description": "Mixue storefront sign inside a busy shopping mall, with people and adjacent shop",
         "author": "Huangdan2060",
         "source_page": "https://commons.wikimedia.org/wiki/File:Mixue_Ice_Cream_%26_Tea_20250403A.jpg",
@@ -74,7 +74,7 @@ ASSETS: dict[str, dict[str, Any]] = {
         "gt_box_norm": [0.29, 0.30, 0.77, 0.43],
     },
     "mixue_street_front": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/3/3a/Mixue_Ice_Cream_%26_Tea_shop_in_Changsha_20250314.jpg",
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3a/Mixue_Ice_Cream_%26_Tea_shop_in_Changsha_20250314.jpg/1280px-Mixue_Ice_Cream_%26_Tea_shop_in_Changsha_20250314.jpg",
         "description": "Street-facing Mixue storefront with large red sign and neighboring businesses",
         "author": "Huangdan2060",
         "source_page": "https://commons.wikimedia.org/wiki/File:Mixue_Ice_Cream_%26_Tea_shop_in_Changsha_20250314.jpg",
@@ -84,7 +84,7 @@ ASSETS: dict[str, dict[str, Any]] = {
         "gt_box_norm": [0.19, 0.13, 0.80, 0.41],
     },
     "mixue_corner_store": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/a/a0/Mixue_Ice_Cream_%26_Tea_store_in_Changsha_20250418.jpg",
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a0/Mixue_Ice_Cream_%26_Tea_store_in_Changsha_20250418.jpg/1280px-Mixue_Ice_Cream_%26_Tea_store_in_Changsha_20250418.jpg",
         "description": "Corner storefront with Mixue branding on two visible faces and neighboring shop signs",
         "author": "Huangdan2060",
         "source_page": "https://commons.wikimedia.org/wiki/File:Mixue_Ice_Cream_%26_Tea_store_in_Changsha_20250418.jpg",
@@ -94,7 +94,7 @@ ASSETS: dict[str, dict[str, Any]] = {
         "gt_box_norm": [0.28, 0.28, 0.94, 0.68],
     },
     "mixue_distant_competitors": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/d/d5/Mixue_Ice_Cream_%26_Tea%2C_Goodme_Bubble_Tea_in_Changsha_20250218.jpg",
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d5/Mixue_Ice_Cream_%26_Tea%2C_Goodme_Bubble_Tea_in_Changsha_20250218.jpg/1280px-Mixue_Ice_Cream_%26_Tea%2C_Goodme_Bubble_Tea_in_Changsha_20250218.jpg",
         "description": "Distant Mixue storefront among several neighboring retail signs, including a competing tea shop",
         "author": "Huangdan2060",
         "source_page": "https://commons.wikimedia.org/wiki/File:Mixue_Ice_Cream_%26_Tea,_Goodme_Bubble_Tea_in_Changsha_20250218.jpg",
@@ -151,7 +151,7 @@ def download_assets(output: Path) -> dict[str, dict[str, Any]]:
             "sha256": lab.sha256_file(path),
         }
         print(f"[DATA] {asset_id}: {width}x{height}", flush=True)
-        time.sleep(0.5)
+        time.sleep(2.0)
 
     # A negative-only crop from the mixed retail-row photo excludes the
     # Mixue storefront at the far right and retains competing shop signs.
