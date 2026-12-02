@@ -126,7 +126,7 @@ class LiveActivity:ComponentActivity(){
   Button(this).apply{text="清空诊断（停止后）";root.addView(this);setOnClickListener{LiveLog.clear(this@LiveActivity)}}
   state=label(LiveLog.status)
   text=label(LiveLog.raw);text.setTextIsSelectable(true)
-  LiveLog.append(this,"APP PHONE v0.0.5 model="+Build.MODEL+" sdk="+Build.VERSION.SDK_INT)
+  LiveLog.append(this,"APP PHONE v0.0.6 model="+Build.MODEL+" sdk="+Build.VERSION.SDK_INT)
  }
  private fun copy(s:String){
   (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("蓝星",s))
