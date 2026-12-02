@@ -144,7 +144,7 @@ jobs:
           (cd release && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: smart-finder-phone-v005
+          name: smart-finder-phone-cpugpu-v006
           path: release/
   publish:
     needs: build
@@ -154,7 +154,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: smart-finder-phone-v005
+          name: smart-finder-phone-cpugpu-v006
           path: release
       - name: Publish phone-camera experiment
         env:
