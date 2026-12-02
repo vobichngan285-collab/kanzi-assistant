@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# A single runner avoids parallel duplicate Wikimedia downloads and rate limits.
+concurrency:
+  group: bluestar-yoloe-26n-real-photo-probe
+  cancel-in-progress: true
+
 jobs:
   host-probe:
     runs-on: ubuntu-24.04
