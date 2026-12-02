@@ -198,7 +198,7 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
             "validate class filtering, and inspect the built-in 4,585-name vocabulary"
         ),
         "ultralytics_version": ultralytics.__version__,
-        "requested_nms_modes": [true for true in []] if False else [True, False],
+        "requested_nms_modes": [True, False],
         "max_det": 300,
         "class_filter_validation": "API class filter compared with manual filtering of unfiltered detections",
         "target_categories": target_categories,
