@@ -16,7 +16,7 @@ from ultralytics import YOLO, YOLOE
 from ultralytics.models.yolo.yoloe.predict import YOLOEVPSegPredictor
 
 from probe import (
-    VISUAL_PROMPT_LABELS,
+    VISUAL_REFERENCE_LABELS as VISUAL_PROMPT_LABELS,
     VISUAL_REFERENCE_BOXES_NORM,
     class_agnostic_nms,
     collect_result,
