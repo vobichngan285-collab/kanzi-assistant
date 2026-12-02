@@ -438,6 +438,7 @@ class MainActivity : ComponentActivity() {
                 val (annotated, detections) = model.infer(bitmap)
                 val text = buildString {
                     appendLine("模型：yoloe-26n-seg-pf.pt（官方原版导出）")
+                    appendLine("推理默认：640 / conf 0.25 / IoU 0.7 / class-aware NMS")
                     appendLine("输入：${bitmap.width} × ${bitmap.height}")
                     appendLine("推理耗时：${model.lastInferenceMs} ms")
                     appendLine("检测数量：${detections.size}")
