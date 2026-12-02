@@ -118,18 +118,55 @@ def safe_result(result: Any, image_path: Path, conf: float) -> dict[str, Any]:
 
 
 def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str, Any]:
+    target_categories = [
+        "restroom",
+        "bathroom",
+        "exit",
+        "elevator",
+        "elevator door",
+        "elevator lobby",
+        "wheelchair",
+        "stairs",
+        "stairwell",
+        "sign",
+        "signage",
+        "road sign",
+        "parking sign",
+        "warning sign",
+    ]
     report: dict[str, Any] = {
         "checkpoint": lab.PF_WEIGHTS,
-        "purpose": "Compare YOLOE-26 prompt-free one-to-many NMS and NMS-free heads",
-        "confidence_threshold": 0.25,
-        "max_det": 50,
+        "purpose": (
+            "Compare prompt-free NMS heads and filter the built-in 4,585-name "
+            "vocabulary to requested target categories"
+        ),
+        "target_categories": target_categories,
         "modes": {},
     }
     for nms in (True, False):
         mode_name = "nms" if nms else "nms_free"
-        print(f"[PF] starting {mode_name}", flush=True)
+        conf = 0.25 if nms else 0.01
+        print(f"[PF] starting {mode_name} conf={conf}", flush=True)
         model = YOLOE(lab.PF_WEIGHTS)
-        mode_results: dict[str, Any] = {}
+        raw_names = model.names
+        if isinstance(raw_names, dict):
+            vocabulary = {
+                str(name).strip().lower(): int(class_id)
+                for class_id, name in raw_names.items()
+            }
+        else:
+            vocabulary = {
+                str(name).strip().lower(): class_id
+                for class_id, name in enumerate(raw_names)
+            }
+        if "vocabulary_size" not in report:
+            report["vocabulary_size"] = len(vocabulary)
+            report["vocabulary_matches"] = {
+                name: vocabulary.get(name) for name in target_categories
+            }
+        mode_results: dict[str, Any] = {"unfiltered": {}, "class_filtered": {}}
+
+        # First preserve the ordinary prompt-free output for comparison.
         for asset_id in ALL_ASSETS:
             asset = assets[asset_id]
             try:
@@ -137,7 +174,7 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
                 prediction = model.predict(
                     asset["path"],
                     imgsz=640,
-                    conf=0.25,
+                    conf=conf,
                     device="cpu",
                     verbose=False,
                     max_det=50,
@@ -147,10 +184,10 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
                 payload = safe_result(
                     prediction,
                     output / f"pf_{mode_name}_{asset_id}.jpg",
-                    0.25,
+                    conf,
                 )
                 payload["inference_ms"] = elapsed
-                mode_results[asset_id] = payload
+                mode_results["unfiltered"][asset_id] = payload
                 print(
                     f"[PF:{mode_name}] {asset_id}: "
                     f"{payload['detection_count']} boxes; "
@@ -158,8 +195,60 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
                     flush=True,
                 )
             except Exception as exc:
-                mode_results[asset_id] = {"error": repr(exc)}
+                mode_results["unfiltered"][asset_id] = {"error": repr(exc)}
                 print(f"[PF:{mode_name}] {asset_id} failed: {exc!r}", flush=True)
+
+        # Then test each exact built-in class independently. This is the
+        # prompt-free equivalent of selecting "find restroom / exit / elevator".
+        for category in target_categories:
+            class_id = vocabulary.get(category)
+            if class_id is None:
+                mode_results["class_filtered"][category] = {
+                    "class_id": None,
+                    "status": "not_in_vocabulary",
+                    "assets": {},
+                }
+                continue
+            category_results: dict[str, Any] = {}
+            for asset_id in ALL_ASSETS:
+                asset = assets[asset_id]
+                try:
+                    start = time.perf_counter()
+                    prediction = model.predict(
+                        asset["path"],
+                        imgsz=640,
+                        conf=conf,
+                        device="cpu",
+                        verbose=False,
+                        max_det=50,
+                        nms=nms,
+                        classes=[class_id],
+                    )[0]
+                    elapsed = round((time.perf_counter() - start) * 1000, 2)
+                    payload = safe_result(
+                        prediction,
+                        output / f"pf_{mode_name}_{category.replace(' ', '_')}_{asset_id}.jpg",
+                        conf,
+                    )
+                    payload["inference_ms"] = elapsed
+                    category_results[asset_id] = payload
+                except Exception as exc:
+                    category_results[asset_id] = {"error": repr(exc)}
+            mode_results["class_filtered"][category] = {
+                "class_id": class_id,
+                "status": "tested",
+                "assets": category_results,
+            }
+            concise = {
+                aid: (
+                    round(value.get("max_confidence", 0.0), 4),
+                    value.get("filtered_detection_count", 0),
+                )
+                for aid, value in category_results.items()
+                if "error" not in value
+            }
+            print(f"[PF-FILTER:{mode_name}] {category} id={class_id}: {concise}", flush=True)
+
         report["modes"][mode_name] = mode_results
         del model
         gc.collect()
