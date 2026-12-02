@@ -109,7 +109,7 @@ jobs:
           cp yoloe-android-lab/generated/yoloe-26n-seg-pf.onnx release/
           cp yoloe-android-lab/generated/labels.json yoloe-android-lab/generated/export-report.json yoloe-android-lab/generated/MODEL_PROVENANCE.txt release/
           cp yoloe-android-lab/README.md release/
-          (cd release && sha256sum *.apk *.pt *.onnx *.json *.txt > SHA256SUMS.txt)
+          (cd release && sha256sum *.apk *.pt *.onnx *.json MODEL_PROVENANCE.txt README.md checkpoint.sha256 > SHA256SUMS.txt)
 
       - uses: actions/upload-artifact@v4
         with:
