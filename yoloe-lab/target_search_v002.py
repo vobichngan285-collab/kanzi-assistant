@@ -81,6 +81,52 @@ ALL_ASSETS = [
     "vegan_rice_vegetable_dish",
 ]
 
+CONTROL_ASSETS = {
+    "bus_control": {
+        "url": "https://ultralytics.com/images/bus.jpg",
+        "description": "Official Ultralytics control image containing a bus and people",
+        "source": "Ultralytics documentation sample",
+    },
+    "zidane_control": {
+        "url": "https://ultralytics.com/images/zidane.jpg",
+        "description": "Official Ultralytics control image containing people and a football",
+        "source": "Ultralytics documentation sample",
+    },
+}
+
+
+def download_control_assets(output: Path) -> dict[str, dict[str, Any]]:
+    directory = output / "control_images"
+    directory.mkdir(parents=True, exist_ok=True)
+    controls: dict[str, dict[str, Any]] = {}
+    for asset_id, meta in CONTROL_ASSETS.items():
+        path = directory / f"{asset_id}.jpg"
+        if not path.exists() or path.stat().st_size == 0:
+            response = lab.requests.get(
+                meta["url"], headers=lab.HEADERS, timeout=(10, 60)
+            )
+            response.raise_for_status()
+            path.write_bytes(response.content)
+        with lab.Image.open(path) as image:
+            image.verify()
+        with lab.Image.open(path) as image:
+            width, height = image.size
+        controls[asset_id] = {
+            **meta,
+            "id": asset_id,
+            "filename": path.name,
+            "path": str(path),
+            "width": width,
+            "height": height,
+            "bytes": path.stat().st_size,
+            "sha256": lab.sha256_file(path),
+        }
+        print(
+            f"[CONTROL] {asset_id}: {width}x{height} {path.stat().st_size} bytes",
+            flush=True,
+        )
+    return controls
+
 
 def save_report(report: dict[str, Any], output: Path) -> None:
     report["peak_process_rss_mb"] = round(
@@ -133,9 +179,19 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
         "road sign",
         "parking sign",
         "warning sign",
+        "person",
+        "bus",
+        "football",
     ]
+    controls = download_control_assets(output)
+    pf_assets = {**assets, **controls}
+    pf_asset_ids = ALL_ASSETS + list(CONTROL_ASSETS.keys())
     report: dict[str, Any] = {
         "checkpoint": lab.PF_WEIGHTS,
+        "control_assets": {
+            aid: {k: v for k, v in asset.items() if k != "path"}
+            for aid, asset in controls.items()
+        },
         "purpose": (
             "Compare prompt-free NMS heads and filter the built-in 4,585-name "
             "vocabulary to requested target categories"
@@ -167,8 +223,8 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
         mode_results: dict[str, Any] = {"unfiltered": {}, "class_filtered": {}}
 
         # First preserve the ordinary prompt-free output for comparison.
-        for asset_id in ALL_ASSETS:
-            asset = assets[asset_id]
+        for asset_id in pf_asset_ids:
+            asset = pf_assets[asset_id]
             try:
                 start = time.perf_counter()
                 prediction = model.predict(
@@ -346,7 +402,7 @@ def main() -> int:
 
     assets = lab.download_assets(output / "source_images")
     report: dict[str, Any] = {
-        "benchmark": "BlueStar YOLOE-26 natural-language target-search v0.0.2",
+        "benchmark": "BlueStar YOLOE-26 natural-language target-search v0.0.3",
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
