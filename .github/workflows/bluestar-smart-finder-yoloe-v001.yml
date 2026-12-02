@@ -33,6 +33,17 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r yoloe-lab/requirements.txt
           python -m pip freeze > yoloe-lab/out-environment.txt
+      - name: Download official YOLOE-26 MobileCLIP2 text encoder
+        run: |
+          mkdir -p yoloe-lab/out
+          curl --fail --location --show-error --retry 4 --retry-delay 3 \
+            --connect-timeout 20 --max-time 900 \
+            --output mobileclip2_b.ts \
+            https://github.com/ultralytics/assets/releases/download/v8.4.0/mobileclip2_b.ts
+          test -s mobileclip2_b.ts
+          sha256sum mobileclip2_b.ts | tee yoloe-lab/out/mobileclip2_b.sha256
+          ls -lh mobileclip2_b.ts
+
       - name: Run official YOLOE-26n text and visual prompt probe
         run: |
           python yoloe-lab/probe.py --skip-text --output yoloe-lab/out
