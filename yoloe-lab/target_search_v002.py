@@ -198,7 +198,7 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
             "validate class filtering, and inspect the built-in 4,585-name vocabulary"
         ),
         "ultralytics_version": ultralytics.__version__,
-        "requested_nms_mode": nms,
+        "requested_nms_modes": [true for true in []] if False else [True, False],
         "max_det": 300,
         "class_filter_validation": "API class filter compared with manual filtering of unfiltered detections",
         "target_categories": target_categories,
@@ -252,8 +252,14 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
                     verbose=False,
                     max_det=300,
                     nms=nms,
+                    agnostic_nms=True,
                 )[0]
                 elapsed = round((time.perf_counter() - start) * 1000, 2)
+                if asset_id == pf_asset_ids[0]:
+                    backend = getattr(getattr(model, "predictor", None), "model", None)
+                    mode_results["head_configuration"]["predictor_backend_end2end"] = bool(
+                        getattr(backend, "end2end", False)
+                    )
                 payload = safe_result(
                     prediction,
                     output / f"pf_{mode_name}_{asset_id}.jpg",
@@ -328,8 +334,9 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
                         conf=conf,
                         device="cpu",
                         verbose=False,
-                        max_det=50,
+                        max_det=300,
                         nms=nms,
+                        agnostic_nms=True,
                         classes=[class_id],
                     )[0]
                     elapsed = round((time.perf_counter() - start) * 1000, 2)
