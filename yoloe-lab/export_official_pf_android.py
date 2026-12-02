@@ -62,6 +62,58 @@ def result_summary(result: Any) -> dict[str, Any]:
     return {"count": len(rows), "detections": rows[:50]}
 
 
+
+def box_iou(a: list[float], b: list[float]) -> float:
+    x1 = max(a[0], b[0])
+    y1 = max(a[1], b[1])
+    x2 = min(a[2], b[2])
+    y2 = min(a[3], b[3])
+    intersection = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    union = area_a + area_b - intersection
+    return intersection / union if union > 0 else 0.0
+
+
+def compare_predictions(pt: dict[str, Any], onnx: dict[str, Any]) -> dict[str, Any]:
+    """Greedy same-image box matching; class equality is checked after spatial matching."""
+    left = pt["detections"]
+    right = onnx["detections"]
+    available = set(range(len(right)))
+    matches = []
+    for a in left:
+        candidates = [(box_iou(a["xyxy"], right[j]["xyxy"]), j) for j in available]
+        if not candidates:
+            continue
+        iou, j = max(candidates)
+        if iou < 0.5:
+            continue
+        available.remove(j)
+        b = right[j]
+        matches.append({
+            "pt_class_id": a["class_id"],
+            "pt_name": a["name"],
+            "onnx_class_id": b["class_id"],
+            "onnx_name": b["name"],
+            "same_class": a["class_id"] == b["class_id"],
+            "iou": round(iou, 5),
+            "pt_confidence": a["confidence"],
+            "onnx_confidence": b["confidence"],
+            "confidence_abs_delta": round(abs(a["confidence"] - b["confidence"]), 6),
+        })
+    same = sum(1 for m in matches if m["same_class"])
+    return {
+        "pt_detection_count": pt["count"],
+        "onnx_detection_count": onnx["count"],
+        "spatial_matches_iou_ge_0_5": len(matches),
+        "same_class_matches": same,
+        "class_mismatches_after_spatial_match": len(matches) - same,
+        "unmatched_pt_detections": max(0, pt["count"] - len(matches)),
+        "unmatched_onnx_detections": max(0, onnx["count"] - len(matches)),
+        "matches": matches,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", type=Path, required=True)
@@ -135,11 +187,15 @@ def main() -> int:
     ]
     onnx_model = YOLO(str(final_model))
     onnx_results = {}
+    parity_results = {}
     for image in smoke_images:
         print(f"[ONNX CPU] {image.name}", flush=True)
         prediction = onnx_model.predict(str(image), verbose=False)[0]
         onnx_results[image.name] = result_summary(prediction)
         prediction.save(filename=str(output / f"onnx_{image.stem}.jpg"))
+        parity_results[image.name] = compare_predictions(
+            source_results[image.name], onnx_results[image.name]
+        )
 
     report = {
         "status": "completed",
@@ -181,8 +237,19 @@ def main() -> int:
             "device": "cpu",
             "note": "Serialization/runtime conversion only; original checkpoint is not trained, tuned, pruned or quantized.",
         },
+        "comparison_settings": {
+            "same_source_image_for_both_runtimes": True,
+            "pytorch": "official YOLOE .pt model.predict() with default prediction arguments",
+            "onnx": "exported ONNX loaded by Ultralytics YOLO.predict() with graph-embedded NMS",
+            "match_rule": "greedy box match by IoU >= 0.50, then compare class IDs",
+            "expected_official_defaults": {
+                "imgsz": 640, "conf": 0.25, "iou": 0.7,
+                "agnostic_nms": False, "max_det": 300
+            }
+        },
         "pytorch_default_smoke_results": source_results,
         "onnx_runtime_smoke_results": onnx_results,
+        "pt_vs_onnx_parity": parity_results,
         "notes": [
             "The original official .pt checkpoint is retained unchanged and its SHA-256 is recorded.",
             "The Android app uses the official 4,585-name class vocabulary from that checkpoint.",
