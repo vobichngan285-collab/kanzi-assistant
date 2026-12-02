@@ -62,14 +62,14 @@ ASSETS: dict[str, dict[str, Any]] = {
         "license": "CC BY-SA 4.0",
         "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
     },
-    "slc_elevator_sign": {
-        "url": "https://upload.wikimedia.org/wikipedia/commons/7/7c/SLC_Elevator_Sign.jpg",
-        "description": "Real elevator sign at Sea Lion Caves",
-        "expected": ["elevator sign", "elevator"],
-        "author": "Little Mountain 5",
-        "source_page": "https://commons.wikimedia.org/wiki/File:SLC_Elevator_Sign.jpg",
-        "license": "CC BY-SA 3.0 or GFDL 1.2+",
-        "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "osaka_elevator_sign": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/6/65/Ashiharabashi_Station_Elevator_sign_Japanese_drum.jpg",
+        "description": "Real Osaka station elevator pictograms on a Japanese drum and wall signs",
+        "expected": ["elevator pictogram", "elevator sign"],
+        "author": "切干大根",
+        "source_page": "https://commons.wikimedia.org/wiki/File:Ashiharabashi_Station_Elevator_sign_Japanese_drum.jpg",
+        "license": "CC BY-SA 4.0",
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
     },
     "modern_exit_sign": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/9/94/Modern_exit_sign.jpg",
@@ -115,8 +115,8 @@ SINGLE_PROMPT_TARGETS = {
     "accessible restroom sign": ["all_gender_restroom"],
     "exit sign": ["modern_exit_sign"],
     "emergency exit sign": ["modern_exit_sign"],
-    "elevator sign": ["airport_elevator_toilet_signs", "slc_elevator_sign"],
-    "elevator": ["airport_elevator_toilet_signs", "slc_elevator_sign"],
+    "elevator sign": ["airport_elevator_toilet_signs", "osaka_elevator_sign"],
+    "elevator": ["airport_elevator_toilet_signs", "osaka_elevator_sign"],
     "food": ["vegan_rice_vegetable_dish"],
     "rice": ["vegan_rice_vegetable_dish"],
     "vegetables": ["vegan_rice_vegetable_dish"],
@@ -310,20 +310,34 @@ def run_visual_profiles(assets: dict[str, dict[str, Any]], output: Path) -> dict
     model = YOLOE(WEIGHTS)
     # Boxes are approximate pixel coordinates on the downloaded, full-resolution
     # reference photographs. They deliberately include the full sign pictogram.
+    # Boxes are specified in original-image pixel coordinates, not preview coordinates.
+    restroom_reference = assets["restroom_signs"]
+    restroom_scale_x = restroom_reference["width"] / 1000.0
+    restroom_scale_y = restroom_reference["height"] / 750.0
+    restroom_boxes = [
+        [135 * restroom_scale_x, 155 * restroom_scale_y, 335 * restroom_scale_x, 360 * restroom_scale_y],
+        [700 * restroom_scale_x, 155 * restroom_scale_y, 905 * restroom_scale_x, 360 * restroom_scale_y],
+    ]
     restroom_profile = run_visual_prompt(
         model,
-        assets["restroom_signs"],
+        restroom_reference,
         [assets["all_gender_restroom"], assets["airport_elevator_toilet_signs"]],
-        [[125, 145, 345, 365], [690, 145, 915, 365]],
+        restroom_boxes,
         "restroom pictogram",
         output,
     )
+    elevator_reference = assets["osaka_elevator_sign"]
+    elevator_scale_x = elevator_reference["width"] / 1000.0
+    elevator_scale_y = elevator_reference["height"] / 667.0
+    elevator_boxes = [
+        [430 * elevator_scale_x, 75 * elevator_scale_y, 650 * elevator_scale_x, 345 * elevator_scale_y],
+    ]
     elevator_profile = run_visual_prompt(
         model,
-        assets["airport_elevator_toilet_signs"],
-        [assets["slc_elevator_sign"]],
-        [[285, 155, 735, 255]],
-        "elevator wayfinding sign",
+        elevator_reference,
+        [assets["airport_elevator_toilet_signs"]],
+        elevator_boxes,
+        "elevator pictogram",
         output,
     )
     del model
