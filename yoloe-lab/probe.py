@@ -52,8 +52,10 @@ PROMPTS = {
 # source-image pixels after verifying the downloaded image dimensions.
 VISUAL_REFERENCE_BOXES_NORM = np.asarray(
     [
-        [0.140625, 0.2125, 0.375, 0.7875],
-        [0.625, 0.2125, 0.859375, 0.7875],
+        # Tight boxes around the male and female pictograms, excluding most of
+        # the shared blue sign panel so the prompt is about the symbol itself.
+        [0.21875, 0.325, 0.296875, 0.70625],
+        [0.703125, 0.325, 0.78125, 0.70625],
     ],
     dtype=np.float32,
 )
