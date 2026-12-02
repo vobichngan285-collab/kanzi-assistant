@@ -103,29 +103,25 @@ def main() -> int:
             "sha256": sha256_file(profile_path),
             "embedding_shape": list(visual_embeddings.shape),
         }
-        del prompt_model
-
-        # Remove the segmentation/mask head to reduce mobile runtime cost.
-        detect_model = YOLOE("yoloe-26n.yaml").load(WEIGHTS)
-        profile = np.load(profile_path, allow_pickle=False)
-        names = profile["names"].astype(str).tolist()
-        embeddings = torch.from_numpy(profile["embeddings"])
-        detect_model.model.set_classes(names, embeddings)
-        detect_model.model.names = names
+        # Export the configured segmentation checkpoint directly. YOLO26 uses
+        # an end-to-end head and does not support embedded NMS; keep raw outputs
+        # and perform class-agnostic NMS in the Android postprocessor.
         export_start = time.perf_counter()
         exported_path = Path(
-            detect_model.export(
+            prompt_model.export(
                 format="onnx",
                 imgsz=640,
                 dynamic=False,
                 simplify=True,
                 opset=17,
-                nms=True,
+                nms=False,
                 device="cpu",
             )
         )
         report["export_ms"] = round((time.perf_counter() - export_start) * 1000, 2)
-        del detect_model
+        report["export_nms"] = "false; external class-agnostic NMS required"
+        report["export_task"] = "YOLOE-26n-seg with fixed visual prompt profile"
+        del prompt_model
 
         final_model_path = output / "yoloe-26n-restroom-visual.onnx"
         if exported_path.resolve() != final_model_path.resolve():
