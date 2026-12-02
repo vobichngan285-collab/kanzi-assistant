@@ -105,8 +105,8 @@ def main() -> int:
         prediction.save(filename=str(output / f"pytorch_{image.stem}.jpg"))
 
     # Encode the official default prediction path into ONNX. YOLOE-26 PF
-    # defaults to the one-to-many head with class-agnostic NMS. Predict defaults:
-    # imgsz=640, conf=0.25, iou=0.7, agnostic_nms=True, max_det=300.
+    # defaults to the one-to-many head with class-aware NMS. Predict defaults:
+    # imgsz=640, conf=0.25, iou=0.7, agnostic_nms=False, max_det=300.
     # nms=True embeds that same one-to-many + NMS path for the mobile runtime.
     print("[EXPORT] official .pt -> ONNX; no weight/architecture changes", flush=True)
     exported = Path(model.export(
@@ -117,7 +117,7 @@ def main() -> int:
         nms=True,
         conf=0.25,
         iou=0.7,
-        agnostic_nms=True,
+        agnostic_nms=False,
         max_det=300,
         device="cpu",
     )).resolve()
@@ -169,9 +169,9 @@ def main() -> int:
             "imgsz": 640,
             "conf": 0.25,
             "iou": 0.7,
-            "agnostic_nms": True,
+            "agnostic_nms": False,
             "max_det": 300,
-            "head": "one-to-many + NMS (Ultralytics YOLOE-26 prompt-free default)",
+            "head": "one-to-many + class-aware NMS (Ultralytics YOLOE-26 prompt-free default)",
         },
         "export_only_settings": {
             "format": "onnx",
@@ -187,6 +187,7 @@ def main() -> int:
             "The original official .pt checkpoint is retained unchanged and its SHA-256 is recorded.",
             "The Android app uses the official 4,585-name class vocabulary from that checkpoint.",
             "The Android app displays detection boxes and labels; the segmentation prototype output is retained by the model but masks are not drawn in this first phone test.",
+            "Export-time agnostic_nms=False matches the official class-aware default prediction setting.",
             "Host ONNX validation does not replace vivo X200 Pro on-device validation.",
         ],
     }
@@ -200,8 +201,8 @@ def main() -> int:
         f"Checkpoint bytes: {report['checkpoint_bytes']}",
         f"Ultralytics: {ultralytics.__version__}",
         "Mode: prompt-free; built-in 4,585-name vocabulary",
-        "Inference defaults: imgsz=640, conf=0.25, iou=0.7, agnostic_nms=True, max_det=300",
-        "Head: one-to-many + NMS (official YOLOE-26 prompt-free prediction default)",
+        "Inference defaults: imgsz=640, conf=0.25, iou=0.7, agnostic_nms=False, max_det=300",
+        "Head: one-to-many + class-aware NMS (official YOLOE-26 prompt-free prediction default)",
         f"ONNX SHA-256: {report['onnx']['sha256']}",
         f"ONNX bytes: {report['onnx']['bytes']}",
         "Conversion only: no training, fine-tuning, pruning, vocabulary changes or quantization.",
