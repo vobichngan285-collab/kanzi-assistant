@@ -1,0 +1,42 @@
+name: BlueStar Smart Finder YOLOE-26n Probe v0.0.1
+
+on:
+  push:
+    branches:
+      - exp/bluestar-smart-finder-yoloe-v001-20261202
+    paths:
+      - 'yoloe-lab/**'
+      - '.github/workflows/bluestar-smart-finder-yoloe-v001.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: yoloe-lab/requirements.txt
+      - name: Install pinned YOLOE probe dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r yoloe-lab/requirements.txt
+          python -m pip freeze > yoloe-lab/out-environment.txt
+      - name: Run official YOLOE-26n text and visual prompt probe
+        run: |
+          python yoloe-lab/probe.py --output yoloe-lab/out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bluestar-yoloe-26n-probe-v001
+          path: |
+            yoloe-lab/out/
+            yoloe-lab/out-environment.txt
+          if-no-files-found: warn
+          retention-days: 14
