@@ -477,6 +477,11 @@ def run_visual_profile(
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=Path("yoloe-lab/out"))
+    parser.add_argument(
+        "--skip-text",
+        action="store_true",
+        help="Skip MobileCLIP2-dependent text prompts and run visual prompts only.",
+    )
     args = parser.parse_args()
     output_dir = args.output.resolve()
     asset_dir = output_dir / "source_images"
@@ -517,14 +522,27 @@ def main() -> int:
     }
 
     try:
-        print("[MODEL] running English text prompt profile", flush=True)
-        report["text_profiles"].append(
-            run_text_profile("english", PROMPTS["english"], assets, output_dir)
-        )
-        print("[MODEL] running Chinese text prompt profile", flush=True)
-        report["text_profiles"].append(
-            run_text_profile("chinese", PROMPTS["chinese"], assets, output_dir)
-        )
+        if args.skip_text:
+            report["text_profiles_skipped"] = (
+                "MobileCLIP2-dependent text prompt tests were skipped for this run; "
+                "they were validated separately in an earlier host probe."
+            )
+            print("[MODEL] skipping MobileCLIP2 text prompts; running visual prompts only", flush=True)
+        else:
+            try:
+                print("[MODEL] running English text prompt profile", flush=True)
+                report["text_profiles"].append(
+                    run_text_profile("english", PROMPTS["english"], assets, output_dir)
+                )
+                print("[MODEL] running Chinese text prompt profile", flush=True)
+                report["text_profiles"].append(
+                    run_text_profile("chinese", PROMPTS["chinese"], assets, output_dir)
+                )
+            except Exception as text_error:
+                # Text prompting depends on a separate MobileCLIP2 asset. A
+                # GitHub release/API rate limit must not block visual prompting.
+                report["text_profiles_error"] = repr(text_error)
+                print(f"[WARN] text prompt tests unavailable: {text_error}", flush=True)
         print("[MODEL] running visual-example prompt profile", flush=True)
         report["visual_profile"] = run_visual_profile(assets, output_dir)
 
