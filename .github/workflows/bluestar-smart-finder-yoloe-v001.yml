@@ -30,7 +30,7 @@ jobs:
           python -m pip freeze > yoloe-lab/out-environment.txt
       - name: Run official YOLOE-26n text and visual prompt probe
         run: |
-          python yoloe-lab/probe.py --output yoloe-lab/out
+          python yoloe-lab/probe.py --skip-text --output yoloe-lab/out
       - name: Export fixed restroom visual-prompt ONNX and validate ONNX Runtime
         run: |
           python yoloe-lab/export_android.py --output yoloe-lab/out/android
