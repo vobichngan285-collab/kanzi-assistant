@@ -50,6 +50,10 @@ jobs:
       - name: Run real-photo Prompt-free, Text Prompt, and Visual Prompt pilot
         run: |
           python yoloe-lab/real_world_benchmark.py --output yoloe-lab/out/real-world
+
+      - name: Run Chinese natural-language target-search and prompt-free NMS comparison
+        run: |
+          python yoloe-lab/target_search_v002.py --output yoloe-lab/out/target-search-v002
       - uses: actions/upload-artifact@v4
         if: always()
         with:
