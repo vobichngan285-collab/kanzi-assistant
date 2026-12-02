@@ -94,37 +94,72 @@ ASSETS: dict[str, dict[str, Any]] = {
     },
 }
 
-TEXT_PROMPTS = [
-    "restroom sign",
-    "bathroom sign",
-    "toilet sign",
-    "men's restroom sign",
-    "women's restroom sign",
-    "accessible restroom sign",
-    "wheelchair symbol",
-    "emergency exit sign",
-    "exit sign",
-    "elevator sign",
-    "elevator",
-    "lift",
-    "food",
-    "rice",
-    "vegetables",
-]
-
-SINGLE_PROMPT_TARGETS = {
-    "restroom sign": ["restroom_signs", "all_gender_restroom", "airport_elevator_toilet_signs"],
-    "toilet sign": ["restroom_signs", "airport_elevator_toilet_signs"],
-    "accessible restroom sign": ["all_gender_restroom"],
-    "exit sign": ["modern_exit_sign"],
-    "emergency exit sign": ["modern_exit_sign"],
-    "elevator sign": ["airport_elevator_toilet_signs", "osaka_elevator_sign"],
-    "elevator": ["airport_elevator_toilet_signs", "osaka_elevator_sign"],
-    "food": ["vegan_rice_vegetable_dish"],
-    "rice": ["vegan_rice_vegetable_dish"],
-    "vegetables": ["vegan_rice_vegetable_dish"],
+PROMPT_PROFILES = {
+    "english": {
+        "prompts": [
+            "restroom sign",
+            "bathroom sign",
+            "toilet sign",
+            "men's restroom sign",
+            "women's restroom sign",
+            "accessible restroom sign",
+            "wheelchair symbol",
+            "emergency exit sign",
+            "exit sign",
+            "elevator sign",
+            "elevator",
+            "lift",
+            "food",
+            "rice",
+            "vegetables",
+        ],
+        "single_targets": {
+            "restroom sign": ["restroom_signs", "all_gender_restroom", "airport_elevator_toilet_signs"],
+            "toilet sign": ["restroom_signs", "airport_elevator_toilet_signs"],
+            "men's restroom sign": ["restroom_signs"],
+            "women's restroom sign": ["restroom_signs"],
+            "accessible restroom sign": ["all_gender_restroom"],
+            "exit sign": ["modern_exit_sign"],
+            "emergency exit sign": ["modern_exit_sign"],
+            "elevator sign": ["airport_elevator_toilet_signs", "osaka_elevator_sign"],
+            "elevator": ["airport_elevator_toilet_signs", "osaka_elevator_sign"],
+            "food": ["vegan_rice_vegetable_dish"],
+            "rice": ["vegan_rice_vegetable_dish"],
+            "vegetables": ["vegan_rice_vegetable_dish"],
+        },
+    },
+    "chinese": {
+        "prompts": [
+            "卫生间标识",
+            "厕所标志",
+            "男卫生间标识",
+            "女卫生间标识",
+            "无障碍卫生间标识",
+            "轮椅标志",
+            "紧急出口标识",
+            "出口标识",
+            "电梯标识",
+            "电梯",
+            "食物",
+            "米饭",
+            "蔬菜",
+        ],
+        "single_targets": {
+            "卫生间标识": ["restroom_signs", "all_gender_restroom", "airport_elevator_toilet_signs"],
+            "厕所标志": ["restroom_signs", "airport_elevator_toilet_signs"],
+            "男卫生间标识": ["restroom_signs"],
+            "女卫生间标识": ["restroom_signs"],
+            "无障碍卫生间标识": ["all_gender_restroom"],
+            "紧急出口标识": ["modern_exit_sign"],
+            "出口标识": ["modern_exit_sign"],
+            "电梯标识": ["airport_elevator_toilet_signs", "osaka_elevator_sign"],
+            "电梯": ["airport_elevator_toilet_signs", "osaka_elevator_sign"],
+            "食物": ["vegan_rice_vegetable_dish"],
+            "米饭": ["vegan_rice_vegetable_dish"],
+            "蔬菜": ["vegan_rice_vegetable_dish"],
+        },
+    },
 }
-
 
 def download_assets(directory: Path) -> dict[str, dict[str, Any]]:
     directory.mkdir(parents=True, exist_ok=True)
@@ -236,57 +271,78 @@ def run_text_prompt(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
     model = YOLOE(WEIGHTS)
     load_ms = round((time.perf_counter() - start) * 1000, 2)
 
-    start = time.perf_counter()
-    model.set_classes(TEXT_PROMPTS)
-    setup_ms = round((time.perf_counter() - start) * 1000, 2)
+    profiles: dict[str, Any] = {}
+    for language, profile in PROMPT_PROFILES.items():
+        prompts = profile["prompts"]
+        print(f"[TEXT:{language}] setting {len(prompts)} prompts", flush=True)
+        start = time.perf_counter()
+        model.set_classes(prompts)
+        setup_ms = round((time.perf_counter() - start) * 1000, 2)
 
-    multi_results = {}
-    for asset_id, asset in assets.items():
-        payload = infer_one(
-            model, asset, output / f"text_multi_{asset_id}.jpg", "text_multi", conf=0.10
-        )
-        multi_results[asset_id] = payload
-        top = sorted(payload["detections"], key=lambda x: x["confidence"], reverse=True)[:8]
-        print(
-            f"[TEXT-MULTI] {asset_id}: {payload['detection_count']} boxes; "
-            f"top={[(x['class_name'], x['confidence']) for x in top]}",
-            flush=True,
-        )
-
-    single_results = {}
-    for prompt, asset_ids in SINGLE_PROMPT_TARGETS.items():
-        model.set_classes([prompt])
-        prompt_images = {}
-        for asset_id in asset_ids:
-            asset = assets[asset_id]
+        multi_results = {}
+        for asset_id, asset in assets.items():
             payload = infer_one(
                 model,
                 asset,
-                output / f"text_single_{prompt.replace(' ', '_')}_{asset_id}.jpg",
-                "text_single",
+                output / f"text_multi_{language}_{asset_id}.jpg",
+                f"text_multi_{language}",
                 conf=0.10,
             )
-            prompt_images[asset_id] = payload
+            multi_results[asset_id] = payload
+            top = sorted(
+                payload["detections"], key=lambda x: x["confidence"], reverse=True
+            )[:8]
             print(
-                f"[TEXT-SINGLE] {prompt} -> {asset_id}: "
-                f"{payload['detection_count']} boxes "
-                f"{[(x['class_name'], x['confidence']) for x in payload['detections'][:5]]}",
+                f"[TEXT-MULTI:{language}] {asset_id}: "
+                f"{payload['detection_count']} boxes; "
+                f"top={[(x['class_name'], x['confidence']) for x in top]}",
                 flush=True,
             )
-        single_results[prompt] = prompt_images
+
+        single_results = {}
+        for prompt, asset_ids in profile["single_targets"].items():
+            model.set_classes([prompt])
+            prompt_images = {}
+            safe_prompt = "".join(
+                ch if ch.isalnum() else "_" for ch in prompt
+            ).strip("_")
+            for asset_id in asset_ids:
+                asset = assets[asset_id]
+                payload = infer_one(
+                    model,
+                    asset,
+                    output / f"text_single_{language}_{safe_prompt}_{asset_id}.jpg",
+                    f"text_single_{language}",
+                    conf=0.10,
+                )
+                prompt_images[asset_id] = payload
+                print(
+                    f"[TEXT-SINGLE:{language}] {prompt} -> {asset_id}: "
+                    f"{payload['detection_count']} boxes "
+                    f"{[(x['class_name'], x['confidence']) for x in payload['detections'][:5]]}",
+                    flush=True,
+                )
+            single_results[prompt] = prompt_images
+
+        profiles[language] = {
+            "prompts": prompts,
+            "prompt_setup_ms": setup_ms,
+            "multi_prompt_images": multi_results,
+            "single_prompt_images": single_results,
+        }
 
     del model
     gc.collect()
     return {
         "mode": "text_prompt",
         "checkpoint": WEIGHTS,
-        "prompts": TEXT_PROMPTS,
         "model_load_ms": load_ms,
-        "prompt_setup_ms": setup_ms,
-        "multi_prompt_images": multi_results,
-        "single_prompt_images": single_results,
+        "language_profiles": profiles,
+        "notes": [
+            "English and Chinese are evaluated as separate prompt profiles to avoid cross-language class competition.",
+            "Each single-prompt result is evaluated independently to reveal prompt wording sensitivity.",
+        ],
     }
-
 
 def run_visual_prompt(
     model: Any,
