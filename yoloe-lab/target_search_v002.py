@@ -355,9 +355,10 @@ def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str
                 for aid, value in category_results.items()
                 if "error" not in value
             }
+            manual_assets_for_category = mode_results["manual_class_filtered"][category]["assets"]
             manual_counts = {
                 aid: value.get("detection_count", 0)
-                for aid, value in manual_assets.items()
+                for aid, value in manual_assets_for_category.items()
                 if "error" not in value
             }
             print(
