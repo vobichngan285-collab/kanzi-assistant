@@ -92,7 +92,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.yoloelab' versionCode='2' versionName='0.0.2'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.yoloelab.v002' versionCode='1' versionName='0.0.2'" badging.txt
           "$BT/aapt" dump permissions "$APK" | tee permissions.txt
           grep -F android.permission.CAMERA permissions.txt
           ! grep -F android.permission.INTERNET permissions.txt
