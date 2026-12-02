@@ -229,7 +229,7 @@ class Reader(context:Context, asset:String,threads:Int=4):AutoCloseable {
     var job=take(reserved)
     while(job!=null){
      val j=job
-     if(aborted.get())break
+     if(aborted.get()||stopped.get())break
      if(j.ids.isNotEmpty()){
       val at=System.nanoTime()
       var details=""
