@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+"""Real-photo YOLOE-26 prompt-free/text/visual pilot for BlueStar.
+
+Downloads a small, attribution-documented pilot set from Wikimedia Commons.
+This is a host CPU research benchmark, not an Android or product accuracy test.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gc
+import json
+import platform
+import resource
+import time
+from pathlib import Path
+from typing import Any
+
+import requests
+import torch
+from PIL import Image
+from ultralytics import YOLOE
+from ultralytics.models.yolo.yoloe.predict import YOLOEVPSegPredictor
+
+from probe import (
+    WEIGHTS,
+    class_agnostic_nms,
+    collect_result,
+    sha256_file,
+)
+
+PF_WEIGHTS = "yoloe-26n-seg-pf.pt"
+HEADERS = {"User-Agent": "BlueStar-YOLOE-Research/0.1 (research benchmark)"}
+
+# Publicly accessible real photographs. Attribution and license metadata are
+# retained in the JSON report and must accompany any redistribution.
+ASSETS: dict[str, dict[str, Any]] = {
+    "restroom_signs": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/5/5d/Restroom_signs.jpg",
+        "description": "Real restroom wayfinding signs: male and female pictograms on a wooden wall",
+        "expected": ["male restroom sign", "female restroom sign", "restroom"],
+        "author": "daveynin",
+        "source_page": "https://commons.wikimedia.org/wiki/File:Restroom_signs.jpg",
+        "license": "CC BY 2.0",
+        "license_url": "https://creativecommons.org/licenses/by/2.0/",
+    },
+    "all_gender_restroom": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/8/83/All_gender_restroom_sign.jpg",
+        "description": "Real all-gender restroom sign with wheelchair accessibility pictogram",
+        "expected": ["restroom sign", "accessible restroom sign", "wheelchair symbol"],
+        "author": "Kaldari",
+        "source_page": "https://commons.wikimedia.org/wiki/File:All_gender_restroom_sign.jpg",
+        "license": "CC0 1.0",
+        "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    },
+    "airport_elevator_toilet_signs": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/4/4f/Elevator_sign_at_Rajiv_Gandhi_International_Airport%2C_hyderabad.jpg",
+        "description": "Real airport wayfinding board showing elevator and toilets with pictograms and multilingual text",
+        "expected": ["elevator sign", "toilet sign", "wayfinding sign"],
+        "author": "Wasiul Bahar",
+        "source_page": "https://commons.wikimedia.org/wiki/File:Elevator_sign_at_Rajiv_Gandhi_International_Airport,_hyderabad.jpg",
+        "license": "CC BY-SA 4.0",
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    },
+    "slc_elevator_sign": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/7/7c/SLC_Elevator_Sign.jpg",
+        "description": "Real elevator sign at Sea Lion Caves",
+        "expected": ["elevator sign", "elevator"],
+        "author": "Little Mountain 5",
+        "source_page": "https://commons.wikimedia.org/wiki/File:SLC_Elevator_Sign.jpg",
+        "license": "CC BY-SA 3.0 or GFDL 1.2+",
+        "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+    },
+    "modern_exit_sign": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/9/94/Modern_exit_sign.jpg",
+        "description": "Real illuminated green emergency exit sign with running-person pictogram and arrow",
+        "expected": ["exit sign", "emergency exit sign"],
+        "author": "Sev6nWiki",
+        "source_page": "https://commons.wikimedia.org/wiki/File:Modern_exit_sign.jpg",
+        "license": "CC0 1.0",
+        "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    },
+    "vegan_rice_vegetable_dish": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/c/ce/Vegan_dish_with_rice_and_vegetables.jpg",
+        "description": "Real photograph of a prepared rice and vegetable dish",
+        "expected": ["food", "rice", "vegetables", "prepared dish"],
+        "author": "Lauren Stephan",
+        "source_page": "https://commons.wikimedia.org/wiki/File:Vegan_dish_with_rice_and_vegetables.jpg",
+        "license": "CC BY-SA 4.0",
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    },
+}
+
+TEXT_PROMPTS = [
+    "restroom sign",
+    "bathroom sign",
+    "toilet sign",
+    "men's restroom sign",
+    "women's restroom sign",
+    "accessible restroom sign",
+    "wheelchair symbol",
+    "emergency exit sign",
+    "exit sign",
+    "elevator sign",
+    "elevator",
+    "lift",
+    "food",
+    "rice",
+    "vegetables",
+]
+
+SINGLE_PROMPT_TARGETS = {
+    "restroom sign": ["restroom_signs", "all_gender_restroom", "airport_elevator_toilet_signs"],
+    "toilet sign": ["restroom_signs", "airport_elevator_toilet_signs"],
+    "accessible restroom sign": ["all_gender_restroom"],
+    "exit sign": ["modern_exit_sign"],
+    "emergency exit sign": ["modern_exit_sign"],
+    "elevator sign": ["airport_elevator_toilet_signs", "slc_elevator_sign"],
+    "elevator": ["airport_elevator_toilet_signs", "slc_elevator_sign"],
+    "food": ["vegan_rice_vegetable_dish"],
+    "rice": ["vegan_rice_vegetable_dish"],
+    "vegetables": ["vegan_rice_vegetable_dish"],
+}
+
+
+def download_assets(directory: Path) -> dict[str, dict[str, Any]]:
+    directory.mkdir(parents=True, exist_ok=True)
+    assets: dict[str, dict[str, Any]] = {}
+    for asset_id, meta in ASSETS.items():
+        path = directory / f"{asset_id}.jpg"
+        if not path.exists() or path.stat().st_size == 0:
+            response = requests.get(meta["url"], headers=HEADERS, timeout=90)
+            response.raise_for_status()
+            path.write_bytes(response.content)
+        with Image.open(path) as image:
+            image.verify()
+        with Image.open(path) as image:
+            width, height = image.size
+        assets[asset_id] = {
+            **meta,
+            "id": asset_id,
+            "filename": path.name,
+            "path": str(path),
+            "width": width,
+            "height": height,
+            "bytes": path.stat().st_size,
+            "sha256": sha256_file(path),
+        }
+        print(f"[DATA] {asset_id}: {width}x{height} {path.stat().st_size} bytes", flush=True)
+    return assets
+
+
+def infer_one(model: Any, asset: dict[str, Any], output: Path, mode: str, conf: float = 0.10) -> dict[str, Any]:
+    start = time.perf_counter()
+    result = model.predict(
+        asset["path"],
+        imgsz=640,
+        conf=conf,
+        device="cpu",
+        verbose=False,
+        max_det=100,
+    )[0]
+    elapsed = round((time.perf_counter() - start) * 1000, 2)
+    payload = collect_result(result, output)
+    payload["inference_ms"] = elapsed
+    payload["confidence_threshold"] = conf
+    payload["counts_at_thresholds"] = {
+        str(t): sum(d["confidence"] >= t for d in payload["detections"])
+        for t in (0.10, 0.25, 0.40, 0.60)
+    }
+    return payload
+
+
+def run_prompt_free(assets: dict[str, dict[str, Any]], output: Path) -> dict[str, Any]:
+    print(f"[PF] loading {PF_WEIGHTS}", flush=True)
+    start = time.perf_counter()
+    model = YOLOE(PF_WEIGHTS)
+    load_ms = round((time.perf_counter() - start) * 1000, 2)
+    results = {}
+    for asset_id, asset in assets.items():
+        payload = infer_one(
+            model, asset, output / f"pf_{asset_id}.jpg", "prompt_free", conf=0.10
+        )
+        results[asset_id] = payload
+        top = sorted(payload["detections"], key=lambda x: x["confidence"], reverse=True)[:8]
+        print(
+            f"[PF] {asset_id}: {payload['detection_count']} boxes; "
+            f"top={[(x['class_name'], x['confidence']) for x in top]}",
+            flush=True,
+        )
+    del model
+    gc.collect()
+    return {
+        "mode": "prompt_free",
+        "checkpoint": PF_WEIGHTS,
+        "model_load_ms": load_ms,
+        "images": results,
+    }
+
+
+def run_text_prompt(assets: dict[str, dict[str, Any]], output: Path) -> dict[str, Any]:
+    print(f"[TEXT] loading {WEIGHTS}", flush=True)
+    start = time.perf_counter()
+    model = YOLOE(WEIGHTS)
+    load_ms = round((time.perf_counter() - start) * 1000, 2)
+
+    start = time.perf_counter()
+    model.set_classes(TEXT_PROMPTS)
+    setup_ms = round((time.perf_counter() - start) * 1000, 2)
+
+    multi_results = {}
+    for asset_id, asset in assets.items():
+        payload = infer_one(
+            model, asset, output / f"text_multi_{asset_id}.jpg", "text_multi", conf=0.10
+        )
+        multi_results[asset_id] = payload
+        top = sorted(payload["detections"], key=lambda x: x["confidence"], reverse=True)[:8]
+        print(
+            f"[TEXT-MULTI] {asset_id}: {payload['detection_count']} boxes; "
+            f"top={[(x['class_name'], x['confidence']) for x in top]}",
+            flush=True,
+        )
+
+    single_results = {}
+    for prompt, asset_ids in SINGLE_PROMPT_TARGETS.items():
+        model.set_classes([prompt])
+        prompt_images = {}
+        for asset_id in asset_ids:
+            asset = assets[asset_id]
+            payload = infer_one(
+                model,
+                asset,
+                output / f"text_single_{prompt.replace(' ', '_')}_{asset_id}.jpg",
+                "text_single",
+                conf=0.10,
+            )
+            prompt_images[asset_id] = payload
+            print(
+                f"[TEXT-SINGLE] {prompt} -> {asset_id}: "
+                f"{payload['detection_count']} boxes "
+                f"{[(x['class_name'], x['confidence']) for x in payload['detections'][:5]]}",
+                flush=True,
+            )
+        single_results[prompt] = prompt_images
+
+    del model
+    gc.collect()
+    return {
+        "mode": "text_prompt",
+        "checkpoint": WEIGHTS,
+        "prompts": TEXT_PROMPTS,
+        "model_load_ms": load_ms,
+        "prompt_setup_ms": setup_ms,
+        "multi_prompt_images": multi_results,
+        "single_prompt_images": single_results,
+    }
+
+
+def run_visual_prompt(
+    model: Any,
+    reference: dict[str, Any],
+    targets: list[dict[str, Any]],
+    boxes: list[list[float]],
+    prompt_label: str,
+    output: Path,
+) -> dict[str, Any]:
+    prompts = {
+        "bboxes": __import__("numpy").asarray(boxes, dtype="float32"),
+        # Same class ID for every example: search for one concept, not competing classes.
+        "cls": __import__("numpy").zeros((len(boxes),), dtype="int64"),
+    }
+    results = {}
+    for target in targets:
+        start = time.perf_counter()
+        prediction = model.predict(
+            target["path"],
+            refer_image=reference["path"],
+            visual_prompts=prompts,
+            predictor=YOLOEVPSegPredictor,
+            imgsz=640,
+            conf=0.10,
+            device="cpu",
+            verbose=False,
+            max_det=100,
+        )[0]
+        elapsed = round((time.perf_counter() - start) * 1000, 2)
+        payload = collect_result(
+            prediction, output / f"visual_{prompt_label.replace(' ', '_')}_{target['id']}.jpg"
+        )
+        for detection in payload["detections"]:
+            detection["mapped_prompt_label"] = prompt_label
+        payload["filtered_detections"] = class_agnostic_nms(payload["detections"], 0.5)
+        payload["inference_ms"] = elapsed
+        results[target["id"]] = payload
+        print(
+            f"[VISUAL] {prompt_label} -> {target['id']}: "
+            f"{payload['detection_count']} boxes; "
+            f"{[(x['confidence'], x['xyxy']) for x in payload['detections'][:6]]}",
+            flush=True,
+        )
+    return {
+        "prompt_label": prompt_label,
+        "reference_image": reference["id"],
+        "reference_boxes_xyxy": boxes,
+        "targets": results,
+    }
+
+
+def run_visual_profiles(assets: dict[str, dict[str, Any]], output: Path) -> dict[str, Any]:
+    model = YOLOE(WEIGHTS)
+    # Boxes are approximate pixel coordinates on the downloaded, full-resolution
+    # reference photographs. They deliberately include the full sign pictogram.
+    restroom_profile = run_visual_prompt(
+        model,
+        assets["restroom_signs"],
+        [assets["all_gender_restroom"], assets["airport_elevator_toilet_signs"]],
+        [[125, 145, 345, 365], [690, 145, 915, 365]],
+        "restroom pictogram",
+        output,
+    )
+    elevator_profile = run_visual_prompt(
+        model,
+        assets["airport_elevator_toilet_signs"],
+        [assets["slc_elevator_sign"]],
+        [[285, 155, 735, 255]],
+        "elevator wayfinding sign",
+        output,
+    )
+    del model
+    gc.collect()
+    return {"restroom": restroom_profile, "elevator": elevator_profile}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, default=Path("yoloe-lab/out/real-world"))
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    torch.set_num_threads(2)
+    torch.set_num_interop_threads(1)
+
+    assets = download_assets(output / "source_images")
+    report: dict[str, Any] = {
+        "benchmark": "BlueStar YOLOE-26 real-photo pilot v0.1",
+        "environment": {
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "torch": torch.__version__,
+            "device": "CPU",
+            "torch_threads": 2,
+        },
+        "notes": [
+            "This is a small qualitative pilot set, not a statistically valid accuracy benchmark.",
+            "No ground-truth bounding-box annotations are supplied; do not interpret detections as mAP or accuracy.",
+            "The photographs are real public photographs with source and license attribution in assets.",
+            "Host CPU latency and memory are not vivo X200 Pro measurements.",
+            "Text/visual prompt modes use yoloe-26n-seg.pt; prompt-free mode uses yoloe-26n-seg-pf.pt.",
+            "The prompt-free and prompted checkpoints are distinct and not interchangeable.",
+        ],
+        "assets": assets,
+        "prompt_free": run_prompt_free(assets, output),
+        "text_prompt": run_text_prompt(assets, output),
+        "visual_prompt": run_visual_profiles(assets, output),
+        "peak_process_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 2),
+        "status": "completed",
+    }
+    (output / "real-world-report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print(f"[DONE] {output / 'real-world-report.json'}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
