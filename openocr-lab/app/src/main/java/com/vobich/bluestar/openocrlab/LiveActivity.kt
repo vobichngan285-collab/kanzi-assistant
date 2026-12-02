@@ -57,9 +57,10 @@ internal object LiveLog {
  @Volatile var hasFrame=false
  @Volatile var status="未启动"
  @Volatile var raw=""
+ @Volatile var target="蜜雪冰城"
  private val lock=Any()
  fun append(c:Context,s:String)=synchronized(lock){
-  val f=File(c.filesDir,"live-ocr.log")
+  val f=File(c.filesDir,"smart-finder.log")
   try{
    if(f.length()>260000){val tail=f.readText().takeLast(120000);f.writeText(tail.substringAfter('\n',""))}
    f.appendText(System.currentTimeMillis().toString()+" "+s+"\n")
@@ -76,6 +77,7 @@ class LiveActivity:Activity(){
  private lateinit var start:Button
  private lateinit var manual:Button
  private lateinit var auto:Button
+ private lateinit var targetInput:EditText
  private lateinit var preview:SurfaceView
  private lateinit var previewToggle:Button
  private var previewWanted=true
@@ -93,7 +95,7 @@ class LiveActivity:Activity(){
   }
  }
  private val refresh=object:Runnable{
-  override fun run(){state.text=LiveLog.status;text.text=LiveLog.raw;start.isEnabled=!LiveLog.running&&!asking;mode.isEnabled=!LiveLog.running;manual.isEnabled=LiveLog.running&&LiveLog.hasFrame;auto.isEnabled=LiveLog.running&&LiveLog.hasFrame;auto.text=if(LiveLog.automatic)"关闭自动识别" else "启动自动识别（实验）";main.postDelayed(this,250)}
+  override fun run(){state.text=LiveLog.status;text.text=LiveLog.raw;start.isEnabled=!LiveLog.running&&!asking;mode.isEnabled=!LiveLog.running;manual.isEnabled=LiveLog.running&&LiveLog.hasFrame;auto.isEnabled=LiveLog.running&&LiveLog.hasFrame;auto.text=if(LiveLog.automatic)"停止找店" else "开始找店";targetInput.isEnabled=!LiveLog.automatic;main.postDelayed(this,250)}
  }
  override fun onCreate(b:Bundle?){
   super.onCreate(b)
@@ -101,7 +103,7 @@ class LiveActivity:Activity(){
   val scroll=ScrollView(this);scroll.addView(root);setContentView(scroll)
   if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(s:String)=TextView(this).apply{text=s;textSize=18f;root.addView(this)}
-  label("蓝星 C110 实时离线OCR v0.1.2\n原生1440P · 手动截帧优先")
+  label("蓝星智能找店实验版 v0.0.1\nC110 实时画面 · 蓝星 OpenOCR 离线关键词搜索")
   preview=SurfaceView(this).apply{
    contentDescription="C110实时预览，仅显示，不参与OCR取图"
    val width=(resources.displayMetrics.widthPixels-48).coerceAtLeast(160)
@@ -120,11 +122,18 @@ class LiveActivity:Activity(){
    text=if(previewWanted)"关闭预览显示" else "开启预览显示"
   }}
   label("原始取帧固定 2560×1440（368.64万像素）")
+  targetInput=EditText(this).apply{setSingleLine(true);setText(LiveLog.target);hint="输入要寻找的招牌文字";textSize=18f;root.addView(this)}
+  label("第一阶段：蓝星 OpenOCR 全画面文字搜索（本版尚未集成 YOLO-World）")
 
   mode=Spinner(this).apply{adapter=ArrayAdapter(this@LiveActivity,android.R.layout.simple_spinner_dropdown_item,listOf("官方原框（全画面）","智能主阅读区（冻结原版）"));root.addView(this)}
   start=Button(this).apply{text="启动相机";root.addView(this);setOnClickListener{begin()}}
-  manual=Button(this).apply{text="手动截帧识别";isEnabled=false;root.addView(this);setOnClickListener{if(LiveLog.running)startService(Intent(this@LiveActivity,LiveService::class.java).setAction("rescan").putExtra("tap_at",clock()))}}
-  auto=Button(this).apply{text="启动自动识别（实验）";isEnabled=false;root.addView(this);setOnClickListener{if(LiveLog.running)startService(Intent(this@LiveActivity,LiveService::class.java).setAction(if(LiveLog.automatic)"auto_off" else "auto_on"))}}
+  manual=Button(this).apply{text="单帧OCR测试（朗读当前识别文字）";isEnabled=false;root.addView(this);setOnClickListener{if(LiveLog.running)startService(Intent(this@LiveActivity,LiveService::class.java).setAction("rescan").putExtra("tap_at",clock()))}}
+  auto=Button(this).apply{text="开始找店";isEnabled=false;root.addView(this);setOnClickListener{
+   if(!LiveLog.running||!LiveLog.hasFrame){LiveLog.status="请先启动相机并等待实时画面";return@setOnClickListener}
+   val target=targetInput.text.toString().trim()
+   if(target.isBlank()){LiveLog.status="请输入要寻找的招牌文字";return@setOnClickListener}
+   startService(Intent(this@LiveActivity,LiveService::class.java).setAction(if(LiveLog.automatic)"search_off" else "search_on").putExtra("target",target))
+  }}
   Button(this).apply{text="停止相机与朗读";root.addView(this);setOnClickListener{if(LiveLog.running)startService(Intent(this@LiveActivity,LiveService::class.java).setAction("stop"))}}
   Button(this).apply{text="复制诊断日志";root.addView(this);setOnClickListener{copy(LiveLog.read(this@LiveActivity))}}
   Button(this).apply{text="复制当前原文";root.addView(this);setOnClickListener{copy(LiveLog.raw)}}
@@ -134,7 +143,7 @@ class LiveActivity:Activity(){
   if(Build.VERSION.SDK_INT>=33)registerReceiver(permissionReceiver,IntentFilter(permissionAction),Context.RECEIVER_NOT_EXPORTED)
   else registerReceiver(permissionReceiver,IntentFilter(permissionAction))
   receiverRegistered=true
-  LiveLog.append(this,"APP v0.1.2 model="+Build.MODEL+" sdk="+Build.VERSION.SDK_INT)
+  LiveLog.append(this,"APP v0.0.1 model="+Build.MODEL+" sdk="+Build.VERSION.SDK_INT)
  }
  private fun copy(s:String){(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("蓝星",s));Toast.makeText(this,"已复制",Toast.LENGTH_SHORT).show()}
  override fun onResume(){super.onResume();preview.visibility=if(previewWanted)View.VISIBLE else View.GONE;main.removeCallbacks(refresh);main.post(refresh)}
@@ -178,6 +187,9 @@ class LiveService:Service(){
  private var latestSeq=0L
  private var lastConsumed=0L
  private var automatic=false
+ private var targetText="蜜雪冰城"
+ private var missCount=0
+ private var lastAutoAt=0L
  private var lastSpoken=""
  private var invalidatedId=0L
  private var invalidatedAt=0L
@@ -202,17 +214,35 @@ class LiveService:Service(){
  private fun status(s:String){LiveLog.status=s}
  private fun notification():Notification{
   val nm=(getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-  nm.createNotificationChannel(NotificationChannel("live_ocr","蓝星实时离线识别",NotificationManager.IMPORTANCE_LOW))
+  nm.createNotificationChannel(NotificationChannel("smart_finder","蓝星智能找店",NotificationManager.IMPORTANCE_LOW))
   val stop=PendingIntent.getService(this,3,Intent(this,LiveService::class.java).setAction("stop"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   val open=PendingIntent.getActivity(this,4,Intent(this,LiveActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-  return Notification.Builder(this,"live_ocr").setSmallIcon(android.R.drawable.ic_menu_camera).setContentTitle("蓝星实时离线OCR").setContentText("C110识别运行中 · 点击返回").setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null,"停止",stop).build()).build()
+  return Notification.Builder(this,"smart_finder").setSmallIcon(android.R.drawable.ic_menu_camera).setContentTitle("蓝星智能找店").setContentText("C110关键词搜索运行中 · 点击返回").setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null,"停止",stop).build()).build()
  }
  override fun onStartCommand(i:Intent?,flags:Int,startId:Int):Int{
   when(i?.action){
    "stop"->{halt("USER_STOP");return START_NOT_STICKY}
    "rescan"->{if(active)synchronized(gate){captureManual(i?.getLongExtra("tap_at",clock())?:clock())};return START_NOT_STICKY}
-   "auto_on"->{if(active)synchronized(gate){invalidateLocked();automatic=true;LiveLog.automatic=true;lastSpoken="";lastConsumed=0;gate.notifyAll();status("自动识别运行中");log("AUTO_ON no_motion_gate=1")};return START_NOT_STICKY}
-   "auto_off"->{if(active)synchronized(gate){automatic=false;LiveLog.automatic=false;invalidateLocked();status("手动模式 · 点击截帧");log("AUTO_OFF")};return START_NOT_STICKY}
+   "search_on"->{
+    val requested=i?.getStringExtra("target")?.trim().orEmpty()
+    if(requested.isBlank()){status("目标名称为空");return START_NOT_STICKY}
+    if(active)synchronized(gate){
+     invalidateLocked()
+     targetText=requested
+     LiveLog.target=requested
+     LiveLog.raw=""
+     automatic=true;LiveLog.automatic=true
+     lastSpoken=""
+     missCount=0
+     lastConsumed=0
+     lastAutoAt=0
+     status("正在寻找："+requested)
+     log("SEARCH_ON target_chars="+requested.length+" interval_ms=1200")
+     gate.notifyAll()
+    }
+    return START_NOT_STICKY
+   }
+   "search_off"->{if(active)synchronized(gate){automatic=false;LiveLog.automatic=false;invalidateLocked();lastSpoken="";missCount=0;status("已停止寻找："+targetText);log("SEARCH_OFF");gate.notifyAll()};return START_NOT_STICKY}
    "start"->{if(active||closing)return START_NOT_STICKY}
    else->{stopSelf();return START_NOT_STICKY}
   }
@@ -226,7 +256,8 @@ class LiveService:Service(){
    val pm=(getSystemService(POWER_SERVICE) as PowerManager)
    wake=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,packageName+":live").apply{setReferenceCounted(false);acquire()}
    previousInteractive=pm.isInteractive
-   log("START mode="+(if(official)"official" else "focus")+" db=1600 cpu=4 source=2560x1440 MJPEG optional_surface=1 no_network=1 manual_default=1")
+   targetText=LiveLog.target
+   log("START mode="+(if(official)"official" else "focus")+" db=1600 cpu=4 source=2560x1440 MJPEG optional_surface=1 no_network=1 keyword_search=1")
    status("初始化离线OCR与TTS")
    initTts()
    ocrWorker.execute{ocrLoop()}
@@ -316,7 +347,7 @@ class LiveService:Service(){
    if(automatic)gate.notifyAll()
   }
  }
- private fun autoReady()=automatic&&latestSeq>lastConsumed&&clock()-latestAt<=500
+ private fun autoReady()=automatic&&latestSeq>lastConsumed&&clock()-latestAt<=500&&(lastAutoAt==0L||clock()-lastAutoAt>=1200L)
  private fun alive(id:Long):Boolean=synchronized(gate){active&&generation==id}
  private fun ensure(id:Long){if(!alive(id))throw InterruptedException("stale frame")}
  private fun ocrLoop(){
@@ -331,7 +362,7 @@ class LiveService:Service(){
     val work=synchronized(gate){
      while(active&&pending==null&&!autoReady())gate.wait()
      if(!active)null else {
-      val f=pending?:Frame(++generation,latestAt,latest.copyOf(),clock(),false,latestSeq).also{accepted++;lastConsumed=it.seq;log("AUTO_CAPTURE id="+it.id+" seq="+it.seq+" source=2560x1440 bytes="+FrameSize.BYTES)};pending=null
+      val f=pending?:Frame(++generation,latestAt,latest.copyOf(),clock(),false,latestSeq).also{accepted++;lastConsumed=it.seq;lastAutoAt=clock();log("SEARCH_CAPTURE id="+it.id+" seq="+it.seq+" source=2560x1440 bytes="+FrameSize.BYTES)};pending=null
       val o=OrtSession.RunOptions();runningOptions=o;processing=f.id
       f to o
      }
@@ -408,24 +439,28 @@ class LiveService:Service(){
    synchronized(gate){
     if(!active||generation!=f.id)throw InterruptedException("stale completion")
     completed++;LiveLog.raw=lines.joinToString("\n")
-    if(!f.manual&&voiceReady){
-     // Experimental automatic path: exact normalized full-text duplicate
-     // check. Never infer that a changed price is merely OCR noise.
+    if(!f.manual&&voiceReady&&automatic){
      val current=LiveLog.raw
-     val key=current.replace(Regex("\\s+"),"")
-     if(key.isNotEmpty()&&key!=lastSpoken){
-      val queued=clock()
-      val chunks=SpeechChunks.split(current,TextToSpeech.getMaxSpeechInputLength())
-      var ok=true
-      for((idx,partText) in chunks.withIndex()){
-       val rc=tts?.speak(partText,if(idx==0)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,f.id.toString()+":"+f.at+":"+queued+":"+idx+":"+f.requested)
-       if(rc!=TextToSpeech.SUCCESS){ok=false;log("TTS_ENQUEUE_ERROR id="+f.id+" rc="+rc)}
-      }
-      if(ok&&chunks.isNotEmpty())lastSpoken=key
-      log("AUTO_SPEECH id="+f.id+" chars="+current.length+" trigger_ms="+(queued-f.requested))
-     }else log("AUTO_SKIP id="+f.id+" empty="+key.isEmpty())
+     val target=targetText
+     val targetKey=TargetSearchPolicy.normalize(target)
+     val hit=TargetSearchPolicy.matches(current,target)
+     if(hit){
+      missCount=0
+      if(lastSpoken!=targetKey){
+       val queued=clock()
+       val utteranceId=f.id.toString()+":"+f.at+":"+queued+":0:"+f.requested
+       val rc=tts?.speak("找到目标，"+target,TextToSpeech.QUEUE_FLUSH,null,utteranceId)
+       if(rc==TextToSpeech.SUCCESS){lastSpoken=targetKey;log("TARGET_MATCH id="+f.id+" target_chars="+target.length+" trigger_ms="+(queued-f.requested))}
+       else log("TARGET_TTS_ERROR id="+f.id+" rc="+rc)
+      }else log("TARGET_STABLE id="+f.id)
+     }else{
+      missCount++
+      if(missCount>=3)lastSpoken=""
+      log("TARGET_MISS id="+f.id+" miss_count="+missCount+" recognized_chars="+current.length)
+     }
     }
-    status((if(f.manual)"手动识别完成" else "自动识别中")+" · "+(clock()-f.requested)+" ms · "+lines.size+" 行")
+    val summary=if(!f.manual&&automatic){if(TargetSearchPolicy.matches(LiveLog.raw,targetText))"已找到："+targetText else "正在寻找："+targetText+"（当前画面未命中）"}else if(f.manual)"单帧OCR完成" else "搜索已停止"
+    status(summary+" · "+(clock()-f.requested)+" ms · "+lines.size+" 行")
     log("OCR_DONE id="+f.id+" source=2560x1440 wait_ms="+(start-f.at)+" convert_ms="+(decoded-start)+" detect_ms="+(detected-decoded)+" total_ms="+(clock()-start)+" frame_ms="+(clock()-f.at)+" trigger_ms="+(clock()-f.requested)+" manual="+f.manual+" boxes="+found.size+" crops="+count+" dropped="+dropped+" lines="+lines.size+" pss_kb="+Debug.getPss())
     log(d.lastDiagnostic)
    }

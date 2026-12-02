@@ -1,26 +1,55 @@
-# C110 原生1440P手动截帧实验 v0.1.2
+# 蓝星智能找店实验版 v0.0.1
 
-从已验证原始1440P采集及短文字OCR的 v0.1.0 (264e47874131743df914ce2272eda0dd01518fda) 派生。不继承v0.1.1失败门控。独立包 com.vobich.bluestar.uvcliveocr012，不覆盖旧版。
+## 本版目标
 
-默认启动相机仅预览与缓存，不自动OCR。16:9 SurfaceView 原生显示，可以关闭；Activity暂停时隐藏，服务继续运行。手动按钮复制最近一帧完整2560×1440 YUYV（7372800 bytes），拒绝超过500ms的陈旧缓存；没有屏幕截图、JPEG重编码或应用层缩图。再次点击取消旧推理、清除旧队列，识别当前快照并从首批文字开始朗读。原始Bitmap为3686400px；冻结DB内部长边1600，REC从原始图裁切。保持CPU4、两种阅读模式和模型资产不变。手动默认关闭自动识别，互不干扰。
+验证最基础的闭环：**输入“蜜雪冰城” → C110 实时取帧 → 蓝星自研离线 OpenOCR 全画面识别 → 关键词匹配 → 手机本地 TTS 播报。**
 
-自动识别为独立对照：不等稳定、不做亮度门控、单worker识别完成即取最新帧，完整原文仅按去空白后精确相等去重；有差异则立即抢读。不是最终实时抢占设计：自动画面改变不取消正在运行的OCR，小字变化需下一次识别确认，OCR错字抖动仍可能重复播报，持续运行会增加功耗。手动点击/关闭自动/停止可取消旧推理。用户此次优先要求建立手动原始帧基准，先不继续叠加场景门控。
+这是后续 YOLO-World 方案的 OCR-only 对照基线，不是最终智能找店版本。
 
-日志 PREVIEW_ATTACHED/DETACHED、FIRST_FRAME、MANUAL_CAPTURE (真实帧序号、尺寸、字节、帧年龄及点击至复制完成)、OCR_INPUT (实际Bitmap尺寸)、FIRST_TEXT、TTS_FIRST (点击至回调非扬声器出声)、OCR_DONE、CANCEL_DONE、HEARTBEAT。帧率及预览、锁屏稳定性待真机，缓存每帧复制约221MB/s理论数据量并非实测功耗。先停止其他USB实验再启动相机，手动静止招牌/价目表，核对预览文字与识别结果，然后切换画面重复测试。自动实验另测，不把结果混为手动基准。
+## 本版实际包含
 
----
+- 设备：vivo X200 Pro（V2405A / 天玑9400 / Android 16）+ SJCAM C110 USB UVC。
+- 摄像头：C110 原生 2560×1440 MJPEG 帧流，设备 ID 0603:8612。
+- OCR：复用蓝星 OpenOCR v0.4.8 的冻结模型资产与识别代码（RepViT-DB 检测 + RepSVTR 识别、ONNX Runtime、OpenCV）；不引入百度 PP-OCR。
+- 搜索：对完整画面执行 OCR，再对识别文本做空白/常见标点归一化和目标关键词包含匹配。
+- 播报：只在命中目标时，通过手机已安装的本地中文 TTS 播报“找到目标，蜜雪冰城”（按用户输入目标变化）。
+- 搜索节流：自动搜索最多每 1.2 秒启动一轮新帧 OCR；实际频率还取决于单轮推理耗时。
+- 独立应用包名：`com.vobich.bluestar.smartfinder001`，可以与蓝星正式版及旧 C110 OCR 实验包并存。
+- 网络：移除 INTERNET 权限，模型和识别均在本地运行。
+- 推理后端：本版使用 ONNX Runtime CPU4；没有启用天玑 NPU，也没有集成 Qualcomm QNN。
 
-## 原冻结OCR说明
+## 明确不包含
 
-# 蓝星 OpenOCR v0.4.8 分辨率入口修复
-v0.4.7 device failure: DbLocator retained old 960/1280/1600 require list, rejecting new settings before inference. Single shared DbResolution list for UI and locator; default1600; all seven settings validated in JVM test. No OCR model/algorithm changes. Higher resolutions still unverified on device.
+- 不含 YOLO-World，不做开放词汇目标检测。
+- 不做 ROI 裁剪、目标跟踪、连续帧投票。
+- 不播报左右方向或实际距离。
+- 不接入蓝星正式版，不改动正式版、OpenOCR v0.4.8 冻结基线或原有 C110 v0.1.2。
 
-# 蓝星 OpenOCR v0.4.7 分辨率上限实验
-Fork frozen device-verified v0.4.6 47f324470a40be1f19f63df1bc712fe231c37301. Only add detection long-side 1920, 2048, 2560, 3200 to 960/1280/1600; default remains 1600. Both modes, model weights, preprocessing, geometry, recognition, thresholds, batch size, cache, input 16 MP limit, threads, TTS and logging unchanged. Higher resolutions are unverified; test progressively, stop at diminishing useful text gains, unacceptable latency/memory or instability. PSS is a point-in-time reading, not peak memory. Never count extra detection boxes as accuracy. No new model or arena features.
+## 安装与测试
 
-## Frozen v0.4.6 implementation reference
-# 蓝星 OpenOCR v0.4.6 官方还原实验
-Fork frozen v0.4.5 42f4acf348bd78c2d15d3d39fa333a7c3530057e. No change to previous releases or formal app.
-Two manual modes only: official-oriented raw (default) and verified region (legacy v0.4.3 geometry/reader preserved). DB defaults .30/.60/min3/expanded5/unclip1.5/cap1000 fixed; 960 official baseline, 1280,1600 (default) remain. No auto routing, YOLO, custom vertical segmentation, raw dedup or parameter experiments active. No semantic correction.
-Official port uses OpenCV INTER_LINEAR detection resize with Python rounding, round Clipper Java polygon offset (pinned 5ef8c0a467023c495e44e582e9cbd8ca7308a590 Boost license), refit and integer coordinate mapping; official sort, original resolution cubic perspective replicate border, rotate >=1.5, dynamic 48-high BGR normalization, official CTC greedy, batch six where ONNX batch dynamic (fixed batch 1 uses single), official recognition drop score .5 for display/TTS, all candidates in copied diagnostics. Verified region mode retains original Bitmap/continuous rectangle/Reader and FocusPlanner/RowPlanner/ColumnPlanner semantics; cache keyed by mode, original bitmap, generation, resolution and session. Existing CPU4/2/6 and offline TTS remain. No YOLO asset in release.
-Reference: Topdu/OpenOCR 1ccfc6ee6161f7133b192e16af3a9265273997ba, configs/det/dbnet/repvit_db.yml, opendet/preprocess/db_resize_for_test.py, opendet/postprocess/db_postprocess.py, tools/infer/utility.py, tools/infer_e2e.py, tools/infer_rec.py, configs/rec/svtrv2/repsvtr_ch.yml, openrec/preprocess/resize.py, openrec/postprocess/ctc_postprocess.py. Android port, not claimed byte-identical to official Python (Java Clipper, Android image decode, float precision, runtime); weights and dictionary reused and verified against prior release, not freshly compared to upstream assets. JVM geometry tests; device parity and batch support/accuracy not yet verified. Compare official mode 1600 to v0.4.5 baseline on same images; legacy region regression with menu. Only evaluate actual recognized text, not confidence alone.
+1. 在 X200 Pro 上安装本 APK。
+2. 用 OTG/USB 主机方式连接 SJCAM C110，确认系统能看到 USB 摄像头。
+3. 打开应用，允许相机权限和 C110 USB 授权。
+4. 点击“启动相机”，等状态显示收到实时画面。
+5. 搜索框默认是“蜜雪冰城”；也可以换成其他招牌文字。
+6. 点击“开始找店”，把 C110 对准招牌并缓慢移动。识别出的全画面文字会显示在页面中；命中时本地 TTS 播报一次。
+7. 同一目标持续在画面内不会每帧重复播报；连续三轮未命中后，再次识别到目标可重新播报。
+8. 测试结束点击“停止相机与朗读”。
+
+## 第一轮建议记录
+
+- 招牌是否进入画面、画面是否清晰、是否正对/斜拍。
+- OCR 文本中是否实际出现目标店名。
+- 从对准招牌到播报的体感延迟。
+- 近距离/远距离、白天/夜间、静止/移动时的差异。
+- 是否出现误命中、漏命中、重复播报、发热或掉帧。
+
+请在安全停留的位置测试，不要边走车/骑车边操作。可通过“复制诊断日志”和“复制当前原文”提供脱敏后的测试结果；不要把私人照片或原始现场内容上传到仓库。
+
+## 后续迭代
+
+- v0.0.2：在本版 OCR-only 基线旁增加 YOLO-World 候选区域实验，先验证模型与文本 prompt 接口，再决定 Android 部署路线。
+- v0.0.3：候选区域送入同一套蓝星 OpenOCR 做二次校验，并加入跨帧稳定判断。
+- v0.0.4：再评估方位、目标跟踪、播报冷却与性能调度。
+
+本版的验收重点是确认 C110 帧流、蓝星 OpenOCR、关键词匹配和本地 TTS 在 X200 Pro 上能否组成稳定闭环；CI 构建成功不等于真机通过。
