@@ -4,52 +4,44 @@ import android.Manifest
 import android.app.*
 import android.content.*
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
-import android.hardware.usb.UsbDevice
-import android.hardware.usb.UsbManager
+import android.graphics.Matrix
+import android.graphics.RectF
 import android.os.*
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.widget.*
+import android.util.Size
 import android.view.Surface
-import android.view.SurfaceHolder
-import android.view.SurfaceView
-import android.view.View
 import android.view.WindowInsets
+import android.widget.*
+import androidx.activity.ComponentActivity
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
 import ai.onnxruntime.OrtSession
-import com.jiangdg.usb.USBMonitor
-import com.jiangdg.uvc.IFrameCallback
-import com.jiangdg.uvc.UVCCamera
 import org.opencv.android.Utils
+import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.imgproc.Imgproc
 import java.io.File
-import java.nio.ByteBuffer
-import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.*
 
 private fun clock()=SystemClock.elapsedRealtime()
-private fun isC110(d:UsbDevice)=d.vendorId==0x0603&&d.productId==0x8612
 
-// Native display is optional, independent of the full-resolution callback.
-internal object FrameSize { const val W=2560; const val H=1440; const val BYTES=W*H*2 }
+internal object FrameSize {
+ @Volatile var W=1920
+ @Volatile var H=1080
+ val BYTES:Int get()=W*H*2
+ @Synchronized fun configure(w:Int,h:Int){require(w>0&&h>0&&w%2==0&&h%2==0);W=w;H=h}
+}
 internal object PreviewLink {
- private var surface:Surface?=null
- private var camera:UVCCamera?=null
- @Synchronized fun setSurface(value:Surface?){
-  if(surface===value)return
-  surface=value
-  camera?.setPreviewDisplay(value?.takeIf{it.isValid})
- }
- @Synchronized fun bind(value:UVCCamera){
-  camera=value
-  value.setPreviewDisplay(surface?.takeIf{it.isValid})
- }
- @Synchronized fun unbind(value:UVCCamera){
-  if(camera===value){camera=null;value.setPreviewDisplay(null as Surface?)}
- }
+ @Volatile var rotation=90
 }
 internal object LiveLog {
  @Volatile var running=false
@@ -69,7 +61,7 @@ internal object LiveLog {
  fun read(c:Context)=synchronized(lock){runCatching{File(c.filesDir,"smart-finder.log").readText()}.getOrDefault("")}
  fun clear(c:Context)=synchronized(lock){if(!running)File(c.filesDir,"smart-finder.log").delete()}
 }
-class LiveActivity:Activity(){
+class LiveActivity:ComponentActivity(){
  private val main=Handler(Looper.getMainLooper())
  private lateinit var state:TextView
  private lateinit var text:TextView
@@ -78,24 +70,24 @@ class LiveActivity:Activity(){
  private lateinit var manual:Button
  private lateinit var auto:Button
  private lateinit var targetInput:EditText
- private lateinit var preview:SurfaceView
- private lateinit var previewToggle:Button
- private var previewWanted=true
- private var receiverRegistered=false
- private var asking=false
- private val permissionAction get()=packageName+".USB_PERMISSION_LIVE"
- private val permissionReceiver=object:BroadcastReceiver(){
-  override fun onReceive(c:Context,i:Intent){
-   if(i.action!=permissionAction)return
-   asking=false
-   val devices=(getSystemService(USB_SERVICE) as UsbManager).deviceList.values.filter(::isC110)
-   if(i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED,false)&&devices.size==1&&
-     (getSystemService(USB_SERVICE) as UsbManager).hasPermission(devices.single()))launchService()
-   else LiveLog.status="USB授权未通过"
-  }
- }
+ private lateinit var preview:PreviewView
+ private var cameraProvider:ProcessCameraProvider?=null
+ private var imageAnalysis:ImageAnalysis?=null
+ private val analyzerExecutor=Executors.newSingleThreadExecutor()
+ @Volatile private var lastFrameAt=0L
+ private var cameraStarting=false
  private val refresh=object:Runnable{
-  override fun run(){state.text=LiveLog.status;text.text=LiveLog.raw;start.isEnabled=!LiveLog.running&&!asking;mode.isEnabled=!LiveLog.running;manual.isEnabled=LiveLog.running&&LiveLog.hasFrame;auto.isEnabled=LiveLog.running&&LiveLog.hasFrame;auto.text=if(LiveLog.automatic)"停止找店" else "开始找店";targetInput.isEnabled=!LiveLog.automatic;main.postDelayed(this,250)}
+  override fun run(){
+   state.text=LiveLog.status
+   text.text=LiveLog.raw
+   start.isEnabled=!LiveLog.running&&!cameraStarting
+   mode.isEnabled=!LiveLog.running&&!cameraStarting
+   manual.isEnabled=LiveLog.running&&LiveLog.hasFrame
+   auto.isEnabled=LiveLog.running&&LiveLog.hasFrame
+   auto.text=if(LiveLog.automatic)"停止找店" else "开始找店"
+   targetInput.isEnabled=!LiveLog.automatic
+   main.postDelayed(this,250)
+  }
  }
  override fun onCreate(b:Bundle?){
   super.onCreate(b)
@@ -103,68 +95,121 @@ class LiveActivity:Activity(){
   val scroll=ScrollView(this);scroll.addView(root);setContentView(scroll)
   if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener{v,i->val bars=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(24+bars.left,16+bars.top,24+bars.right,16+bars.bottom);i}
   fun label(s:String)=TextView(this).apply{text=s;textSize=18f;root.addView(this)}
-  label("蓝星智能找店实验版 v0.0.2\nC110 实时画面 · 蓝星 OpenOCR 离线关键词搜索")
-  preview=SurfaceView(this).apply{
-   contentDescription="C110实时预览，仅显示，不参与OCR取图"
+  label("蓝星智能找店手机实验版 v0.0.3\n手机后置摄像头 · 蓝星 OpenOCR 离线关键词搜索")
+  preview=PreviewView(this).apply{
+   contentDescription="手机后置摄像头实时预览"
+   implementationMode=PreviewView.ImplementationMode.COMPATIBLE
+   scaleType=PreviewView.ScaleType.FILL_CENTER
    val width=(resources.displayMetrics.widthPixels-48).coerceAtLeast(160)
-   layoutParams=LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,width*9/16)
-   holder.setFixedSize(FrameSize.W,FrameSize.H)
-   holder.addCallback(object:SurfaceHolder.Callback{
-    override fun surfaceCreated(h:SurfaceHolder){PreviewLink.setSurface(h.surface);LiveLog.append(this@LiveActivity,"PREVIEW_ATTACHED")}
-    override fun surfaceChanged(h:SurfaceHolder,format:Int,w:Int,ht:Int){}
-    override fun surfaceDestroyed(h:SurfaceHolder){PreviewLink.setSurface(null);LiveLog.append(this@LiveActivity,"PREVIEW_DETACHED")}
-   })
+   val portrait=resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT
+   layoutParams=LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,if(portrait)width*16/9 else width*9/16)
    root.addView(this)
   }
-  previewToggle=Button(this).apply{text="关闭预览显示";root.addView(this);setOnClickListener{
-   previewWanted=!previewWanted
-   preview.visibility=if(previewWanted)View.VISIBLE else View.GONE
-   text=if(previewWanted)"关闭预览显示" else "开启预览显示"
-  }}
-  label("原始取帧固定 2560×1440（368.64万像素）")
+  label("目标默认：蜜雪冰城 · 画面分析目标 1920×1080 · 自动方向校正")
   targetInput=EditText(this).apply{setSingleLine(true);setText(LiveLog.target);hint="输入要寻找的招牌文字";textSize=18f;root.addView(this)}
   label("第一阶段：蓝星 OpenOCR 全画面文字搜索（本版尚未集成 YOLO-World）")
-
   mode=Spinner(this).apply{adapter=ArrayAdapter(this@LiveActivity,android.R.layout.simple_spinner_dropdown_item,listOf("官方原框（全画面）","智能主阅读区（冻结原版）"));root.addView(this)}
-  start=Button(this).apply{text="启动相机";root.addView(this);setOnClickListener{begin()}}
+  start=Button(this).apply{text="启动手机摄像头";root.addView(this);setOnClickListener{begin()}}
   manual=Button(this).apply{text="单帧OCR测试（朗读当前识别文字）";isEnabled=false;root.addView(this);setOnClickListener{if(LiveLog.running)startService(Intent(this@LiveActivity,LiveService::class.java).setAction("rescan").putExtra("tap_at",clock()))}}
   auto=Button(this).apply{text="开始找店";isEnabled=false;root.addView(this);setOnClickListener{
-   if(!LiveLog.running||!LiveLog.hasFrame){LiveLog.status="请先启动相机并等待实时画面";return@setOnClickListener}
+   if(!LiveLog.running||!LiveLog.hasFrame){LiveLog.status="请先启动手机摄像头并等待实时画面";return@setOnClickListener}
    val target=targetInput.text.toString().trim()
    if(target.isBlank()){LiveLog.status="请输入要寻找的招牌文字";return@setOnClickListener}
    startService(Intent(this@LiveActivity,LiveService::class.java).setAction(if(LiveLog.automatic)"search_off" else "search_on").putExtra("target",target))
   }}
-  Button(this).apply{text="停止相机与朗读";root.addView(this);setOnClickListener{if(LiveLog.running)startService(Intent(this@LiveActivity,LiveService::class.java).setAction("stop"))}}
+  Button(this).apply{text="停止摄像头与朗读";root.addView(this);setOnClickListener{stopPhoneCamera();if(LiveLog.running||cameraStarting)startService(Intent(this@LiveActivity,LiveService::class.java).setAction("stop"))}}
   Button(this).apply{text="复制诊断日志";root.addView(this);setOnClickListener{copy(LiveLog.read(this@LiveActivity))}}
   Button(this).apply{text="复制当前原文";root.addView(this);setOnClickListener{copy(LiveLog.raw)}}
   Button(this).apply{text="清空诊断（停止后）";root.addView(this);setOnClickListener{LiveLog.clear(this@LiveActivity)}}
   state=label(LiveLog.status)
   text=label(LiveLog.raw);text.setTextIsSelectable(true)
-  if(Build.VERSION.SDK_INT>=33)registerReceiver(permissionReceiver,IntentFilter(permissionAction),Context.RECEIVER_NOT_EXPORTED)
-  else registerReceiver(permissionReceiver,IntentFilter(permissionAction))
-  receiverRegistered=true
-  LiveLog.append(this,"APP v0.0.2 model="+Build.MODEL+" sdk="+Build.VERSION.SDK_INT)
+  LiveLog.append(this,"APP PHONE v0.0.3 model="+Build.MODEL+" sdk="+Build.VERSION.SDK_INT)
  }
- private fun copy(s:String){(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("蓝星",s));Toast.makeText(this,"已复制",Toast.LENGTH_SHORT).show()}
- override fun onResume(){super.onResume();preview.visibility=if(previewWanted)View.VISIBLE else View.GONE;main.removeCallbacks(refresh);main.post(refresh)}
- override fun onPause(){preview.visibility=View.GONE;main.removeCallbacks(refresh);super.onPause()}
- override fun onDestroy(){main.removeCallbacks(refresh);if(receiverRegistered)unregisterReceiver(permissionReceiver);super.onDestroy()}
+ private fun copy(s:String){
+  (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("蓝星",s))
+  Toast.makeText(this,"已复制",Toast.LENGTH_SHORT).show()
+ }
+ override fun onResume(){super.onResume();main.removeCallbacks(refresh);main.post(refresh)}
+ override fun onPause(){main.removeCallbacks(refresh);super.onPause()}
+ override fun onDestroy(){
+  stopPhoneCamera()
+  analyzerExecutor.shutdown()
+  if(LiveLog.running)runCatching{startService(Intent(this,LiveService::class.java).setAction("stop"))}
+  main.removeCallbacks(refresh)
+  super.onDestroy()
+ }
  private fun begin(){
-  if(LiveLog.running||asking)return
-  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(Manifest.permission.CAMERA),10);return}
-  val usb=getSystemService(USB_SERVICE) as UsbManager
-  val ds=usb.deviceList.values.filter(::isC110)
-  if(ds.size!=1){LiveLog.status="请只连接一台C110（0603:8612）";return}
-  if(usb.hasPermission(ds.single())){launchService();return}
-  asking=true
-  val pi=PendingIntent.getBroadcast(this,91,Intent(permissionAction).setPackage(packageName),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-  try{usb.requestPermission(ds.single(),pi)}catch(e:Exception){asking=false;LiveLog.status=e.toString()}
+  if(LiveLog.running||cameraStarting)return
+  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+   requestPermissions(arrayOf(Manifest.permission.CAMERA),10);return
+  }
+  cameraStarting=true
+  val service=Intent(this,LiveService::class.java).setAction("start").putExtra("official",mode.selectedItemPosition==0)
+  try{startForegroundService(service)}catch(e:Exception){
+   cameraStarting=false;LiveLog.status="识别服务启动失败："+e;LiveLog.append(this,"SERVICE_START_ERROR "+e);return
+  }
+  try{
+   val future=ProcessCameraProvider.getInstance(this)
+   future.addListener({
+    try{
+     val provider=future.get()
+     cameraProvider=provider
+     val rotation=preview.display?.rotation?:Surface.ROTATION_0
+     val previewUseCase=Preview.Builder().setTargetRotation(rotation).build().also{it.setSurfaceProvider(preview.surfaceProvider)}
+     val analysis=ImageAnalysis.Builder()
+      .setTargetResolution(Size(1920,1080))
+      .setTargetRotation(rotation)
+      .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+      .build()
+     analysis.setAnalyzer(analyzerExecutor){proxy->
+      try{
+       val now=SystemClock.elapsedRealtime()
+       if(now-lastFrameAt>=120L){
+        val p=proxy.planes
+        val bytes=ByteArray(proxy.width*proxy.height*2)
+        PhoneYuv420Converter.toYuy2(proxy.width,proxy.height,
+         p[0].buffer,p[0].rowStride,p[0].pixelStride,
+         p[1].buffer,p[1].rowStride,p[1].pixelStride,
+         p[2].buffer,p[2].rowStride,p[2].pixelStride,bytes)
+        LiveService.submitPhoneFrame(bytes,proxy.width,proxy.height,proxy.imageInfo.rotationDegrees)
+        lastFrameAt=now
+       }
+      }catch(t:Throwable){LiveLog.append(this@LiveActivity,"CAMERA_FRAME_ERROR "+t)}
+      finally{proxy.close()}
+     }
+     provider.unbindAll()
+     provider.bindToLifecycle(this,CameraSelector.DEFAULT_BACK_CAMERA,previewUseCase,analysis)
+     imageAnalysis=analysis
+     cameraStarting=false
+     LiveLog.status="手机后置摄像头启动中，等待第一帧"
+     LiveLog.append(this,"CAMERAX_BOUND target=1920x1080 back_camera=1 strategy=KEEP_ONLY_LATEST throttle_ms=120")
+    }catch(e:Throwable){
+     cameraStarting=false
+     LiveLog.status="手机摄像头启动失败："+e.message
+     LiveLog.append(this,"CAMERAX_START_ERROR "+e)
+     runCatching{startService(Intent(this,LiveService::class.java).setAction("stop"))}
+    }
+   },ContextCompat.getMainExecutor(this))
+  }catch(e:Throwable){
+   cameraStarting=false
+   LiveLog.status="手机摄像头初始化失败："+e.message
+   LiveLog.append(this,"CAMERAX_PROVIDER_ERROR "+e)
+   runCatching{startService(Intent(this,LiveService::class.java).setAction("stop"))}
+  }
  }
- private fun launchService(){
-  val i=Intent(this,LiveService::class.java).setAction("start").putExtra("official",mode.selectedItemPosition==0)
-  try{startForegroundService(i)}catch(e:Exception){LiveLog.status=e.toString();LiveLog.append(this,"START_ERROR "+e)}
+ private fun stopPhoneCamera(){
+  runCatching{imageAnalysis?.clearAnalyzer()}
+  runCatching{cameraProvider?.unbindAll()}
+  imageAnalysis=null
+  cameraProvider=null
+  cameraStarting=false
+  lastFrameAt=0L
  }
- override fun onRequestPermissionsResult(r:Int,p:Array<out String>,g:IntArray){super.onRequestPermissionsResult(r,p,g);if(r==10&&g.firstOrNull()==PackageManager.PERMISSION_GRANTED)begin()}
+ override fun onRequestPermissionsResult(r:Int,p:Array<out String>,g:IntArray){
+  super.onRequestPermissionsResult(r,p,g)
+  if(r==10&&g.firstOrNull()==PackageManager.PERMISSION_GRANTED)begin()
+  else if(r==10)LiveLog.status="相机权限未授予"
+ }
 }
 
 class LiveService:Service(){
@@ -175,14 +220,11 @@ class LiveService:Service(){
  @Volatile private var active=false
  private var closing=false
  private var official=true
- private var monitor:USBMonitor?=null
- private var selected:UsbDevice?=null
- private var camera:UVCCamera?=null
- private var openRequested=false
  private var wake:PowerManager.WakeLock?=null
  private var tts:TextToSpeech?=null
  @Volatile private var voiceReady=false
- private val latest=ByteArray(FrameSize.BYTES)
+ private var latest=ByteArray(0)
+ private var frameRotation=90
  private var latestAt=0L
  private var latestSeq=0L
  private var lastConsumed=0L
@@ -208,7 +250,12 @@ class LiveService:Service(){
  private var launchedAt=0L
  private var maxGap=0L
  private var previousInteractive=true
- private data class Frame(val id:Long,val at:Long,val bytes:ByteArray,val requested:Long,val manual:Boolean,val seq:Long)
+ private data class Frame(val id:Long,val at:Long,val bytes:ByteArray,val requested:Long,val manual:Boolean,val seq:Long,val rotation:Int)
+ companion object {
+  @Volatile private var current:LiveService?=null
+  fun submitPhoneFrame(bytes:ByteArray,w:Int,h:Int,rotation:Int){current?.receivePhoneFrame(bytes,w,h,rotation)}
+ }
+ override fun onCreate(){super.onCreate();current=this}
  override fun onBind(i:Intent?)=null
  private fun log(s:String)=LiveLog.append(this,s)
  private fun status(s:String){LiveLog.status=s}
@@ -217,7 +264,7 @@ class LiveService:Service(){
   nm.createNotificationChannel(NotificationChannel("smart_finder","蓝星智能找店",NotificationManager.IMPORTANCE_LOW))
   val stop=PendingIntent.getService(this,3,Intent(this,LiveService::class.java).setAction("stop"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   val open=PendingIntent.getActivity(this,4,Intent(this,LiveActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-  return Notification.Builder(this,"smart_finder").setSmallIcon(android.R.drawable.ic_menu_camera).setContentTitle("蓝星智能找店").setContentText("C110关键词搜索运行中 · 点击返回").setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null,"停止",stop).build()).build()
+  return Notification.Builder(this,"smart_finder").setSmallIcon(android.R.drawable.ic_menu_camera).setContentTitle("蓝星智能找店").setContentText("手机后置摄像头关键词搜索运行中 · 点击返回").setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null,"停止",stop).build()).build()
  }
  override fun onStartCommand(i:Intent?,flags:Int,startId:Int):Int{
   when(i?.action){
@@ -246,22 +293,19 @@ class LiveService:Service(){
    "start"->{if(active||closing)return START_NOT_STICKY}
    else->{stopSelf();return START_NOT_STICKY}
   }
-  val usb=getSystemService(USB_SERVICE) as UsbManager
-  val ds=usb.deviceList.values.filter(::isC110)
-  if(ds.size!=1||!usb.hasPermission(ds.single())){status("USB未授权");stopSelf();return START_NOT_STICKY}
+  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){status("缺少手机相机权限");stopSelf();return START_NOT_STICKY}
   try{
-   startForeground(41,notification())
-   selected=ds.single();official=i!!.getBooleanExtra("official",true)
+   if(Build.VERSION.SDK_INT>=29)startForeground(41,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) else startForeground(41,notification())
+   official=i!!.getBooleanExtra("official",true)
    active=true;LiveLog.running=true;LiveLog.raw="";LiveLog.automatic=false;LiveLog.hasFrame=false;launchedAt=clock()
    val pm=(getSystemService(POWER_SERVICE) as PowerManager)
    wake=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,packageName+":live").apply{setReferenceCounted(false);acquire()}
    previousInteractive=pm.isInteractive
    targetText=LiveLog.target
-   log("START mode="+(if(official)"official" else "focus")+" db=1600 cpu=4 source=2560x1440 MJPEG optional_surface=1 no_network=1 keyword_search=1")
-   status("初始化离线OCR与TTS")
+   log("START mode="+(if(official)"official" else "focus")+" db=1600 cpu=4 source=PHONE_BACK_CAMERA yuv420_888_to_yuy2 no_network=1 keyword_search=1")
+   status("初始化蓝星离线OCR与TTS，等待手机后置摄像头")
    initTts()
    ocrWorker.execute{ocrLoop()}
-   connect()
    main.postDelayed(tick,1000)
   }catch(e:Throwable){log("START_ERROR "+e);halt("START_ERROR")}
   return START_NOT_STICKY
@@ -282,34 +326,6 @@ class LiveService:Service(){
    voiceReady=true;log("TTS_READY local_voice="+v.name)
   }}
  }
- private fun connect(){
-  val m=USBMonitor.getInstance(applicationContext);monitor=m
-  m.setOnDeviceConnectListener(object:USBMonitor.OnDeviceConnectListener{
-   override fun onAttach(d:UsbDevice){}
-   override fun onDetach(d:UsbDevice){if(d==selected)main.post{halt("USB_DETACH")}}
-   override fun onDisconnect(d:UsbDevice,b:USBMonitor.UsbControlBlock){if(d==selected)main.post{if(active)halt("USB_DISCONNECT")}}
-   override fun onCancel(d:UsbDevice){if(d==selected)main.post{halt("USB_PERMISSION_DENIED")}}
-   override fun onConnect(d:UsbDevice,b:USBMonitor.UsbControlBlock,fresh:Boolean){
-    main.post{
-     if(!active||d!=selected||openRequested)return@post
-     openRequested=true
-     cameraWorker.execute{
-      if(!active)return@execute
-      try{
-       val c=UVCCamera();camera=c;c.open(b)
-       c.setPreviewSize(FrameSize.W,FrameSize.H,30,31,UVCCamera.FRAME_FORMAT_MJPEG,1.0f)
-       c.setFrameCallback(object:IFrameCallback{
-        override fun onFrame(f:ByteBuffer){}
-        override fun onFrame(f:ByteBuffer,w:Int,h:Int){receive(f,w,h)}
-       },UVCCamera.PIXEL_FORMAT_YUV)
-       PreviewLink.bind(c);c.startPreview();log("STREAM_START optional_window=1")
-      }catch(e:Throwable){log("STREAM_ERROR "+e);main.post{halt("STREAM_ERROR")}}
-     }
-    }
-   }
-  })
-  m.register();m.requestPermission(selected!!)
- }
  private fun cancelLocked(){
   val o=runningOptions
   if(o!=null){try{o.setTerminate(true)}catch(e:Exception){log("TERMINATE_ERROR "+e)}}
@@ -329,21 +345,26 @@ class LiveService:Service(){
   automatic=false;LiveLog.automatic=false
   invalidateLocked();LiveLog.raw=""
   val id=++generation;accepted++
-  pending=Frame(id,latestAt,latest.copyOf(),tap,true,latestSeq)
-  log("MANUAL_CAPTURE id="+id+" seq="+latestSeq+" source=2560x1440 pixels=3686400 bytes="+FrameSize.BYTES+" frame_age_ms="+(now-latestAt)+" tap_to_capture_ms="+(clock()-tap)+" no_preview_capture=1 no_jpeg=1")
-  status("手动识别中 · 原始1440P")
+  pending=Frame(id,latestAt,latest.copyOf(),tap,true,latestSeq,frameRotation)
+  log("MANUAL_CAPTURE id="+id+" seq="+latestSeq+" source=PHONE_BACK "+FrameSize.W+"x"+FrameSize.H+" rotation="+frameRotation+" bytes="+FrameSize.BYTES+" frame_age_ms="+(now-latestAt)+" tap_to_capture_ms="+(clock()-tap))
+  status("手机画面单帧识别中")
   gate.notifyAll()
  }
- private fun receive(f:ByteBuffer,w:Int,h:Int){
+ private fun receivePhoneFrame(bytes:ByteArray,w:Int,h:Int,rotation:Int){
   if(!active)return
   val now=clock()
   synchronized(gate){
    if(!active)return
-   if(w!=FrameSize.W||h!=FrameSize.H||f.remaining()!=FrameSize.BYTES){badFrames++;return}
+   if(w<=0||h<=0||w%2!=0||h%2!=0||bytes.size!=w*h*2){badFrames++;return}
+   if(FrameSize.W!=w||FrameSize.H!=h||latest.size!=bytes.size){
+    FrameSize.configure(w,h);latest=ByteArray(bytes.size)
+    log("PHONE_FRAME_SIZE "+w+"x"+h+" rotation="+rotation+" yuy2_bytes="+bytes.size)
+   }
+   bytes.copyInto(latest)
+   frameRotation=rotation
    frameCount++;if(lastFrame>0)maxGap=max(maxGap,now-lastFrame);lastFrame=now
-   // Reuse one full-size cache. No allocation or OCR task for each frame.
-   f.duplicate().get(latest);latestAt=now;latestSeq++
-   if(!LiveLog.hasFrame){LiveLog.hasFrame=true;status("相机已连接 · 手动截帧就绪");log("FIRST_FRAME source=2560x1440 bytes="+FrameSize.BYTES)}
+   latestAt=now;latestSeq++
+   if(!LiveLog.hasFrame){LiveLog.hasFrame=true;status("手机后置摄像头已连接 · 实时画面就绪");log("FIRST_FRAME source=PHONE_BACK "+w+"x"+h+" rotation="+rotation)}
    if(automatic)gate.notifyAll()
   }
  }
@@ -362,7 +383,7 @@ class LiveService:Service(){
     val work=synchronized(gate){
      while(active&&pending==null&&!autoReady())gate.wait()
      if(!active)null else {
-      val f=pending?:Frame(++generation,latestAt,latest.copyOf(),clock(),false,latestSeq).also{accepted++;lastConsumed=it.seq;lastAutoAt=clock();log("SEARCH_CAPTURE id="+it.id+" seq="+it.seq+" source=2560x1440 bytes="+FrameSize.BYTES)};pending=null
+      val f=pending?:Frame(++generation,latestAt,latest.copyOf(),clock(),false,latestSeq,frameRotation).also{accepted++;lastConsumed=it.seq;lastAutoAt=clock();log("SEARCH_CAPTURE id="+it.id+" seq="+it.seq+" source=PHONE_BACK "+FrameSize.W+"x"+FrameSize.H+" rotation="+frameRotation+" bytes="+FrameSize.BYTES)};pending=null
       val o=OrtSession.RunOptions();runningOptions=o;processing=f.id
       f to o
      }
@@ -381,15 +402,21 @@ class LiveService:Service(){
  }
  private fun recognize(d:DbLocator,r:Reader,f:Frame,o:OrtSession.RunOptions){
   val start=clock();ensure(f.id)
-  val rgba=Mat();val yuyv=Mat(FrameSize.H,FrameSize.W,CvType.CV_8UC2)
+  val rgba=Mat();val rawRgba=Mat();val yuyv=Mat(FrameSize.H,FrameSize.W,CvType.CV_8UC2)
   var bm:Bitmap?=null
   val bgr=Mat()
   try{
-   yuyv.put(0,0,f.bytes);Imgproc.cvtColor(yuyv,rgba,Imgproc.COLOR_YUV2RGBA_YUY2)
-   val image=Bitmap.createBitmap(FrameSize.W,FrameSize.H,Bitmap.Config.ARGB_8888);bm=image
-   Utils.matToBitmap(rgba,image);yuyv.release();rgba.release()
-   check(image.width==FrameSize.W&&image.height==FrameSize.H)
-   if(f.manual)log("OCR_INPUT id="+f.id+" bitmap="+image.width+"x"+image.height+" pixels="+(image.width*image.height)+" source_bytes="+f.bytes.size+" trigger_ms="+(clock()-f.requested))
+   yuyv.put(0,0,f.bytes);Imgproc.cvtColor(yuyv,rawRgba,Imgproc.COLOR_YUV2RGBA_YUY2)
+   when(f.rotation){
+    90->Core.rotate(rawRgba,rgba,Core.ROTATE_90_CLOCKWISE)
+    180->Core.rotate(rawRgba,rgba,Core.ROTATE_180)
+    270->Core.rotate(rawRgba,rgba,Core.ROTATE_90_COUNTERCLOCKWISE)
+    else->rawRgba.copyTo(rgba)
+   }
+   val image=Bitmap.createBitmap(rgba.cols(),rgba.rows(),Bitmap.Config.ARGB_8888);bm=image
+   Utils.matToBitmap(rgba,image)
+   check(image.width>0&&image.height>0)
+   if(f.manual)log("OCR_INPUT id="+f.id+" bitmap="+image.width+"x"+image.height+" rotation="+f.rotation+" pixels="+(image.width*image.height)+" source_bytes="+f.bytes.size+" trigger_ms="+(clock()-f.requested))
    ensure(f.id);val decoded=clock()
    d.clearProbability()
    val found=d.locate(image,1600,official,o);val detected=clock();ensure(f.id)
@@ -461,10 +488,10 @@ class LiveService:Service(){
     }
     val summary=if(!f.manual&&automatic){if(TargetSearchPolicy.matches(LiveLog.raw,targetText))"已找到："+targetText else "正在寻找："+targetText+"（当前画面未命中）"}else if(f.manual)"单帧OCR完成" else "搜索已停止"
     status(summary+" · "+(clock()-f.requested)+" ms · "+lines.size+" 行")
-    log("OCR_DONE id="+f.id+" source=2560x1440 wait_ms="+(start-f.at)+" convert_ms="+(decoded-start)+" detect_ms="+(detected-decoded)+" total_ms="+(clock()-start)+" frame_ms="+(clock()-f.at)+" trigger_ms="+(clock()-f.requested)+" manual="+f.manual+" boxes="+found.size+" crops="+count+" dropped="+dropped+" lines="+lines.size+" pss_kb="+Debug.getPss())
+    log("OCR_DONE id="+f.id+" source=PHONE_BACK "+FrameSize.W+"x"+FrameSize.H+" rotation="+f.rotation+" wait_ms="+(start-f.at)+" convert_ms="+(decoded-start)+" detect_ms="+(detected-decoded)+" total_ms="+(clock()-start)+" frame_ms="+(clock()-f.at)+" trigger_ms="+(clock()-f.requested)+" manual="+f.manual+" boxes="+found.size+" crops="+count+" dropped="+dropped+" lines="+lines.size+" pss_kb="+Debug.getPss())
     log(d.lastDiagnostic)
    }
-  }finally{bm?.recycle();yuyv.release();rgba.release();bgr.release();d.clearProbability()}
+  }finally{bm?.recycle();yuyv.release();rawRgba.release();rgba.release();bgr.release();d.clearProbability()}
  }
  private val tick=object:Runnable{
   override fun run(){
@@ -485,8 +512,6 @@ class LiveService:Service(){
   main.removeCallbacks(tick)
   status("已停止："+reason);log("STOP "+reason)
   cameraWorker.execute{
-   camera?.let{c->runCatching{PreviewLink.unbind(c)};runCatching{c.destroy()}};camera=null
-   runCatching{monitor?.destroy()};monitor=null
    ocrWorker.shutdown()
    runCatching{ocrWorker.awaitTermination(30,java.util.concurrent.TimeUnit.SECONDS)}
    main.post{
@@ -498,5 +523,5 @@ class LiveService:Service(){
   }
   cameraWorker.shutdown()
  }
- override fun onDestroy(){if(!closing)halt("SERVICE_DESTROY");super.onDestroy()}
+ override fun onDestroy(){if(current===this)current=null;if(!closing)halt("SERVICE_DESTROY");super.onDestroy()}
 }

@@ -1,4 +1,4 @@
-name: BlueStar Smart Finder v0.0.2
+name: BlueStar Smart Finder v0.0.1
 on:
   push:
     branches: [exp/bluestar-smart-finder-v001-20261202]
@@ -79,7 +79,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.smartfinder001' versionCode='2' versionName='0.0.2'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.smartfinder001' versionCode='1' versionName='0.0.1'" badging.txt
           ! grep -F android.permission.INTERNET badging.txt
           unzip -Z1 "$APK" > archive.txt
           grep -Fx lib/arm64-v8a/libonnxruntime.so archive.txt
@@ -95,12 +95,12 @@ jobs:
           unzip -p "$APK" assets/repvit-db.onnx | sha256sum | grep -F "$(cut -d ' ' -f1 db-asset.sha256)"
           ! grep -E '^assets/(svtr.onnx|yolo26[smlx]-text.onnx)$' archive.txt
           mkdir -p release
-          cp "$APK" release/BlueStar_Smart_Finder_0.0.2.apk
+          cp "$APK" release/BlueStar_Smart_Finder_0.0.1.apk
           cp openocr-lab/README.md openocr-report.json OpenOCR-LICENSE.txt Clipper-Java-LICENSE.txt db-asset.sha256 release/
           (cd release && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: smart-finder-v002
+          name: smart-finder-v001
           path: release/
   publish:
     needs: build
@@ -110,7 +110,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: smart-finder-v002
+          name: smart-finder-v001
           path: release
       - name: Publish verified experiment
         env:
@@ -119,8 +119,8 @@ jobs:
         run: |
           set -euo pipefail
           (cd release && sha256sum -c SHA256SUMS.txt)
-          TAG=bluestar-smart-finder-v002-20261202
-          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星智能找店实验版 v0.0.2" --notes "独立实验包 v0.0.2：修正诊断日志读取/清空路径；SJCAM C110 原生1440P实时取帧 + 蓝星 OpenOCR v0.4.8 全画面关键词搜索 + 本地TTS；CPU/ONNX Runtime；不含YOLO-World，尚待X200 Pro真机与街景验收。无网络权限。" --prerelease --draft; fi
+          TAG=bluestar-smart-finder-v001-20261202
+          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星智能找店实验版 v0.0.1" --notes "独立实验包：SJCAM C110 原生1440P实时取帧 + 蓝星 OpenOCR v0.4.8 全画面关键词搜索 + 本地TTS；CPU/ONNX Runtime；不含YOLO-World，尚待X200 Pro真机与街景验收。无网络权限。" --prerelease --draft; fi
           gh release view "$TAG" --json targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha'
           for i in 1 2 3; do gh release upload "$TAG" release/* && break; test "$i" != 3; sleep 5; done
           gh release edit "$TAG" --draft=false --prerelease
