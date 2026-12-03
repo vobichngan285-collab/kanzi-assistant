@@ -21,10 +21,10 @@
 YOLOE-26 prompt-free checkpoint 保留 one-to-many 和 one-to-one 两条检测分支。
 
 - `nms=True`：导出时嵌入标准 NMS。当前官方导出包装会对每个 anchor 的类别分数先执行 max，再进行 NMS；同一 anchor 的次高类别分数不会作为备选输出。
-- `nms=False`：选择 one-to-one NMS-free 分支，输出每个检测一个类别 ID，不适合本实验需要的同一候选多类别假设。
+- `nms=False`：选择 one-to-one NMS-free 分支。配合 `agnostic_nms=False` 时，top-k 结果可能为同一 anchor 输出多个类别行；但它只输出选中的 top-k 行，不暴露完整的每 anchor 全类别分数矩阵。它是更紧凑的备选路线。
 - `nms=None`：导出 one-to-many 原始输出，包含每个 anchor 的全部类别分数。由 Android 自行阈值筛选和后处理。
 
-因此，本实验的 ONNX 输出较大，预期会增加手机端内存和后处理负担。必须在 vivo X200 Pro 实测，不能假定性能一定可接受。
+因此，本实验选择信息最完整的 `nms=None`，而不是更紧凑的 one-to-one top-k 路线。ONNX 输出较大，预期会增加手机端内存和后处理负担；必须在 vivo X200 Pro 实测，不能假定性能一定可接受。
 
 ## 手机端候选处理策略
 
