@@ -49,7 +49,7 @@ object OcrArbitrator {
         "biology laboratory" to "生物实验室"
     )
 
-    fun unavailable(group: DetectionGroup, reason: String): ArbitrationResult {
+    fun unavailable(group: DetectionGroup): ArbitrationResult {
         val possible = group.classCandidates.take(3)
             .joinToString("、") { displayName(it.name) }
             .ifBlank { "未知物体" }
