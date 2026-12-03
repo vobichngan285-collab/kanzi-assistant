@@ -1,0 +1,1 @@
+v0.0.4 build trigger: raw YOLOE one-to-many candidates, max five primary classes per object plus OCR-only reserve, frozen OpenOCR v0.1.11 DB/RepSVTR assets, single full-image OCR pass, spatial text-to-object assignment, deterministic OCR arbitration and local Chinese TTS. Independent app id v004; do not modify v0.0.3 or frozen baselines.\n
