@@ -458,7 +458,7 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
         postprocessMs: Long
     ): String {
         val root = JSONObject()
-        root.put("schema_version", "bluestar-yoloe-ocr-arbitration-0.0.4")
+        root.put("schema_version", "bluestar-yoloe-ocr-arbitration-0.0.5")
         root.put("model", "yoloe-26n-seg-pf.pt")
         root.put("export_mode", "raw_one_to_many_nms_none")
         root.put("image_width", sourceWidth)
@@ -623,7 +623,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        label("蓝星 YOLOE-26n + OpenOCR 仲裁实验 v0.0.4", 21f)
+        label("蓝星 YOLOE-26n + OpenOCR 仲裁实验 v0.0.5", 21f)
         label("官方原版 prompt-free · 4,585 类 · OpenOCR v0.1.11 · 本地离线", 14f)
         preview = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -734,7 +734,7 @@ class MainActivity : ComponentActivity() {
         val capture = imageCapture ?: return
         captureButton.isEnabled = false
         status.text = "正在拍照…"
-        val file = File(cacheDir, "yoloe-v004-capture-" + SystemClock.elapsedRealtime() + ".jpg")
+        val file = File(cacheDir, "yoloe-v005-capture-" + SystemClock.elapsedRealtime() + ".jpg")
         val output = ImageCapture.OutputFileOptions.Builder(file).build()
         capture.takePicture(
             output,
@@ -827,7 +827,7 @@ class MainActivity : ComponentActivity() {
                 val speech = if (speakable.isEmpty()) {
                     "当前只有低置信度物体候选，暂不自动播报，请调整镜头后重新识别。"
                 } else {
-                    speakable.take(5).joinToString("。") { it.speechText }
+                    speakable.take(5).joinToString("") { it.speechText }
                 }
                 runOnUiThread {
                     resultImage?.let { root.removeView(it) }
@@ -871,8 +871,12 @@ class MainActivity : ComponentActivity() {
         appendLine("===== OpenOCR 文字验证 =====")
         appendLine("OCR 基线：蓝星 OpenOCR v0.1.11 冻结模型资产；CPU ONNX Runtime")
         appendLine("DB 检测长边：1600；文字框：" + ocr.detectorBoxCount)
-        appendLine("文字检测耗时：" + ocr.dbMs + " ms；文字识别耗时：" +
-            ocr.recognitionMs + " ms；OCR 总耗时：" + ocr.totalMs + " ms")
+        appendLine("整图文字检测耗时：" + ocr.dbMs + " ms；整图文字识别耗时：" +
+            ocr.recognitionMs + " ms")
+        appendLine("高清物体 ROI 复核：" + ocr.cropPassCount + " 个区域；新增文字框 " +
+            ocr.cropDetectorBoxCount + "；耗时 " + ocr.cropMs + " ms")
+        appendLine("OCR 总耗时：" + ocr.totalMs + " ms")
+        if (ocr.cropError != null) appendLine("ROI 复核错误：" + ocr.cropError)
         if (ocr.error != null) appendLine("OCR 错误：" + ocr.error)
         if (decisions.isEmpty()) {
             appendLine("没有可供 OCR 验证的具体物体候选。")
@@ -913,12 +917,17 @@ class MainActivity : ComponentActivity() {
         summary: String
     ): String {
         val rootJson = JSONObject(output.json)
-        rootJson.put("schema_version", "bluestar-yoloe-openocr-arbitration-0.0.4")
+        rootJson.put("schema_version", "bluestar-yoloe-openocr-arbitration-0.0.5")
         rootJson.put("ocr_engine", "BlueStar OpenOCR frozen v0.1.11 / ONNX Runtime CPU")
         rootJson.put("ocr_db_long_side", 1600)
         rootJson.put("ocr_recognition_confidence_gate", 0.50)
         rootJson.put("minimum_group_confidence_for_tts", MIN_TTS_GROUP_CONFIDENCE.toDouble())
-        rootJson.put("ocr_assignment", "text-box-center-inside-object-roi_or_overlap")
+        rootJson.put("ocr_assignment", "max_text_box_coverage_then_center_then_specificity")
+        rootJson.put("ocr_detail_crop_long_side", 1600)
+        rootJson.put("ocr_crop_pass_count", ocr.cropPassCount)
+        rootJson.put("ocr_crop_detector_box_count", ocr.cropDetectorBoxCount)
+        rootJson.put("ocr_crop_ms", ocr.cropMs)
+        rootJson.put("ocr_crop_error", ocr.cropError ?: JSONObject.NULL)
         rootJson.put("ocr_detector_box_count", ocr.detectorBoxCount)
         rootJson.put("ocr_db_ms", ocr.dbMs)
         rootJson.put("ocr_recognition_ms", ocr.recognitionMs)
@@ -935,6 +944,7 @@ class MainActivity : ComponentActivity() {
                         .put("text", line.text)
                         .put("confidence", line.confidence.toDouble())
                         .put("min_confidence", line.minConfidence.toDouble())
+                        .put("source", line.source)
                         .put("xyxy", JSONArray(listOf(
                             line.left.toDouble(), line.top.toDouble(),
                             line.right.toDouble(), line.bottom.toDouble()
@@ -993,7 +1003,7 @@ class MainActivity : ComponentActivity() {
             pendingSpeech = text
             return
         }
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bluestar-yoloe-v004")
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bluestar-yoloe-v005")
     }
 
     override fun onRequestPermissionsResult(
