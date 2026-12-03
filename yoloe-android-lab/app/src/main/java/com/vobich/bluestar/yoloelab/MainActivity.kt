@@ -552,6 +552,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var cameraButton: Button
     private lateinit var copyJsonButton: Button
     @Volatile private var ocrVerifier: OcrVerifier? = null
+    @Volatile private var ocrInitError: String? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var pendingSpeech: String? = null
@@ -573,10 +574,18 @@ class MainActivity : ComponentActivity() {
             try {
                 runner = YoloeRunner(this)
                 runOnUiThread { status.text = "YOLOE 已加载，正在初始化 OpenOCR 文字检测与识别…" }
-                ocrVerifier = OcrVerifier(this, dbLongSide = 1600, threads = 4)
+                try {
+                    ocrVerifier = OcrVerifier(this, dbLongSide = 1600, threads = 4)
+                } catch (ocrFailure: Throwable) {
+                    ocrInitError = ocrFailure.message ?: ocrFailure.javaClass.simpleName
+                }
                 modelReady = true
                 runOnUiThread {
-                    status.text = "YOLOE 和 OpenOCR 均已就绪（离线模式）。\n每个物体最多显示五个视觉类别候选。"
+                    status.text = if (ocrInitError == null) {
+                        "YOLOE 和 OpenOCR 均已就绪（离线模式）。\n每个物体最多显示五个视觉类别候选。"
+                    } else {
+                        "YOLOE 已就绪，但 OpenOCR 初始化失败：" + ocrInitError + "\n仍可测试视觉候选。"
+                    }
                     refreshButtons()
                 }
             } catch (t: Throwable) {
@@ -786,7 +795,7 @@ class MainActivity : ComponentActivity() {
                 val model = runner ?: error("YOLOE 模型尚未加载")
                 val yoloOutput = model.infer(bitmap)
                 val ocrOutput = try {
-                    (ocrVerifier ?: error("OpenOCR 尚未初始化"))
+                    (ocrVerifier ?: error(ocrInitError ?: "OpenOCR 尚未初始化"))
                         .recognize(bitmap, yoloOutput.groups)
                 } catch (t: Throwable) {
                     OcrRunResult(
@@ -799,10 +808,14 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 val decisions = yoloOutput.groups.mapIndexed { index, group ->
-                    OcrArbitrator.decide(
-                        group,
-                        ocrOutput.groupEvidence.getOrNull(index) ?: GroupOcrEvidence(emptyList(), 0)
-                    )
+                    if (ocrOutput.error != null) {
+                        OcrArbitrator.unavailable(group, ocrOutput.error)
+                    } else {
+                        OcrArbitrator.decide(
+                            group,
+                            ocrOutput.groupEvidence.getOrNull(index) ?: GroupOcrEvidence(emptyList(), 0)
+                        )
+                    }
                 }
                 val summary = buildIntegratedSummary(yoloOutput, ocrOutput, decisions)
                 val json = buildIntegratedJson(yoloOutput, ocrOutput, decisions, summary)
