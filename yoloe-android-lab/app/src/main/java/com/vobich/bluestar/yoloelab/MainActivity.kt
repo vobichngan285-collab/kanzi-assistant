@@ -51,6 +51,7 @@ private const val INPUT_SIZE = 640
 private const val CLASS_COUNT = 4585
 private const val LOW_THRESHOLD = 0.30f
 private const val HIGH_THRESHOLD = 0.60f
+private const val MIN_TTS_GROUP_CONFIDENCE = 0.45f
 private const val SAME_CLASS_NMS_IOU = 0.70f
 private const val MAX_PRE_NMS_CANDIDATES = 20000
 private const val MAX_POST_NMS_CANDIDATES = 1000
@@ -819,10 +820,14 @@ class MainActivity : ComponentActivity() {
                 }
                 val summary = buildIntegratedSummary(yoloOutput, ocrOutput, decisions)
                 val json = buildIntegratedJson(yoloOutput, ocrOutput, decisions, summary)
-                val speech = if (decisions.isEmpty()) {
-                    "没有发现可以确认的具体物体。"
+                val speakable = decisions.filterIndexed { index, _ ->
+                    (yoloOutput.groups[index].classCandidates.firstOrNull()?.confidence ?: 0f) >=
+                        MIN_TTS_GROUP_CONFIDENCE
+                }
+                val speech = if (speakable.isEmpty()) {
+                    "当前只有低置信度物体候选，暂不自动播报，请调整镜头后重新识别。"
                 } else {
-                    decisions.take(5).joinToString("。") { it.speechText }
+                    speakable.take(5).joinToString("。") { it.speechText }
                 }
                 runOnUiThread {
                     resultImage?.let { root.removeView(it) }
@@ -912,6 +917,7 @@ class MainActivity : ComponentActivity() {
         rootJson.put("ocr_engine", "BlueStar OpenOCR frozen v0.1.11 / ONNX Runtime CPU")
         rootJson.put("ocr_db_long_side", 1600)
         rootJson.put("ocr_recognition_confidence_gate", 0.50)
+        rootJson.put("minimum_group_confidence_for_tts", MIN_TTS_GROUP_CONFIDENCE.toDouble())
         rootJson.put("ocr_assignment", "text-box-center-inside-object-roi_or_overlap")
         rootJson.put("ocr_detector_box_count", ocr.detectorBoxCount)
         rootJson.put("ocr_db_ms", ocr.dbMs)
@@ -949,7 +955,15 @@ class MainActivity : ComponentActivity() {
             )
         }
         rootJson.put("ocr_arbitration", arbitration)
-        rootJson.put("tts_summary", decisions.take(5).joinToString("。") { it.speechText })
+        val speakable = decisions.filterIndexed { index, _ ->
+            (output.groups[index].classCandidates.firstOrNull()?.confidence ?: 0f) >=
+                MIN_TTS_GROUP_CONFIDENCE
+        }
+        rootJson.put("tts_summary", if (speakable.isEmpty()) {
+            "当前只有低置信度物体候选，暂不自动播报。"
+        } else {
+            speakable.take(5).joinToString("。") { it.speechText }
+        })
         rootJson.put("summary", summary)
         return rootJson.toString(2)
     }
