@@ -344,5 +344,5 @@ jobs:
         run: |
           set -euo pipefail
           (cd release && sha256sum -c SHA256SUMS.txt)
-          TAG=bluestar-x200-qwen3-vl-offline-010-20261203
+          TAG=bluestar-x200-qwen3-vl-offline-010-${GITHUB_RUN_NUMBER}
           gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "蓝星 X200 Pro 离线视觉大模型实验包 0.1.0" --notes-file release/README.md --prerelease
