@@ -64,8 +64,17 @@ object ModelCatalog {
             fileName = "yolov8s-worldv2-arena.onnx",
             runtime = RuntimeKind.ONNX_DETECTOR,
             sourceUrl = RELEASE_URL,
-            defaultConfig = "ONNX FP32 ≈48.1MiB; Ultralytics predict defaults: imgsz=640, conf=0.25, IoU=0.50, max_det=300; fixed prompt list",
+            defaultConfig = "ONNX FP32 ≈48.1MiB; official checkpoint; baseline 86 prompts; Ultralytics defaults: conf=0.25, IoU=0.50, max_det=300",
             labelsAsset = "world_classes.json"
+        ),
+        ModelSpec(
+            id = "yolov8sworldv2promptfix",
+            displayName = "YOLOv8s-Worldv2（扩展90类）",
+            fileName = "yolov8s-worldv2-arena-promptfix.onnx",
+            runtime = RuntimeKind.ONNX_DETECTOR,
+            sourceUrl = RELEASE_URL,
+            defaultConfig = "ONNX FP32 ≈48.1MiB; same official checkpoint; 90 prompts (86 + 4 added); imgsz=640, conf=0.25, IoU=0.50, max_det=300",
+            labelsAsset = "world_classes_expanded.json"
         ),
         ModelSpec(
             id = "fastvlm05b",

@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
         scroll.addView(root)
         setContentView(scroll)
 
-        addLabel("BlueStar Vision Arena 0.1", 24f)
+        addLabel("BlueStar Vision Arena 0.1.1", 24f)
         addLabel("蓝星视觉模型擂台 · 纯视觉横向测试 · 离线运行", 14f)
         addLabel("同一张图片、逐个加载模型、逐个运行、逐个释放。权重文件独立导入，不打进 APK。", 13f)
 

@@ -1,4 +1,4 @@
-name: BlueStar Vision Arena v0.1.0
+name: BlueStar Vision Arena v0.1.1
 
 on:
   push:
@@ -54,7 +54,7 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --verbose --print-certs "$APK"
           "$BT/aapt" dump badging "$APK" | tee badging.txt
-          grep -F "package: name='com.vobich.bluestar.visionarena' versionCode='1' versionName='0.1.0'" badging.txt
+          grep -F "package: name='com.vobich.bluestar.visionarena' versionCode='2' versionName='0.1.1'" badging.txt
           grep -F "launchable-activity: name='com.vobich.bluestar.visionarena.MainActivity'" badging.txt
           ! grep -F "android.permission.INTERNET" badging.txt
           unzip -Z1 "$APK" > archive.txt
@@ -64,17 +64,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release/models
-          cp vision-arena-lab/app/build/outputs/apk/release/app-release.apk release/BlueStar_Vision_Arena_0.1.0.apk
+          cp vision-arena-lab/app/build/outputs/apk/release/app-release.apk release/BlueStar_Vision_Arena_0.1.1.apk
           cp vision-arena-lab/README.md release/README.md
           cp vision-arena-lab/build/models/*.onnx release/models/
           cp vision-arena-lab/build/models/MODEL_PROVENANCE.* release/models/
           cp vision-arena-lab/app/src/main/assets/world_classes.json release/models/
+          cp vision-arena-lab/app/src/main/assets/world_classes_expanded.json release/models/
           cp vision-arena-lab/app/src/main/assets/yoloe_labels.json release/models/
           cp vision-arena-lab/app/src/main/assets/model_provenance.json release/models/
           (cd release && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: bluestar-vision-arena-v010
+          name: bluestar-vision-arena-v011
           path: release/
           if-no-files-found: error
           retention-days: 90

@@ -12,6 +12,7 @@ import ultralytics
 ROOT = Path(__file__).resolve().parents[1]
 APP_ASSETS = ROOT / "app" / "src" / "main" / "assets"
 WORLD_CLASSES = APP_ASSETS / "world_classes.json"
+WORLD_CLASSES_EXPANDED = APP_ASSETS / "world_classes_expanded.json"
 YOLOE_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0/yoloe-26n-seg-pf.pt"
 WORLD_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8s-worldv2.pt"
 
@@ -45,8 +46,13 @@ def main() -> None:
     APP_ASSETS.mkdir(parents=True, exist_ok=True)
 
     world_classes = json.loads(WORLD_CLASSES.read_text(encoding="utf-8"))
-    if len(world_classes) < 50:
-        raise RuntimeError("Arena World prompt list unexpectedly short")
+    world_classes_expanded = json.loads(WORLD_CLASSES_EXPANDED.read_text(encoding="utf-8"))
+    if len(world_classes) != 86:
+        raise RuntimeError(f"Expected original 86-prompt baseline, got {len(world_classes)}")
+    if world_classes_expanded[:len(world_classes)] != world_classes:
+        raise RuntimeError("Expanded prompt list must preserve the original 86 prompts in order")
+    if world_classes_expanded[len(world_classes):] != ["can", "soda can", "monitor", "computer monitor"]:
+        raise RuntimeError("Expanded prompt suffix differs from the approved four diagnostic prompts")
 
     yoloe_pt = weights_dir / "yoloe-26n-seg-pf.pt"
     download(YOLOE_URL, yoloe_pt)
@@ -65,19 +71,33 @@ def main() -> None:
 
     world_pt = weights_dir / "yolov8s-worldv2.pt"
     download(WORLD_URL, world_pt)
-    world = YOLOWorld(str(world_pt))
-    world.set_classes(world_classes)
-    world_onnx = Path(world.export(format="onnx", imgsz=640, dynamic=False, simplify=True, nms=None, device="cpu"))
+    world_baseline = YOLOWorld(str(world_pt))
+    world_baseline.set_classes(world_classes)
+    world_baseline_onnx = Path(world_baseline.export(format="onnx", imgsz=640, dynamic=False, simplify=True, nms=None, device="cpu"))
     world_out = output_dir / "yolov8s-worldv2-arena.onnx"
-    shutil.copy2(world_onnx, world_out)
+    shutil.copy2(world_baseline_onnx, world_out)
+
+    world_expanded = YOLOWorld(str(world_pt))
+    world_expanded.set_classes(world_classes_expanded)
+    world_expanded_onnx = Path(world_expanded.export(format="onnx", imgsz=640, dynamic=False, simplify=True, nms=None, device="cpu"))
+    world_expanded_out = output_dir / "yolov8s-worldv2-arena-promptfix.onnx"
+    shutil.copy2(world_expanded_onnx, world_expanded_out)
 
     import onnxruntime as ort
     model_records = []
-    for path, source, prompt_count, checkpoint in [
-        (yoloe_out, YOLOE_URL, 4585, yoloe_pt),
-        (world_out, WORLD_URL, len(world_classes), world_pt)
+    for path, source, prompt_count, checkpoint, prompt_set in [
+        (yoloe_out, YOLOE_URL, 4585, yoloe_pt, "prompt-free"),
+        (world_out, WORLD_URL, len(world_classes), world_pt, "baseline-86"),
+        (world_expanded_out, WORLD_URL, len(world_classes_expanded), world_pt, "expanded-90")
     ]:
         session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        inputs = [{"name": x.name, "shape": x.shape, "type": x.type} for x in session.get_inputs()]
+        outputs = [{"name": x.name, "shape": x.shape, "type": x.type} for x in session.get_outputs()]
+        if prompt_set != "prompt-free":
+            shape = outputs[0]["shape"]
+            channel_count = min(int(shape[1]), int(shape[2]))
+            if channel_count != 4 + prompt_count:
+                raise RuntimeError(f"{path.name}: expected {4 + prompt_count} output channels for {prompt_count} prompts, got {shape}")
         model_records.append({
             "file": path.name,
             "bytes": path.stat().st_size,
@@ -85,8 +105,9 @@ def main() -> None:
             "source_checkpoint": source,
             "source_checkpoint_sha256": sha256(checkpoint),
             "prompt_count": prompt_count,
-            "inputs": [{"name": x.name, "shape": x.shape, "type": x.type} for x in session.get_inputs()],
-            "outputs": [{"name": x.name, "shape": x.shape, "type": x.type} for x in session.get_outputs()],
+            "prompt_set": prompt_set,
+            "inputs": inputs,
+            "outputs": outputs,
         })
     provenance = {
         "schema_version": "bluestar-vision-arena-models-0.1",
@@ -102,6 +123,7 @@ def main() -> None:
         },
         "ultralytics_predict_defaults": {"conf": 0.25, "iou": 0.50, "max_det": 300, "agnostic_nms": False, "imgsz": 640, "version": ultralytics.__version__},
         "world_prompt_list": world_classes,
+        "world_prompt_list_expanded": world_classes_expanded,
         "models": model_records
     }
     provenance_json = json.dumps(provenance, ensure_ascii=False, indent=2)
@@ -112,7 +134,8 @@ def main() -> None:
         f"Ultralytics: {ultralytics.__version__}\n" +
         "ONNX export: imgsz=640, dynamic=false, simplify=true, nms=None, CPU, FP32\n" +
         "YOLOE: official yoloe-26n-seg-pf.pt, prompt-free 4,585-class vocabulary\n" +
-        "YOLOv8s-Worldv2: official yolov8s-worldv2.pt, fixed Arena vocabulary; embeddings baked at export\n" +
+        "YOLOv8s-Worldv2 baseline: official yolov8s-worldv2.pt, original 86-prompt Arena vocabulary; embeddings baked at export\n" +
+        "YOLOv8s-Worldv2 comparison: same checkpoint, 90 prompts (baseline 86 + can, soda can, monitor, computer monitor)\n" +
         "No fine-tuning, pruning, quantization or model-weight modification.\n",
         encoding="utf-8"
     )

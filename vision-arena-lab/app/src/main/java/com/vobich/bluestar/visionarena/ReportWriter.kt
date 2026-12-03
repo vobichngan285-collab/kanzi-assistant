@@ -9,6 +9,7 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import org.json.JSONObject
 
 object ReportWriter {
     fun sha256(file: File): String {
@@ -71,6 +72,9 @@ object ReportWriter {
                 appendLine(String(provenanceBytes, Charsets.UTF_8))
                 appendLine("-- END_MODEL_EXPORT_PROVENANCE_JSON --")
             }
+            val provenanceModels = runCatching {
+                provenanceBytes?.let { JSONObject(String(it, Charsets.UTF_8)).optJSONArray("models") }
+            }.getOrNull()
             appendLine()
             results.forEachIndexed { index, result ->
                 appendLine("===== MODEL_RESULT_${index + 1} =====")
@@ -80,6 +84,17 @@ object ReportWriter {
                 appendLine("model_file=${result.modelFile.name}")
                 appendLine("model_bytes=${result.modelBytes}")
                 appendLine("model_sha256=${result.modelSha256}")
+                val expectedExportSha = (0 until (provenanceModels?.length() ?: 0))
+                    .mapNotNull { provenanceModels?.optJSONObject(it) }
+                    .firstOrNull { it.optString("file") == result.modelFile.name }
+                    ?.optString("sha256").orEmpty()
+                appendLine("expected_export_sha256=${expectedExportSha.ifBlank { "UNAVAILABLE" }}")
+                val provenanceMatch = if (expectedExportSha.isBlank() || result.modelSha256.isBlank()) {
+                    "UNAVAILABLE"
+                } else {
+                    expectedExportSha.equals(result.modelSha256, ignoreCase = true).toString()
+                }
+                appendLine("provenance_sha256_match=$provenanceMatch")
                 appendLine("official_or_runtime_config=${result.spec.defaultConfig}")
                 result.spec.labelsAsset?.let { assetName ->
                     val labelBytes = context.assets.open(assetName).use { it.readBytes() }
