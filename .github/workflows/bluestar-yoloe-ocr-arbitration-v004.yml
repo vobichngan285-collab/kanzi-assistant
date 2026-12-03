@@ -168,7 +168,9 @@ jobs:
           unzip -p "$APK" assets/rep.onnx | sha256sum | grep -F "$(jq -r .rep.onnx_sha256 openocr-report.json)"
           unzip -p "$APK" assets/chars.txt | sha256sum | grep -F "$(jq -r .dict_sha256 openocr-report.json)"
           unzip -p "$APK" assets/repvit-db.onnx > repvit-db-from-apk.onnx
-          echo "$(cat db-asset.sha256)" | sha256sum -c -
+          expected_db="$(awk '{print $1}' db-asset.sha256)"
+          actual_db="$(sha256sum repvit-db-from-apk.onnx | awk '{print $1}')"
+          test "$expected_db" = "$actual_db"
           cmp repvit-db-from-apk.onnx yoloe-android-lab/app/src/main/assets/repvit-db.onnx
           mkdir -p release
           cp "$APK" release/BlueStar_YOLOE26n_OpenOCR_Arbitration_0.0.4.apk
@@ -209,5 +211,8 @@ jobs:
               --prerelease --draft
           fi
           gh release upload "$TAG" release/BlueStar_YOLOE26n_OpenOCR_Arbitration_0.0.4.apk \
-            release/MODEL_PROVENANCE.txt release/export-report.json release/SHA256SUMS.txt --clobber
+            release/MODEL_PROVENANCE.txt release/export-report.json release/README.md \
+            release/openocr-report.json release/db-asset.sha256 release/frozen-binary-verification.json \
+            release/openocr-assets-provenance.json release/OpenOCR-LICENSE.txt \
+            release/Clipper-Java-LICENSE.txt release/SHA256SUMS.txt --clobber
           gh release edit "$TAG" --draft=false --prerelease
