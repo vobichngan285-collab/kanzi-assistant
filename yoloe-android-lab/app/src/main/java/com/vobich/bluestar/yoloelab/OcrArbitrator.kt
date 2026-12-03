@@ -49,6 +49,21 @@ object OcrArbitrator {
         "biology laboratory" to "生物实验室"
     )
 
+    fun unavailable(group: DetectionGroup, reason: String): ArbitrationResult {
+        val possible = group.classCandidates.take(3)
+            .joinToString("、") { displayName(it.name) }
+            .ifBlank { "未知物体" }
+        return ArbitrationResult(
+            state = "OCR_UNAVAILABLE",
+            selected = null,
+            displayLabel = "",
+            ocrText = "",
+            ocrConfidence = 0f,
+            promotedFromReserve = false,
+            speechText = "文字识别模块暂不可用，视觉候选为$possible，暂不确认。"
+        )
+    }
+
     fun decide(group: DetectionGroup, evidence: GroupOcrEvidence): ArbitrationResult {
         val rawText = evidence.text
         val reliableLines = evidence.lines.filter { it.confidence >= 0.50f }
