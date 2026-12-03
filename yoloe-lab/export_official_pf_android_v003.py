@@ -179,8 +179,8 @@ def main() -> int:
         result.save(filename=str(output / f"pytorch_default_{image_path.stem}.jpg"))
 
     # Crucial: nms=None exports raw one-to-many class scores. It does not
-    # select YOLOE-26's one-to-one NMS-free head (that is nms=False), and it
-    # does not embed the single-best-class NMS wrapper (that is nms=True).
+    # select YOLOE-26's one-to-one head (that is nms=False), and it does not
+    # embed the single-best-class NMS wrapper (that is nms=True).
     print("[EXPORT] official .pt -> raw one-to-many ONNX (nms=None)", flush=True)
     exported = Path(model.export(
         format="onnx",
@@ -258,7 +258,7 @@ def main() -> int:
             "Original official checkpoint is unchanged; only exported runtime serialization is different.",
             "No training, fine-tuning, pruning, vocabulary modification or quantization.",
             "nms=None keeps the one-to-many output with per-anchor per-class scores for Android multi-label decoding.",
-            "nms=False is deliberately not used because the one-to-one output carries one class ID per detection rather than all class hypotheses.",
+            "nms=False is a compact alternative: with agnostic_nms=False, one-to-one top-k can emit multiple class rows for one anchor, but it does not expose the full per-anchor class-score matrix. nms=None is chosen here for maximum candidate visibility, with a larger memory footprint.",
             "The Android app ignores mask coefficients/prototypes in this first candidate-retention experiment; box and class scores are retained.",
             "Host CPU smoke tests do not replace vivo X200 Pro memory, latency and detection validation.",
         ],
