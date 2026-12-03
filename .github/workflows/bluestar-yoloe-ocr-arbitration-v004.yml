@@ -72,6 +72,7 @@ jobs:
           BASE=https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-openocr-text-canvas-v030-20261130
           curl -fL --retry 4 --retry-delay 3 "$BASE/BlueStar_OpenOCR_TextCanvas_0.3.0.apk" -o openocr-baseline.apk
           curl -fL --retry 4 --retry-delay 2 "$BASE/openocr-report.json" -o openocr-report.json
+          echo 'f1d36ed055b95ffdc61f42dd9553907e5dd945030d0eae3b42d4ed8e69fc41a1  openocr-report.json' | sha256sum -c -
           curl -fL --retry 4 --retry-delay 2 "$BASE/db-asset.sha256" -o db-asset.sha256
           curl -fL --retry 4 --retry-delay 2 "$BASE/frozen-binary-verification.json" -o frozen-binary-verification.json
           curl -fL --retry 4 --retry-delay 2 "$BASE/OpenOCR-LICENSE.txt" -o OpenOCR-LICENSE.txt
@@ -94,7 +95,7 @@ jobs:
                   target=out/name.split("/")[-1]
                   target.write_bytes(data)
                   provenance[target.name]={"sha256":actual,"bytes":len(data),"source_entry":name}
-          assert provenance["rep.onnx"]["sha256"]==report["rep.onnx_sha256"]
+          assert provenance["rep.onnx"]["sha256"]==report["rep"]["onnx_sha256"]
           assert provenance["chars.txt"]["sha256"]==report["dict_sha256"]
           db_expected=Path("db-asset.sha256").read_text().split()[0]
           assert provenance["repvit-db.onnx"]["sha256"]==db_expected
