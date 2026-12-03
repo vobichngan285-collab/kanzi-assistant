@@ -52,7 +52,6 @@ private const val CLASS_COUNT = 4585
 private const val LOW_THRESHOLD = 0.30f
 private const val HIGH_THRESHOLD = 0.60f
 private const val SAME_CLASS_NMS_IOU = 0.70f
-private const val CROSS_CLASS_GROUP_IOU = 0.50f
 private const val MAX_PRE_NMS_CANDIDATES = 20000
 private const val MAX_POST_NMS_CANDIDATES = 1000
 private const val MAX_PER_CLASS = 100
@@ -725,7 +724,7 @@ class MainActivity : ComponentActivity() {
         val capture = imageCapture ?: return
         captureButton.isEnabled = false
         status.text = "正在拍照…"
-        val file = File(cacheDir, "yoloe-v003-capture-" + SystemClock.elapsedRealtime() + ".jpg")
+        val file = File(cacheDir, "yoloe-v004-capture-" + SystemClock.elapsedRealtime() + ".jpg")
         val output = ImageCapture.OutputFileOptions.Builder(file).build()
         capture.takePicture(
             output,
@@ -842,6 +841,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun percent(value: Float): String = (value * 100f).roundToInt().toString() + "%"
+
     private fun buildIntegratedSummary(
         output: InferenceOutput,
         ocr: OcrRunResult,
@@ -942,7 +943,8 @@ class MainActivity : ComponentActivity() {
         tts = TextToSpeech(this) { result ->
             if (isDestroyed) return@TextToSpeech
             if (result == TextToSpeech.SUCCESS) {
-                val language = tts?.setLanguage(Locale.SIMPLIFIED_CHINESE)
+                val engine = tts ?: return@TextToSpeech
+                val language = engine.setLanguage(Locale.SIMPLIFIED_CHINESE)
                 ttsReady = language != TextToSpeech.LANG_MISSING_DATA &&
                     language != TextToSpeech.LANG_NOT_SUPPORTED
                 if (ttsReady) {
