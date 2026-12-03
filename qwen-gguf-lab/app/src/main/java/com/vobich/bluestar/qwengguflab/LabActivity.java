@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.*;
 
 public class LabActivity extends Activity {
  static final String TEST_COPY="清晨，社区图书馆开放了。管理员先整理书架，再核对借阅记录。上午九点，三位读者来到阅览室。第一位查找历史书，第二位借走一本植物图鉴，第三位归还两本小说。午后，志愿者检查窗户和照明设备，记录了编号5931。闭馆前，工作人员核对登记表，确认物品数量无误。";
- static final String OCR="按从上到下的正常阅读顺序逐字转录图片中的文字和数字，不要分析，不要补充，不要编造。若没有文字，只输出无文字。";
+ static final String OCR="请用中文理解并描述图片中的主要场景、可见物体、位置关系和用途；如果有清晰文字，请按原样转录。看不清的内容明确说明，不要猜测或编造。";
  final ExecutorService worker=Executors.newSingleThreadExecutor();
  final ArrayList<View> controls=new ArrayList<>();
  final StringBuilder logs=new StringBuilder(), speechBuffer=new StringBuilder();
@@ -81,17 +81,16 @@ public class LabActivity extends Activity {
  File stamp(int i)throws Exception{return new File(models,model(i).getName()+".verified");}
  static String readText(File f)throws Exception{try(InputStream in=new FileInputStream(f)){return new String(readAll(in,1024*1024),StandardCharsets.UTF_8);}}
  boolean ready(int i)throws Exception{JSONObject m=weights.getJSONObject(i);return model(i).isFile()&&model(i).length()==m.getLong("bytes")&&stamp(i).isFile()&&readText(stamp(i)).equals(m.getString("sha256"));}
- void refresh(){try{status.setText(ready(0)&&ready(1)?"当前模型权重已校验，可识别":"请先下载或导入当前方案的模型文件");}catch(Exception e){status.setText(e.toString());}}
+ void refresh(){try{status.setText(ready(0)&&ready(1)?"本地模型权重已校验，可离线问答":"请先导入两份模型 GGUF 文件");}catch(Exception e){status.setText(e.toString());}}
  static byte[] readAll(InputStream in,long max)throws IOException{if(in==null)throw new IOException("无法读取文件");ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[65536];int n;long total=0;while((n=in.read(b))!=-1){total+=n;if(total>max)throw new IOException("文件过大");out.write(b,0,n);}return out.toByteArray();}
  @Override public void onCreate(Bundle b){
  super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
  ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,24,24,48);scroll.addView(root);setContentView(scroll);
- label("蓝星多模型视觉OCR实验室 0.1.5",24);label("四种权重方案 · 同一图片 · CPU / Vulkan · 单模型驻留",15);status=label("读取模型清单…",18);
+ label("蓝星离线视觉实验室 0.1.0",24);label("Qwen3-VL-2B 本地视觉问答 · CPU / Vulkan · 无云端推理",15);status=label("读取模型清单…",18);
  models=new File(getFilesDir(),"models");models.mkdirs();
- try(InputStream in=getAssets().open("weights.json")){modelSets=new JSONObject(new String(readAll(in,1024*1024),StandardCharsets.UTF_8)).getJSONArray("models");if(modelSets.length()!=4)throw new IOException("模型清单异常");manifest=modelSets.getJSONObject(0);weights=manifest.getJSONArray("files");if(weights.length()!=2)throw new IOException("模型清单异常");}catch(Exception e){status.setText(e.toString());return;}
- label("模型方案（切换后按需下载或导入）",16);modelChoice=spinner("A 千问2B Q4 + F16视觉（对照）","B 千问2B Q4 + Q8视觉（量化）","C GLM-OCR Q8 + Q8视觉","D HunyuanOCR Q8 + Q8视觉");
- button("下载当前方案所需权重（已校验的自动跳过）",this::download,true);
- button("导入语言模型 GGUF",()->pick(20,"*/*"),true);button("导入视觉模型 GGUF",()->pick(21,"*/*"),true);
+ try(InputStream in=getAssets().open("weights.json")){modelSets=new JSONObject(new String(readAll(in,1024*1024),StandardCharsets.UTF_8)).getJSONArray("models");if(modelSets.length()!=1)throw new IOException("模型清单异常");manifest=modelSets.getJSONObject(0);weights=manifest.getJSONArray("files");if(weights.length()!=2)throw new IOException("模型清单异常");}catch(Exception e){status.setText(e.toString());return;}
+ label("固定本地模型",16);modelChoice=spinner("Arm Qwen3-VL-2B · Q4_K_M + Q8_0 mmproj");
+ button("导入语言模型 GGUF（约 1.11GB）",()->pick(20,"*/*"),true);button("导入视觉编码器 GGUF（约 445MB）",()->pick(21,"*/*"),true);
  label("推理引擎",16);engine=spinner("A 原始ARM64（历史对照）","B ARM优化 CPU视觉+CPU语言（基线）","C Vulkan视觉+CPU语言","D Vulkan视觉+Vulkan语言");engine.setSelection(1);
  label("CPU线程",16);threads=spinner("4","6","8");
  label("视觉Token上限（内部缩放，影响文字细节）",16);budget=spinner("原厂默认（原始对照）","1024","512","256");budget.setSelection(2);
@@ -99,10 +98,10 @@ public class LabActivity extends Activity {
  label("图片输入",16);resolution=spinner("原图（不主动缩放）","长边1536","长边1024","长边768");
  label("输出Token上限",16);limit=spinner("512","1024","2048");limit.setSelection(1);
  speech=new CheckBox(this);speech.setText("离线流式朗读");speech.setChecked(true);root.addView(speech);controls.add(speech);
- auto=new CheckBox(this);auto.setText("拍照或选图后自动识别");auto.setChecked(true);root.addView(auto);controls.add(auto);
+ auto=new CheckBox(this);auto.setText("拍照或选图后自动进行本地视觉理解");auto.setChecked(true);root.addView(auto);controls.add(auto);
  prompt=new EditText(this);prompt.setText(OCR);prompt.setMinLines(2);root.addView(prompt);controls.add(prompt);
  button("恢复当前模型推荐识别指令",()->prompt.setText(defaultPrompt()),true);
- recordText=new CheckBox(this);recordText.setText("将识别正文写入本地诊断日志（可用于准确率对比）");recordText.setChecked(false);root.addView(recordText);controls.add(recordText);
+ recordText=new CheckBox(this);recordText.setText("将模型回答写入本地诊断日志（默认关闭）");recordText.setChecked(false);root.addView(recordText);controls.add(recordText);
  button("标准长文测试（出师表开头）",()->{prompt.setText("请背诵《出师表》第一段原文，不要解释。");run(false);},true);
  button("标准原文复述测试",()->{prompt.setText("逐字复述下列文字，不增加任何内容："+TEST_COPY);run(false);},true);
  button("手机原相机拍照",this::photo,true);button("选择相册原图",()->pick(12,"image/*"),true);info=label("未选图",15);
@@ -114,8 +113,8 @@ public class LabActivity extends Activity {
  sampler.scheduleWithFixedDelay(this::sample,2,2,TimeUnit.SECONDS);
  tts=new TextToSpeech(this,r->ui(()->{if(r==TextToSpeech.SUCCESS&&tts!=null){try{Voice best=null;for(Voice v:tts.getVoices())if(!v.isNetworkConnectionRequired()&&"zh".equals(v.getLocale().getLanguage())&&(best==null||v.getQuality()>best.getQuality()))best=v;voiceReady=best!=null&&tts.setVoice(best)==TextToSpeech.SUCCESS;}catch(Exception ignored){}
  tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String id){if(!id.startsWith(generation.get()+":"))return;long ms=now()-startClock.get();if(firstAudio.compareAndSet(-1,ms))ui(()->log("tts_on_start_ms="+ms+" callback_only=true"));}public void onDone(String id){}public void onError(String id){ui(()->log("tts_error"));}});}log("offline_tts_ready="+voiceReady);}));
- log("SESSION v=0.1.5 soc="+Build.SOC_MODEL+" sdk="+Build.VERSION.SDK_INT+" runtime=171527522610996f5f0acf12334e185156ca8f44");
- log("revision="+manifest.optString("revision")+" multi-model CPU/Vulkan experiment; timing starts at recognition request, not shutter");
+ log("SESSION v=0.1.0 soc="+Build.SOC_MODEL+" sdk="+Build.VERSION.SDK_INT+" runtime=171527522610996f5f0acf12334e185156ca8f44 offline_import_only=1");
+ log("model="+manifest.optString("id")+" revision="+manifest.optString("revision")+" Arm Qwen3-VL-2B offline-only experiment; external downloads disabled; local loopback inference only");
  modelChoice.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){} public void onItemSelected(AdapterView<?> p,View v,int pos,long id){if(busy||pos==modelIndex)return;try{manifest=modelSets.getJSONObject(pos);weights=manifest.getJSONArray("files");modelIndex=pos;prompt.setText(defaultPrompt());log("MODEL_SELECTED id="+manifest.getString("id")+" revision="+manifest.getString("revision"));refresh();}catch(Exception ex){status.setText(ex.toString());}}});
  refresh();lock(false);
  }
@@ -134,7 +133,6 @@ public class LabActivity extends Activity {
  }
  void accept(File f){BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getPath(),o);if(o.outWidth<=0||o.outHeight<=0){f.delete();status.setText("图片无法解码");return;}if(selected!=null&&!selected.equals(f))selected.delete();selected=f;info.setText(o.outWidth+" × "+o.outHeight+" · "+f.length()+" bytes");status.setText("已选图");if(auto.isChecked())run(true);}
  void check()throws IOException{if(canceled.get()||dead)throw new InterruptedIOException("用户停止");}
- void download(){if(busy)return;canceled.set(false);lock(true);worker.execute(()->{try{release();for(int i=0;i<2;i++){if(ready(i))continue;JSONObject m=weights.getJSONObject(i);String url="https://huggingface.co/"+manifest.getString("repo")+"/resolve/"+manifest.getString("revision")+"/"+m.getString("name");HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();c.setConnectTimeout(30000);c.setReadTimeout(30000);c.setInstanceFollowRedirects(true);active=c;try{if(c.getResponseCode()!=200||!"https".equals(c.getURL().getProtocol()))throw new IOException("下载 HTTP "+c.getResponseCode());try(InputStream in=c.getInputStream()){writeModel(i,in);}}finally{active=null;c.disconnect();}}ui(()->{refresh();lock(false);});}catch(Throwable t){fail(t);}});}
  void writeModel(int i,InputStream in)throws Exception{JSONObject m=weights.getJSONObject(i);long size=m.getLong("bytes");if(in==null)throw new IOException("无法读取模型");if(models.getUsableSpace()<size+64L*1024*1024)throw new IOException("存储不足");
  File f=model(i),tmp=new File(models,f.getName()+".part");MessageDigest digest=MessageDigest.getInstance("SHA-256");long count=0,last=0;byte[] buf=new byte[262144];
  try{try(OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){int n;while((n=in.read(buf))!=-1){check();count+=n;if(count>size)throw new IOException("模型大小不匹配");out.write(buf,0,n);digest.update(buf,0,n);if(now()-last>500){last=now();state("模型 "+(i+1)+"/2："+(count*100/size)+"%");}}}
@@ -157,7 +155,7 @@ public class LabActivity extends Activity {
  vkdrain.setDaemon(true);vkdrain.start();
  try{if(!vkprobe.waitFor(30,TimeUnit.SECONDS)){vkprobe.destroyForcibly();throw new IOException("Vulkan设备探测超时");}vkdrain.join(2000);String report=vkout.toString("UTF-8");log("VULKAN_PROBE exit="+vkprobe.exitValue()+" "+report.replaceAll("[\\r\\n]+"," | "));if(vkprobe.exitValue()!=0||!report.contains("Vulkan0")||!report.toLowerCase(Locale.ROOT).matches("(?s).*(mali|immortalis).*"))throw new IOException("未确认Mali Vulkan设备，拒绝自动退回CPU");}finally{if(vkprobe.isAlive())vkprobe.destroyForcibly();}
  }
- ArrayList<String> args=new ArrayList<>(Arrays.asList(exe,"-m",model(0).getAbsolutePath(),"--mmproj",model(1).getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-t",String.valueOf(n),"-c","4096","-np","1"));
+ ArrayList<String> args=new ArrayList<>(Arrays.asList(exe,"-m",model(0).getAbsolutePath(),"--mmproj",model(1).getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","--jinja","-t",String.valueOf(n),"-c","4096","-np","1"));
  if(e<2){args.addAll(Arrays.asList("-ngl","0","--no-mmproj-offload"));}else{args.addAll(Arrays.asList("--device",e==2?"none":gpuDevice,"-ngl",e==2?"0":"99","--mmproj-device",gpuDevice,"--mmproj-offload","--fit","off"));}
  if(vbudget>0){args.add("--image-max-tokens");args.add(String.valueOf(vbudget));}
  ProcessBuilder pb=new ProcessBuilder(args);if(e>=2)pb.environment().put("QDIAG_EXPECT_VISION_GPU","1");pb.redirectErrorStream(true);pb.directory(getCacheDir());java.lang.Process p=pb.start();server=p;final int launch=launchCounter.incrementAndGet();launchId=launch;nativePid=0;log("server_spawned engine="+e+" requested_vision="+(e>=2?"Vulkan0":"CPU")+" requested_llm="+(e==3?"Vulkan0":"CPU")+" threads="+n+" process="+procState(p));
@@ -194,7 +192,7 @@ public class LabActivity extends Activity {
  return s.put("temperature",image?0.7:1.0).put("top_k",image?20:40).put("top_p",image?0.8:1.0).put("repeat_penalty",profile==3?1.1:1.0).put("presence_penalty",image?1.5:2.0).put("frequency_penalty",0.0).put("min_p",0.0).put("seed",42);
  }
  static int repeatedSpan(String text){int best=0,n=text.length();for(int len=3;len<=Math.min(100,n/3);len++){int chain=0;for(int i=len;i<n;i++){if(text.charAt(i)==text.charAt(i-len)){chain++;if(chain>=2*len)best=Math.max(best,chain+len);}else chain=0;}}return best;}
- void run(boolean image){if(busy)return;try{if(!ready(0)||!ready(1)){status.setText("请先下载或导入模型");return;}}catch(Exception e){status.setText(e.toString());return;}if(image&&selected==null){status.setText("请先选择图片");return;}
+ void run(boolean image){if(busy)return;try{if(!ready(0)||!ready(1)){status.setText("请先导入两份模型 GGUF 文件");return;}}catch(Exception e){status.setText(e.toString());return;}if(image&&selected==null){status.setText("请先选择图片");return;}
  final File f=selected;final int eidx=engine.getSelectedItemPosition(),vbudget=new int[]{0,1024,512,256}[budget.getSelectedItemPosition()],profile=sampling.getSelectedItemPosition();final int n=Integer.parseInt(threads.getSelectedItem().toString()),cap=new int[]{0,1536,1024,768}[resolution.getSelectedItemPosition()],max=Integer.parseInt(limit.getSelectedItem().toString());final String q=prompt.getText().toString().trim();if(q.isEmpty()){status.setText("请输入指令");return;}
  final boolean enabled=speech.isChecked(),saveText=recordText.isChecked();final String modelId=manifest.optString("id");final int g=generation.incrementAndGet();final long start=now();activeRun=g;startClock.set(start);firstAudio.set(-1);firstQueue=-1;speechBuffer.setLength(0);if(tts!=null)tts.stop();output.setText("");canceled.set(false);lock(true);status.setText("准备中…");phase("begin");measuring=true;log("BEGIN model="+modelId+" revision="+manifest.optString("revision")+" engine="+eidx+" budget="+vbudget+" profile="+profile+" image="+image+" cap="+cap+" threads="+n+" max_tokens="+max+" prompt_chars="+q.length()+mem());
  worker.execute(()->{long prep=0,load=0,first=-1,dispatch=0;int bytes=0;String finish="unknown";JSONObject timing=null,usage=null;boolean reused=server!=null&&server.isAlive()&&loadedThreads==n&&loadedEngine==eidx&&loadedBudget==vbudget&&loadedModel==modelIndex;HttpURLConnection c=null;
