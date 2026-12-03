@@ -195,7 +195,9 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
                 )
                 rawCandidateCount = extracted.first
                 candidateTruncated = extracted.second
-                val classAware = classAwareNms(extracted.third)
+                val nmsResult = classAwareNms(extracted.third)
+                if (nmsResult.second) candidateTruncated = true
+                val classAware = nmsResult.first
                 if (classAware.size > MAX_POST_NMS_CANDIDATES) {
                     candidateTruncated = true
                     finalCandidates = classAware.sortedByDescending { it.confidence }
@@ -336,8 +338,9 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
         return Triple(rawCandidateCount, truncated, candidateBuffer)
     }
 
-    private fun classAwareNms(candidates: List<Detection>): List<Detection> {
+    private fun classAwareNms(candidates: List<Detection>): Pair<List<Detection>, Boolean> {
         val kept = ArrayList<Detection>()
+        var truncated = false
         val byClass = candidates.groupBy { it.classId }
         for (classCandidates in byClass.values) {
             val ordered = classCandidates.sortedByDescending { it.confidence }
@@ -352,12 +355,15 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
                 }
                 if (!suppressed) {
                     classKept += candidate
-                    if (classKept.size >= MAX_PER_CLASS) break
+                    if (classKept.size >= MAX_PER_CLASS) {
+                        if (ordered.size > classKept.size) truncated = true
+                        break
+                    }
                 }
             }
             kept.addAll(classKept)
         }
-        return kept.sortedByDescending { it.confidence }
+        return Pair(kept.sortedByDescending { it.confidence }, truncated)
     }
 
     private fun groupCandidates(candidates: List<Detection>): List<DetectionGroup> {
