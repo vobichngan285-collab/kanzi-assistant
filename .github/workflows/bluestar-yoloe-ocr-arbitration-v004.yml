@@ -104,7 +104,7 @@ jobs:
               "assets":provenance,
               "weights_modified":False,
               "dictionary_modified":False
-          },ensure_ascii=False,indent=2)+"\\n")
+          },ensure_ascii=False,indent=2)+"\n")
           print(json.dumps(provenance,indent=2))
           PY
 
