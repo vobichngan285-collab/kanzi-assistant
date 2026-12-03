@@ -16,6 +16,7 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.widget.Button
 import android.widget.ImageView
@@ -52,37 +53,15 @@ private const val LOW_THRESHOLD = 0.30f
 private const val HIGH_THRESHOLD = 0.60f
 private const val SAME_CLASS_NMS_IOU = 0.70f
 private const val CROSS_CLASS_GROUP_IOU = 0.50f
-private const val MAX_CLASSES_PER_ANCHOR = 5
 private const val MAX_PRE_NMS_CANDIDATES = 20000
 private const val MAX_POST_NMS_CANDIDATES = 1000
 private const val MAX_PER_CLASS = 100
-
-data class Detection(
-    val classId: Int,
-    val name: String,
-    val confidence: Float,
-    val left: Float,
-    val top: Float,
-    val right: Float,
-    val bottom: Float,
-    val anchorIndex: Int
-)
-
-data class DetectionGroup(
-    val candidates: List<Detection>,
-    val classCandidates: List<Detection>,
-    val left: Float,
-    val top: Float,
-    val right: Float,
-    val bottom: Float,
-    val state: String,
-    val label: String
-)
 
 data class InferenceOutput(
     val annotated: Bitmap,
     val candidates: List<Detection>,
     val groups: List<DetectionGroup>,
+    val sceneContextCandidates: List<Detection>,
     val rawCandidateCount: Long,
     val candidateTruncated: Boolean,
     val onnxMs: Long,
@@ -164,6 +143,7 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
         var candidateTruncated = false
         var finalCandidates: List<Detection> = emptyList()
         var groups: List<DetectionGroup> = emptyList()
+        var sceneContextCandidates: List<Detection> = emptyList()
 
         try {
             val inferenceStarted = SystemClock.elapsedRealtime()
@@ -205,7 +185,9 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
                 } else {
                     finalCandidates = classAware
                 }
-                groups = groupCandidates(finalCandidates)
+                val grouping = CandidatePolicy.groupCandidates(finalCandidates, sourceWidth, sourceHeight)
+                groups = grouping.objectGroups
+                sceneContextCandidates = grouping.sceneContextCandidates
                 postprocessMs = SystemClock.elapsedRealtime() - postStarted
             }
         } finally {
@@ -222,6 +204,7 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
             candidateTruncated,
             finalCandidates,
             groups,
+            sceneContextCandidates,
             onnxMs,
             postprocessMs
         )
@@ -233,6 +216,7 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
             candidateTruncated,
             finalCandidates,
             groups,
+            sceneContextCandidates,
             onnxMs,
             postprocessMs
         )
@@ -240,6 +224,7 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
             annotated = annotated,
             candidates = finalCandidates,
             groups = groups,
+            sceneContextCandidates = sceneContextCandidates,
             rawCandidateCount = rawCandidateCount,
             candidateTruncated = candidateTruncated,
             onnxMs = onnxMs,
@@ -262,7 +247,7 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
         val channelCount = shape[1].toInt()
         val anchorCount = shape[2].toInt()
         val classStart = 4
-        val candidateBuffer = ArrayList<Detection>()
+        val candidateBuffer = ArrayList<Detection>(1024)
         var rawCandidateCount = 0L
         var truncated = false
 
@@ -275,47 +260,22 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
                 !width.isFinite() || !height.isFinite() ||
                 width <= 0f || height <= 0f) continue
 
-            val topScores = FloatArray(MAX_CLASSES_PER_ANCHOR) { LOW_THRESHOLD - 0.0001f }
-            val topIds = IntArray(MAX_CLASSES_PER_ANCHOR) { -1 }
-            var aboveThreshold = 0
+            val modelLeft = centerX - width / 2f
+            val modelTop = centerY - height / 2f
+            val modelRight = centerX + width / 2f
+            val modelBottom = centerY + height / 2f
+            val left = ((modelLeft - padLeft) / scale).coerceIn(0f, sourceWidth.toFloat())
+            val top = ((modelTop - padTop) / scale).coerceIn(0f, sourceHeight.toFloat())
+            val right = ((modelRight - padLeft) / scale).coerceIn(0f, sourceWidth.toFloat())
+            val bottom = ((modelBottom - padTop) / scale).coerceIn(0f, sourceHeight.toFloat())
+            if (right <= left || bottom <= top) continue
 
             for (classId in 0 until CLASS_COUNT) {
                 val channel = classStart + classId
                 if (channel >= channelCount) break
                 val score = values.get(channel * anchorCount + anchor)
                 if (!score.isFinite() || score < LOW_THRESHOLD) continue
-                aboveThreshold++
-                for (slot in 0 until MAX_CLASSES_PER_ANCHOR) {
-                    if (score > topScores[slot]) {
-                        for (move in MAX_CLASSES_PER_ANCHOR - 1 downTo slot + 1) {
-                            topScores[move] = topScores[move - 1]
-                            topIds[move] = topIds[move - 1]
-                        }
-                        topScores[slot] = score
-                        topIds[slot] = classId
-                        break
-                    }
-                }
-            }
-
-            rawCandidateCount += aboveThreshold.toLong()
-            if (aboveThreshold > MAX_CLASSES_PER_ANCHOR) truncated = true
-
-            for (slot in 0 until MAX_CLASSES_PER_ANCHOR) {
-                val classId = topIds[slot]
-                val score = topScores[slot]
-                if (classId < 0 || score < LOW_THRESHOLD) continue
-
-                val modelLeft = centerX - width / 2f
-                val modelTop = centerY - height / 2f
-                val modelRight = centerX + width / 2f
-                val modelBottom = centerY + height / 2f
-                val left = ((modelLeft - padLeft) / scale).coerceIn(0f, sourceWidth.toFloat())
-                val top = ((modelTop - padTop) / scale).coerceIn(0f, sourceHeight.toFloat())
-                val right = ((modelRight - padLeft) / scale).coerceIn(0f, sourceWidth.toFloat())
-                val bottom = ((modelBottom - padTop) / scale).coerceIn(0f, sourceHeight.toFloat())
-                if (right <= left || bottom <= top) continue
-
+                rawCandidateCount++
                 candidateBuffer += Detection(
                     classId = classId,
                     name = labels[classId] ?: "class_" + classId,
@@ -329,6 +289,8 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
             }
         }
 
+        // 568 candidates were observed on the reference photo. Keep all normal
+        // candidates; this cap is only an emergency memory guard for pathological frames.
         if (candidateBuffer.size > MAX_PRE_NMS_CANDIDATES) {
             truncated = true
             val bounded = candidateBuffer.sortedByDescending { it.confidence }
@@ -348,7 +310,7 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
             for (candidate in ordered) {
                 var suppressed = false
                 for (existing in classKept) {
-                    if (intersectionOverUnion(candidate, existing) > SAME_CLASS_NMS_IOU) {
+                    if (CandidatePolicy.intersectionOverUnion(candidate, existing) > SAME_CLASS_NMS_IOU) {
                         suppressed = true
                         break
                     }
@@ -364,80 +326,6 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
             kept.addAll(classKept)
         }
         return Pair(kept.sortedByDescending { it.confidence }, truncated)
-    }
-
-    private fun groupCandidates(candidates: List<Detection>): List<DetectionGroup> {
-        if (candidates.isEmpty()) return emptyList()
-        val parent = IntArray(candidates.size) { it }
-
-        fun find(value: Int): Int {
-            var current = value
-            while (parent[current] != current) {
-                parent[current] = parent[parent[current]]
-                current = parent[current]
-            }
-            return current
-        }
-
-        fun union(first: Int, second: Int) {
-            val rootA = find(first)
-            val rootB = find(second)
-            if (rootA != rootB) parent[rootB] = rootA
-        }
-
-        for (first in candidates.indices) {
-            for (second in first + 1 until candidates.size) {
-                if (intersectionOverUnion(candidates[first], candidates[second]) > CROSS_CLASS_GROUP_IOU) {
-                    union(first, second)
-                }
-            }
-        }
-
-        val components = LinkedHashMap<Int, MutableList<Detection>>()
-        for (index in candidates.indices) {
-            components.getOrPut(find(index)) { ArrayList() }.add(candidates[index])
-        }
-
-        return components.values.map { members ->
-            val byClass = members.groupBy { it.classId }
-                .values
-                .map { sameClass -> sameClass.maxBy { it.confidence } }
-                .sortedByDescending { it.confidence }
-            val state = when {
-                byClass.size > 1 -> "AMBIGUOUS"
-                byClass.first().confidence >= HIGH_THRESHOLD -> "HIGH_SINGLE"
-                else -> "LOW_SINGLE"
-            }
-            val label = when (state) {
-                "HIGH_SINGLE" -> "高置信候选：" + byClass.first().name + " " + percent(byClass.first().confidence)
-                "LOW_SINGLE" -> "疑似目标：" + byClass.first().name + " " + percent(byClass.first().confidence)
-                else -> "识别有歧义：" + byClass.take(4).joinToString(" / ") {
-                    it.name + " " + percent(it.confidence)
-                }
-            }
-            DetectionGroup(
-                candidates = members.sortedByDescending { it.confidence },
-                classCandidates = byClass,
-                left = members.minOf { it.left },
-                top = members.minOf { it.top },
-                right = members.maxOf { it.right },
-                bottom = members.maxOf { it.bottom },
-                state = state,
-                label = label
-            )
-        }.sortedByDescending { group -> group.classCandidates.first().confidence }
-    }
-
-    private fun intersectionOverUnion(first: Detection, second: Detection): Float {
-        val left = max(first.left, second.left)
-        val top = max(first.top, second.top)
-        val right = min(first.right, second.right)
-        val bottom = min(first.bottom, second.bottom)
-        val intersection = max(0f, right - left) * max(0f, bottom - top)
-        val areaFirst = max(0f, first.right - first.left) * max(0f, first.bottom - first.top)
-        val areaSecond = max(0f, second.right - second.left) * max(0f, second.bottom - second.top)
-        val union = areaFirst + areaSecond - intersection
-        return if (union > 0f) intersection / union else 0f
     }
 
     private fun percent(value: Float): String = (value * 100f).roundToInt().toString() + "%"
@@ -460,8 +348,8 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
 
         for (group in groups) {
             val color = when (group.state) {
-                "HIGH_SINGLE" -> Color.rgb(0, 160, 85)
-                "LOW_SINGLE" -> Color.rgb(20, 110, 190)
+                "VISUAL_SINGLE_HIGH" -> Color.rgb(0, 160, 85)
+                "VISUAL_SINGLE_LOW" -> Color.rgb(20, 110, 190)
                 else -> Color.rgb(220, 135, 0)
             }
             boxPaint.color = color
@@ -497,40 +385,52 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
         candidateTruncated: Boolean,
         candidates: List<Detection>,
         groups: List<DetectionGroup>,
+        sceneContextCandidates: List<Detection>,
         onnxMs: Long,
         postprocessMs: Long
     ): String {
         return buildString {
-            appendLine("模型：yoloe-26n-seg-pf.pt（官方原版导出）")
+            appendLine("模型：yoloe-26n-seg-pf.pt（官方原版权重）")
             appendLine("输出：raw one-to-many / nms=None / Android 多类别候选解码")
             appendLine("阈值：low=0.30 / high=0.60")
-            appendLine("同类 NMS IoU=0.70；跨类别候选分组 IoU>0.50（不互相删除）")
+            appendLine("同类 NMS IoU=0.70；物体分组 IoU>=0.50（seed-based，避免传递链合并）")
+            appendLine("每个物体主候选上限：5 个不同类别；OCR 保留内部候选储备")
             appendLine("输入： " + sourceWidth + " × " + sourceHeight)
             appendLine("原始输出形状： " + rawShape.contentToString())
             appendLine("ONNX 推理： " + onnxMs + " ms")
-            appendLine("手机端后处理： " + postprocessMs + " ms")
+            appendLine("YOLOE 手机端后处理： " + postprocessMs + " ms")
             appendLine("阈值以上原始类别候选： " + rawCandidateCount)
             appendLine("同类 NMS 后保留候选： " + candidates.size)
             appendLine("物体候选组： " + groups.size)
+            appendLine("场景/大区域候选（不进入物体 OCR）： " + sceneContextCandidates.size)
             if (candidateTruncated) {
                 appendLine("注意：候选数量触发安全上限，JSON 中标记 candidate_truncated=true。")
             }
             appendLine()
             if (groups.isEmpty()) {
-                appendLine("未检出置信度达到 0.30 的类别候选。")
+                appendLine("未检出置信度达到 0.30 的具体物体候选。")
             } else {
                 groups.forEachIndexed { index, group ->
                     appendLine((index + 1).toString() + ". " + group.label)
-                    group.classCandidates.take(5).forEach { candidate ->
+                    group.classCandidates.forEach { candidate ->
                         appendLine(
                             "   - " + candidate.name + " " + percent(candidate.confidence) +
                                 "  box=[" + formatBox(candidate) + "]"
                         )
                     }
+                    val reserveCount = (group.allClassCandidates.size - group.classCandidates.size).coerceAtLeast(0)
+                    if (reserveCount > 0) appendLine("   OCR 备用类别：" + reserveCount + " 个（不直接播报）")
+                }
+            }
+            if (sceneContextCandidates.isNotEmpty()) {
+                appendLine()
+                appendLine("场景/大区域候选（保留诊断，不作为独立物体）：")
+                sceneContextCandidates.take(8).forEach {
+                    appendLine("   - " + it.name + " " + percent(it.confidence))
                 }
             }
             appendLine()
-            appendLine("说明：分数是模型置信度，不等同于校准后的真实概率；多类别组不强行选最高分。")
+            appendLine("说明：模型分数不等同于校准后的真实概率；本阶段不在 YOLOE 层强行决定最终身份。")
         }
     }
 
@@ -553,26 +453,28 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
         candidateTruncated: Boolean,
         candidates: List<Detection>,
         groups: List<DetectionGroup>,
+        sceneContextCandidates: List<Detection>,
         onnxMs: Long,
         postprocessMs: Long
     ): String {
         val root = JSONObject()
-        root.put("schema_version", "bluestar-yoloe-multicandidate-0.0.3")
+        root.put("schema_version", "bluestar-yoloe-ocr-arbitration-0.0.4")
         root.put("model", "yoloe-26n-seg-pf.pt")
         root.put("export_mode", "raw_one_to_many_nms_none")
         root.put("image_width", sourceWidth)
         root.put("image_height", sourceHeight)
         root.put("raw_output_shape", JSONArray(rawShape.toList()))
         root.put("onnx_inference_ms", onnxMs)
-        root.put("mobile_postprocess_ms", postprocessMs)
+        root.put("yoloe_postprocess_ms", postprocessMs)
         root.put("low_threshold", LOW_THRESHOLD.toDouble())
         root.put("high_threshold", HIGH_THRESHOLD.toDouble())
         root.put("same_class_nms_iou", SAME_CLASS_NMS_IOU.toDouble())
-        root.put("cross_class_group_iou", CROSS_CLASS_GROUP_IOU.toDouble())
-        root.put("max_classes_per_anchor", MAX_CLASSES_PER_ANCHOR)
+        root.put("object_group_iou", CandidatePolicy.GROUP_IOU.toDouble())
+        root.put("max_primary_classes_per_object", CandidatePolicy.MAX_PRIMARY_CLASSES_PER_OBJECT)
         root.put("raw_candidate_count_ge_low_threshold", rawCandidateCount)
         root.put("retained_candidate_count", candidates.size)
         root.put("object_group_count", groups.size)
+        root.put("scene_context_candidate_count", sceneContextCandidates.size)
         root.put("candidate_truncated", candidateTruncated)
 
         val candidateArray = JSONArray()
@@ -593,39 +495,45 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
         }
         root.put("candidates_after_same_class_nms", candidateArray)
 
+        fun candidateJson(candidate: Detection): JSONObject =
+            JSONObject()
+                .put("class_id", candidate.classId)
+                .put("name", candidate.name)
+                .put("confidence", candidate.confidence.toDouble())
+                .put("anchor_index", candidate.anchorIndex)
+                .put("xyxy", JSONArray(listOf(
+                    candidate.left.toDouble(),
+                    candidate.top.toDouble(),
+                    candidate.right.toDouble(),
+                    candidate.bottom.toDouble()
+                )))
+
         val groupArray = JSONArray()
         for (group in groups) {
-            val classArray = JSONArray()
-            for (candidate in group.classCandidates) {
-                classArray.put(
-                    JSONObject()
-                        .put("class_id", candidate.classId)
-                        .put("name", candidate.name)
-                        .put("confidence", candidate.confidence.toDouble())
-                        .put("anchor_index", candidate.anchorIndex)
-                        .put("xyxy", JSONArray(listOf(
-                            candidate.left.toDouble(),
-                            candidate.top.toDouble(),
-                            candidate.right.toDouble(),
-                            candidate.bottom.toDouble()
-                        )))
-                )
-            }
+            val primary = JSONArray()
+            group.classCandidates.forEach { primary.put(candidateJson(it)) }
+            val reserve = JSONArray()
+            group.allClassCandidates.drop(group.classCandidates.size).forEach { reserve.put(candidateJson(it)) }
             groupArray.put(
                 JSONObject()
                     .put("state", group.state)
                     .put("label", group.label)
-                    .put("group_xyxy", JSONArray(listOf(
+                    .put("roi_xyxy", JSONArray(listOf(
                         group.left.toDouble(),
                         group.top.toDouble(),
                         group.right.toDouble(),
                         group.bottom.toDouble()
                     )))
-                    .put("class_hypotheses", classArray)
+                    .put("primary_candidates_top5", primary)
+                    .put("ocr_reserve_candidates_not_broadcast", reserve)
                     .put("box_count", group.candidates.size)
             )
         }
         root.put("object_groups", groupArray)
+
+        val sceneArray = JSONArray()
+        sceneContextCandidates.forEach { sceneArray.put(candidateJson(it)) }
+        root.put("scene_context_candidates", sceneArray)
         return root.toString(2)
     }
 
@@ -644,6 +552,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var galleryButton: Button
     private lateinit var cameraButton: Button
     private lateinit var copyJsonButton: Button
+    @Volatile private var ocrVerifier: OcrVerifier? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
     private lateinit var root: LinearLayout
     private var resultImage: ImageView? = null
     private var cameraProvider: ProcessCameraProvider? = null
@@ -656,13 +568,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildUi()
-        status.text = "正在加载官方 YOLOE-26n 多候选模型…"
+        initializeSpeech()
+        status.text = "正在加载 YOLOE-26n 和冻结 OpenOCR 模型…"
         worker.execute {
             try {
                 runner = YoloeRunner(this)
+                runOnUiThread { status.text = "YOLOE 已加载，正在初始化 OpenOCR 文字检测与识别…" }
+                ocrVerifier = OcrVerifier(this, dbLongSide = 1600, threads = 4)
                 modelReady = true
                 runOnUiThread {
-                    status.text = "官方原版模型已加载（4,585 类）\n多类别候选模式已启用。"
+                    status.text = "YOLOE 和 OpenOCR 均已就绪（离线模式）。\n每个物体最多显示五个视觉类别候选。"
                     refreshButtons()
                 }
             } catch (t: Throwable) {
@@ -699,8 +614,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        label("蓝星 YOLOE-26n 多候选视觉实验 v0.0.3", 21f)
-        label("官方原版 prompt-free · 4,585 类 · 本地离线推理", 14f)
+        label("蓝星 YOLOE-26n + OpenOCR 仲裁实验 v0.0.4", 21f)
+        label("官方原版 prompt-free · 4,585 类 · OpenOCR v0.1.11 · 本地离线", 14f)
         preview = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -866,25 +781,54 @@ class MainActivity : ComponentActivity() {
     private fun runInference(bitmap: Bitmap) {
         captureButton.isEnabled = false
         galleryButton.isEnabled = false
-        status.text = "YOLOE-26n 原始多类别候选推理中…"
+        status.text = "YOLOE 目标检测与 OpenOCR 文字验证中…"
         worker.execute {
             try {
-                val model = runner ?: error("模型尚未加载")
-                val output = model.infer(bitmap)
+                val model = runner ?: error("YOLOE 模型尚未加载")
+                val yoloOutput = model.infer(bitmap)
+                val ocrOutput = try {
+                    (ocrVerifier ?: error("OpenOCR 尚未初始化"))
+                        .recognize(bitmap, yoloOutput.groups)
+                } catch (t: Throwable) {
+                    OcrRunResult(
+                        groupEvidence = List(yoloOutput.groups.size) { GroupOcrEvidence(emptyList(), 0) },
+                        detectorBoxCount = 0,
+                        dbMs = 0,
+                        recognitionMs = 0,
+                        totalMs = 0,
+                        error = t.message ?: t.javaClass.simpleName
+                    )
+                }
+                val decisions = yoloOutput.groups.mapIndexed { index, group ->
+                    OcrArbitrator.decide(
+                        group,
+                        ocrOutput.groupEvidence.getOrNull(index) ?: GroupOcrEvidence(emptyList(), 0)
+                    )
+                }
+                val summary = buildIntegratedSummary(yoloOutput, ocrOutput, decisions)
+                val json = buildIntegratedJson(yoloOutput, ocrOutput, decisions, summary)
+                val speech = if (decisions.isEmpty()) {
+                    "没有发现可以确认的具体物体。"
+                } else {
+                    decisions.take(5).joinToString("。") { it.speechText }
+                }
                 runOnUiThread {
                     resultImage?.let { root.removeView(it) }
                     val imageView = ImageView(this).apply {
                         adjustViewBounds = true
-                        setImageBitmap(output.annotated)
+                        setImageBitmap(yoloOutput.annotated)
                     }
                     val imageIndex = root.indexOfChild(resultsText)
                     root.addView(imageView, imageIndex)
                     resultImage = imageView
-                    lastJson = output.json
-                    status.text = "识别完成：" + output.groups.size + " 组物体候选，ONNX " +
-                        output.onnxMs + " ms，后处理 " + output.postprocessMs + " ms。"
-                    resultsText.text = output.summary
+                    lastJson = json
+                    status.text = "完成：物体组 " + yoloOutput.groups.size +
+                        "，OCR 文字框 " + ocrOutput.detectorBoxCount +
+                        "；YOLOE " + yoloOutput.onnxMs + " ms，后处理 " +
+                        yoloOutput.postprocessMs + " ms，OCR " + ocrOutput.totalMs + " ms。"
+                    resultsText.text = summary
                     refreshButtons()
+                    speakResult(speech)
                 }
             } catch (t: Throwable) {
                 runOnUiThread {
@@ -896,6 +840,128 @@ class MainActivity : ComponentActivity() {
                 bitmap.recycle()
             }
         }
+    }
+
+    private fun buildIntegratedSummary(
+        output: InferenceOutput,
+        ocr: OcrRunResult,
+        decisions: List<ArbitrationResult>
+    ): String = buildString {
+        appendLine(output.summary)
+        appendLine()
+        appendLine("===== OpenOCR 文字验证 =====")
+        appendLine("OCR 基线：蓝星 OpenOCR v0.1.11 冻结模型资产；CPU ONNX Runtime")
+        appendLine("DB 检测长边：1600；文字框：" + ocr.detectorBoxCount)
+        appendLine("文字检测耗时：" + ocr.dbMs + " ms；文字识别耗时：" +
+            ocr.recognitionMs + " ms；OCR 总耗时：" + ocr.totalMs + " ms")
+        if (ocr.error != null) appendLine("OCR 错误：" + ocr.error)
+        if (decisions.isEmpty()) {
+            appendLine("没有可供 OCR 验证的具体物体候选。")
+        } else {
+            decisions.forEachIndexed { index, decision ->
+                val evidence = ocr.groupEvidence.getOrNull(index) ?: GroupOcrEvidence(emptyList(), 0)
+                appendLine()
+                appendLine("物体 " + (index + 1) + "：")
+                appendLine("  视觉 Top " + output.groups[index].classCandidates.size + "：")
+                output.groups[index].classCandidates.forEach {
+                    appendLine("    - " + it.name + " " + percent(it.confidence))
+                }
+                appendLine("  OCR 文字：" + evidence.text.ifBlank { "未读到可用文字" })
+                if (evidence.lines.isNotEmpty()) {
+                    appendLine("  OCR 平均字符分数：" + percent(evidence.meanConfidence))
+                }
+                appendLine("  仲裁状态：" + decision.state)
+                appendLine("  最终判断：" + decision.displayLabel.ifBlank { "暂不确认" })
+                if (decision.promotedFromReserve) appendLine("  说明：OCR 从视觉备用类别中找到了匹配项。")
+                appendLine("  播报内容：" + decision.speechText)
+            }
+        }
+        if (output.sceneContextCandidates.isNotEmpty()) {
+            appendLine()
+            appendLine("场景/大区域候选（不作为物体 OCR ROI）：")
+            output.sceneContextCandidates.take(8).forEach {
+                appendLine("  - " + it.name + " " + percent(it.confidence))
+            }
+        }
+        appendLine()
+        appendLine("注意：视觉与 OCR 分数均不是校准后的真实概率。文字不匹配或置信度不足时，不强行确认物体身份。")
+    }
+
+    private fun buildIntegratedJson(
+        output: InferenceOutput,
+        ocr: OcrRunResult,
+        decisions: List<ArbitrationResult>,
+        summary: String
+    ): String {
+        val rootJson = JSONObject(output.json)
+        rootJson.put("schema_version", "bluestar-yoloe-openocr-arbitration-0.0.4")
+        rootJson.put("ocr_engine", "BlueStar OpenOCR frozen v0.1.11 / ONNX Runtime CPU")
+        rootJson.put("ocr_db_long_side", 1600)
+        rootJson.put("ocr_detector_box_count", ocr.detectorBoxCount)
+        rootJson.put("ocr_db_ms", ocr.dbMs)
+        rootJson.put("ocr_recognition_ms", ocr.recognitionMs)
+        rootJson.put("ocr_total_ms", ocr.totalMs)
+        rootJson.put("ocr_error", ocr.error ?: JSONObject.NULL)
+        val arbitration = JSONArray()
+        for (index in output.groups.indices) {
+            val evidence = ocr.groupEvidence.getOrNull(index) ?: GroupOcrEvidence(emptyList(), 0)
+            val decision = decisions.getOrNull(index)
+            val lines = JSONArray()
+            evidence.lines.forEach { line ->
+                lines.put(
+                    JSONObject()
+                        .put("text", line.text)
+                        .put("confidence", line.confidence.toDouble())
+                        .put("min_confidence", line.minConfidence.toDouble())
+                        .put("xyxy", JSONArray(listOf(
+                            line.left.toDouble(), line.top.toDouble(),
+                            line.right.toDouble(), line.bottom.toDouble()
+                        )))
+                )
+            }
+            arbitration.put(
+                JSONObject()
+                    .put("group_index", index)
+                    .put("ocr_text", evidence.text)
+                    .put("ocr_mean_confidence", evidence.meanConfidence.toDouble())
+                    .put("ocr_lines", lines)
+                    .put("decision_state", decision?.state ?: "UNAVAILABLE")
+                    .put("final_class", decision?.selected?.name ?: JSONObject.NULL)
+                    .put("final_display_label", decision?.displayLabel ?: "")
+                    .put("promoted_from_ocr_reserve", decision?.promotedFromReserve ?: false)
+                    .put("spoken_text", decision?.speechText ?: "")
+            )
+        }
+        rootJson.put("ocr_arbitration", arbitration)
+        rootJson.put("tts_summary", decisions.take(5).joinToString("。") { it.speechText })
+        rootJson.put("summary", summary)
+        return rootJson.toString(2)
+    }
+
+    private fun initializeSpeech() {
+        tts = TextToSpeech(this) { result ->
+            if (isDestroyed) return@TextToSpeech
+            if (result == TextToSpeech.SUCCESS) {
+                val language = tts?.setLanguage(Locale.SIMPLIFIED_CHINESE)
+                ttsReady = language != TextToSpeech.LANG_MISSING_DATA &&
+                    language != TextToSpeech.LANG_NOT_SUPPORTED
+                if (ttsReady) {
+                    pendingSpeech?.let {
+                        pendingSpeech = null
+                        speakResult(it)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun speakResult(text: String) {
+        if (text.isBlank()) return
+        if (!ttsReady) {
+            pendingSpeech = text
+            return
+        }
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bluestar-yoloe-v004")
     }
 
     override fun onRequestPermissionsResult(
@@ -914,8 +980,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         cameraProvider?.unbindAll()
-        worker.execute { runCatching { runner?.close() } }
+        worker.execute {
+            runCatching { ocrVerifier?.close() }
+            runCatching { runner?.close() }
+        }
         worker.shutdown()
+        runCatching { tts?.stop() }
+        runCatching { tts?.shutdown() }
         super.onDestroy()
     }
 }
