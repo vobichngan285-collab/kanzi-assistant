@@ -1,0 +1,145 @@
+name: BlueStar Official YOLOE-26n Prompt-Free Android v0.0.2
+
+on:
+  push:
+    branches:
+      - exp/bluestar-smart-finder-yoloe-v002-official-defaults-20261203
+    paths:
+      - 'yoloe-android-lab/**'
+      - 'yoloe-lab/export_official_pf_android.py'
+      - '.github/workflows/bluestar-yoloe-original-phone-v002.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bluestar-yoloe-original-phone-v002
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: yoloe-lab/requirements.txt
+
+      - name: Install pinned official YOLOE export dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install -r yoloe-lab/requirements.txt
+          python -m pip freeze > export-environment.txt
+
+      - name: Download official untouched YOLOE-26n prompt-free checkpoint
+        run: |
+          set -euo pipefail
+          mkdir -p yoloe-android-lab/model-source yoloe-android-lab/smoke
+          curl -fL --retry 4 --retry-delay 3 --connect-timeout 20 --max-time 900 \
+            https://github.com/ultralytics/assets/releases/download/v8.4.0/yoloe-26n-seg-pf.pt \
+            -o yoloe-android-lab/model-source/yoloe-26n-seg-pf.pt
+          test -s yoloe-android-lab/model-source/yoloe-26n-seg-pf.pt
+          sha256sum yoloe-android-lab/model-source/yoloe-26n-seg-pf.pt | tee yoloe-android-lab/model-source/checkpoint.sha256
+          curl -fL --retry 4 --retry-delay 2 https://ultralytics.com/images/bus.jpg -o yoloe-android-lab/smoke/bus.jpg
+          curl -fL --retry 4 --retry-delay 2 \
+            https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5d/Restroom_signs.jpg/960px-Restroom_signs.jpg \
+            -o yoloe-android-lab/smoke/restroom-signs.jpg
+          file yoloe-android-lab/smoke/*.jpg
+
+      - name: Export official checkpoint and validate ONNX parity on host
+        run: |
+          set -euo pipefail
+          python yoloe-lab/export_official_pf_android.py \
+            --checkpoint yoloe-android-lab/model-source/yoloe-26n-seg-pf.pt \
+            --output yoloe-android-lab/generated \
+            --smoke-dir yoloe-android-lab/smoke
+          mkdir -p yoloe-android-lab/app/src/main/assets
+          cp yoloe-android-lab/generated/yoloe-26n-seg-pf.onnx yoloe-android-lab/app/src/main/assets/
+          cp yoloe-android-lab/generated/labels.json yoloe-android-lab/app/src/main/assets/
+          cp yoloe-android-lab/generated/MODEL_PROVENANCE.txt yoloe-android-lab/generated/export-report.json yoloe-android-lab/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Install Android SDK 36
+        run: |
+          set -euo pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Build isolated YOLOE Android APK
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --max-workers=2 -p yoloe-android-lab :app:assembleRelease
+
+      - name: Verify APK, permissions, model and official labels
+        run: |
+          set -euo pipefail
+          APK=yoloe-android-lab/app/build/outputs/apk/release/app-release.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.yoloelab.v002' versionCode='1' versionName='0.0.2'" badging.txt
+          "$BT/aapt" dump permissions "$APK" | tee permissions.txt
+          grep -F android.permission.CAMERA permissions.txt
+          ! grep -F android.permission.INTERNET permissions.txt
+          unzip -Z1 "$APK" > apk-files.txt
+          grep -Fx assets/yoloe-26n-seg-pf.onnx apk-files.txt
+          grep -Fx assets/labels.json apk-files.txt
+          grep -Fx lib/arm64-v8a/libonnxruntime.so apk-files.txt
+          unzip -p "$APK" assets/yoloe-26n-seg-pf.onnx | sha256sum | grep -F "$(jq -r .onnx.sha256 yoloe-android-lab/generated/export-report.json)"
+          unzip -p "$APK" assets/labels.json | sha256sum | grep -F "$(jq -r .labels_sha256 yoloe-android-lab/generated/export-report.json)"
+          mkdir -p release
+          cp "$APK" release/BlueStar_YOLOE26n_PromptFree_0.0.2.apk
+          cp yoloe-android-lab/model-source/yoloe-26n-seg-pf.pt release/
+          cp yoloe-android-lab/model-source/checkpoint.sha256 release/
+          cp yoloe-android-lab/generated/yoloe-26n-seg-pf.onnx release/
+          cp yoloe-android-lab/generated/labels.json yoloe-android-lab/generated/export-report.json yoloe-android-lab/generated/MODEL_PROVENANCE.txt release/
+          cp yoloe-android-lab/README.md release/
+          (cd release && sha256sum *.apk *.pt *.onnx *.json MODEL_PROVENANCE.txt README.md checkpoint.sha256 > SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluestar-yoloe-original-phone-v002
+          path: release/
+          retention-days: 14
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bluestar-yoloe-original-phone-v002
+          path: release
+      - name: Publish installable APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          TAG=bluestar-yoloe-original-pf-phone-v002-20261203
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" \
+              --title "蓝星 YOLOE-26n 官方原版视觉实验 v0.0.2" \
+              --notes "独立安卓实验 APK。使用官方 yoloe-26n-seg-pf.pt 原始权重及 4,585 类内置词表；仅通过 Ultralytics 官方 exporter 转为 ONNX，未训练、微调、剪枝或量化。安装包不含网络权限，手机本地推理。真机效果以 vivo X200 Pro 测试为准。" \
+              --prerelease --draft
+          fi
+          gh release upload "$TAG" release/BlueStar_YOLOE26n_PromptFree_0.0.2.apk release/MODEL_PROVENANCE.txt release/SHA256SUMS.txt --clobber
+          gh release edit "$TAG" --draft=false --prerelease

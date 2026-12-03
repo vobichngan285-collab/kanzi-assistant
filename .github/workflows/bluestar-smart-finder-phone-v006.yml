@@ -1,0 +1,170 @@
+name: BlueStar Smart Finder Phone CPU GPU v0.0.6
+on:
+  push:
+    branches: [exp/bluestar-smart-finder-phone-cpugpu-v006-20261202]
+    paths: ['openocr-lab/**','.github/workflows/bluestar-smart-finder-phone-cpugpu-v006.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: lightbringer/clipper-java
+          ref: 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          path: clipper-upstream
+          persist-credentials: false
+      - name: Generate CameraX phone-camera adapter
+        run: python3 openocr-lab/create_live_phone.py
+      - name: Vendor pinned Clipper Java source
+        run: |
+          set -euo pipefail
+          test "$(git -C clipper-upstream rev-parse HEAD)" = 5ef8c0a467023c495e44e582e9cbd8ca7308a590
+          mkdir -p openocr-lab/app/src/main/java/de/lighti/clipper
+          cp clipper-upstream/Clipper/src/de/lighti/clipper/*.java openocr-lab/app/src/main/java/de/lighti/clipper/
+          cp clipper-upstream/license.txt Clipper-Java-LICENSE.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Reuse verified OpenOCR and detector assets
+        run: |
+          set -euo pipefail
+          BASE=https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-openocr-yolo-columns-v013-20261126
+          ARENA=https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-openocr-arena-v020-20261126
+          curl -fL --retry 3 "$BASE/BlueStar_OpenOCR_Columns_0.1.3.apk" -o previous.apk
+          curl -fL --retry 3 "$BASE/openocr-report.json" -o openocr-report.json
+          curl -fL --retry 3 "$BASE/OpenOCR-LICENSE.txt" -o OpenOCR-LICENSE.txt
+          curl -fL --retry 3 "$ARENA/BlueStar_OpenOCR_Arena_0.2.0.apk" -o arena.apk
+          curl -fL --retry 3 "$ARENA/arena-assets.sha256" -o arena-assets.sha256
+          echo '84441c55b23f621452404df0398a04ae49d84e6e9d95987cc537f7920fa8e890  previous.apk' | sha256sum -c -
+          echo 'f1d36ed055b95ffdc61f42dd9553907e5dd945030d0eae3b42d4ed8e69fc41a1  openocr-report.json' | sha256sum -c -
+          echo 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  OpenOCR-LICENSE.txt' | sha256sum -c -
+          echo '110073c1420e1e4717f772322e310bd1a74eca1245e4bf2a16dfd58fb6f3a364  arena.apk' | sha256sum -c -
+          echo '0d3c036f062b35849bf7d8d87798cd6cff7c70ee4780651814718bd3c6e062e5  arena-assets.sha256' | sha256sum -c -
+          mkdir -p openocr-lab/app/src/main/assets
+          for m in rep.onnx chars.txt; do unzip -p previous.apk "assets/$m" > "openocr-lab/app/src/main/assets/$m"; done
+          unzip -p arena.apk assets/repvit-db.onnx > openocr-lab/app/src/main/assets/repvit-db.onnx
+          grep -E '  repvit-db.onnx$' arena-assets.sha256 > db-asset.sha256
+          cd openocr-lab/app/src/main/assets
+          echo "$(jq -r .rep.onnx_sha256 ../../../../../openocr-report.json)  rep.onnx" | sha256sum -c -
+          echo "$(jq -r .dict_sha256 ../../../../../openocr-report.json)  chars.txt" | sha256sum -c -
+          sha256sum -c ../../../../../db-asset.sha256
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned MNN host validation tools
+        run: |
+          set -euo pipefail
+          python -m pip install numpy==1.26.4 onnx==1.18.0 onnxruntime==1.22.0 pillow==11.3.0
+          python -m pip download --no-deps --only-binary=:all: MNN==3.5.0 -d wheels
+          echo 'ab8ccf74359dec7e9c56e90d0f11a8b589ccebc4ead03bf7e6565558666831a8  '$(find wheels -name '*.whl') | sha256sum -c -
+          python -m pip install wheels/*.whl
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk ninja-build clang
+      - name: Extract exact compact recognizer model and verify projection
+        run: |
+          set -euo pipefail
+          BASE=https://github.com/vobichngan285-collab/kanzi-assistant/releases/download/bluestar-openocr-cooperative-v010-20261128
+          curl -fL --retry 3 "$BASE/BlueStar_OpenOCR_Cooperative_0.1.0.apk" -o cooperative-v010.apk
+          echo '989839856a3ee6f8adae973540407cc2cc85c94d412486c786e053e6da79672f  cooperative-v010.apk' | sha256sum -c -
+          unzip -p cooperative-v010.apk assets/rep-compact.mnn > openocr-lab/app/src/main/assets/rep-compact.mnn
+          echo '576805263c70e6832af51ba6c63bb6813ba381103a2baafdceadb219bded4300  openocr-lab/app/src/main/assets/rep-compact.mnn' | sha256sum -c -
+          python - <<'PY'
+          from pathlib import Path
+          s=Path("openocr-lab/gpu/compact_gate.py").read_text()
+          lines=s.splitlines()
+          matches=[i for i,line in enumerate(lines) if line.startswith('subprocess.run(["mnnconvert",')]
+          assert len(matches)==1
+          lines[matches[0]]='assert sha(target) == "576805263c70e6832af51ba6c63bb6813ba381103a2baafdceadb219bded4300"'
+          Path("compact_gate_pinned.py").write_text("\n".join(lines)+"\n")
+          PY
+          python -u compact_gate_pinned.py
+          echo '576805263c70e6832af51ba6c63bb6813ba381103a2baafdceadb219bded4300  openocr-lab/app/src/main/assets/rep-compact.mnn' | sha256sum -c -
+      - name: Checkout pinned MNN runtime
+        uses: actions/checkout@v4
+        with:
+          repository: alibaba/MNN
+          ref: c35f14f3ab5cb65094863b9a0e888370b027a670
+          path: mnn-src
+          persist-credentials: false
+          submodules: recursive
+      - name: Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+      - name: Build pinned OpenCL runtime and JNI
+        run: bash openocr-lab/gpu/build_android_mnn.sh
+      - name: Build offline APK
+        working-directory: openocr-lab
+        run: gradle --no-daemon --max-workers=2 :app:testReleaseUnitTest :app:assembleRelease
+      - name: Verify and package
+        run: |
+          set -euo pipefail
+          APK=openocr-lab/app/build/outputs/apk/release/app-release.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.smartfinderphone' versionCode='6' versionName='0.0.6'" badging.txt
+          ! grep -F android.permission.INTERNET badging.txt
+          unzip -Z1 "$APK" > archive.txt
+          grep -Fx lib/arm64-v8a/libonnxruntime.so archive.txt
+          grep -Fx lib/arm64-v8a/libopencv_java4.so archive.txt
+          grep -Fx lib/arm64-v8a/libMNN.so archive.txt
+          grep -Fx lib/arm64-v8a/libocr_mnn_jni.so archive.txt
+          grep -Fx lib/arm64-v8a/libc++_shared.so archive.txt
+          grep -Fx assets/rep-compact.mnn archive.txt
+          grep -Fx assets/compact-report.json archive.txt
+          unzip -p "$APK" assets/rep-compact.mnn | sha256sum | grep -F "576805263c70e6832af51ba6c63bb6813ba381103a2baafdceadb219bded4300"
+          ! grep -F libUVCCamera.so archive.txt
+          "$BT/aapt" dump permissions "$APK" | tee permissions.txt
+          ! grep -F android.permission.INTERNET permissions.txt
+          grep -F android.permission.CAMERA permissions.txt
+          grep -F android.permission.FOREGROUND_SERVICE_CAMERA permissions.txt
+          ! grep -E '^lib/(x86|x86_64|armeabi-v7a)/' archive.txt
+          "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest-tree.txt
+          grep -F ':gpu_worker' manifest-tree.txt
+          grep -F 'libOpenCL.so' manifest-tree.txt
+          grep -F 'E: uses-native-library' manifest-tree.txt
+          unzip -p "$APK" assets/rep.onnx | sha256sum | grep -F "$(jq -r .rep.onnx_sha256 openocr-report.json)"
+          ! grep -Fx assets/yolo26n-text.onnx archive.txt
+          unzip -p "$APK" assets/chars.txt | sha256sum | grep -F "$(jq -r .dict_sha256 openocr-report.json)"
+          unzip -p "$APK" assets/repvit-db.onnx | sha256sum | grep -F "$(cut -d ' ' -f1 db-asset.sha256)"
+          mkdir -p release
+          cp "$APK" release/BlueStar_Smart_Finder_Phone_0.0.6.apk
+          cp openocr-lab/README.md openocr-report.json OpenOCR-LICENSE.txt Clipper-Java-LICENSE.txt db-asset.sha256 compact-report.json MNN-LICENSE.txt MNN-diagnostics.patch mean-fix-report.json release/
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-finder-phone-cpugpu-v006
+          path: release/
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: smart-finder-phone-cpugpu-v006
+          path: release
+      - name: Publish phone-camera experiment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          TAG=bluestar-smart-finder-phone-cpugpu-v006-20261202
+          if ! gh release view "$TAG" >/dev/null 2>&1; then gh release create "$TAG" --target "$GITHUB_SHA" --title "蓝星智能找店手机实验版 v0.0.6" --notes "独立手机摄像头关键词搜索优化实验包：保留 CameraX 后置摄像头、蓝星 OpenOCR v0.4.8、原模型/字典/阈值及本地中文 TTS；直接移植冻结离线 v0.1.11 的 CPU6＋MNN 3.5.0 OpenCL GPU Worker 协同识别架构，MIXED_EXACT 原形状双通道调度、NONE_LOW 与 ReduceMean FP32 累加修复；保留 CameraX、DB1280、关键词前缀命中提前停止、原模型和字典、本地 TTS；GPU 不可用时不静默回退 CPU；无网络权限，需 vivo X200 Pro 真机验收。" --prerelease --draft; fi
+          gh release view "$TAG" --json targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha'
+          for i in 1 2 3; do gh release upload "$TAG" release/* && break; test "$i" != 3; sleep 5; done
+          gh release edit "$TAG" --draft=false --prerelease

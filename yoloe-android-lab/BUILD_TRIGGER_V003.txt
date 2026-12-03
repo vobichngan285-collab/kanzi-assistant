@@ -1,0 +1,1 @@
+v0.0.3 build trigger: raw one-to-many ONNX export (nms=None); Android keeps multi-label candidates, performs same-class NMS only, then groups cross-class overlaps without suppressing alternatives.
