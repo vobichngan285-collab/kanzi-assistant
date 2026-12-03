@@ -6,11 +6,11 @@ android {
     namespace = "com.vobich.bluestar.yoloelab"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.vobich.bluestar.yoloelab.v004"
+        applicationId = "com.vobich.bluestar.yoloelab.v005"
         minSdk = 28
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.0.4"
+        versionCode = 5
+        versionName = "0.0.5"
         ndk { abiFilters += "arm64-v8a" }
     }
     compileOptions {
