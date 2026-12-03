@@ -74,8 +74,8 @@ object OcrArbitrator {
         val speech = when {
             top == null -> "文字识别模块暂不可用，当前没有足够证据确认物体身份。"
             group.classCandidates.size > 1 ->
-                "发现一个物体，外观更接近\${displayName(top.name)}，但视觉类别仍有歧义；文字识别模块暂不可用。"
-            else -> "发现疑似\${displayName(top.name)}，但文字识别模块暂不可用，暂不确认。"
+                "发现一个物体，外观更接近${displayName(top.name)}，但视觉类别仍有歧义；文字识别模块暂不可用。"
+            else -> "发现疑似${displayName(top.name)}，但文字识别模块暂不可用，暂不确认。"
         }
         return ArbitrationResult(
             state = "OCR_UNAVAILABLE",
@@ -137,9 +137,9 @@ object OcrArbitrator {
             val promoted = group.classCandidates.none { it.classId == selected.classId }
             val label = displayName(selected.name)
             val state = if (promoted) "OCR_SUPPORTED_RESERVE" else "OCR_PARTIAL_SUPPORTED"
-            val speech = "疑似\${label}。文字只识别到“\${match.matchedText}”，未完整读出名称；视觉候选提供支持，仍需进一步确认。"
+            val speech = "疑似${label}。文字只识别到“${match.matchedText}”，未完整读出名称；视觉候选提供支持，仍需进一步确认。"
             return ArbitrationResult(
-                state=state, selected=selected, displayLabel="疑似\${label}（待复核）",
+                state=state, selected=selected, displayLabel="疑似${label}（待复核）",
                 ocrText=rawText, ocrConfidence=evidence.meanConfidence,
                 promotedFromReserve=promoted, speechText=speech,
                 matchKind="CJK_PREFIX", matchedAlias=match.matchedText, matchCoverage=match.coverage
@@ -163,7 +163,7 @@ object OcrArbitrator {
             }
             reliableText.isNotBlank() -> {
                 state="OCR_UNMATCHED"
-                speech="读到文字“\${reliableText}”，但暂时无法与视觉类别建立可靠对应，物体身份暂不确认。"
+                speech="读到文字“${reliableText}”，但暂时无法与视觉类别建立可靠对应，物体身份暂不确认。"
             }
             else -> {
                 state="NO_TEXT"
@@ -171,8 +171,8 @@ object OcrArbitrator {
                 speech=when {
                     top==null -> "发现一个物体，但没有可用的视觉类别和文字证据。"
                     group.classCandidates.size>1 ->
-                        "发现一个物体，外观更接近\${displayName(top.name)}，但视觉类别仍有歧义，没有读到可确认的文字。"
-                    else -> "发现疑似\${displayName(top.name)}，但没有读到可用于确认的文字。"
+                        "发现一个物体，外观更接近${displayName(top.name)}，但视觉类别仍有歧义，没有读到可确认的文字。"
+                    else -> "发现疑似${displayName(top.name)}，但没有读到可用于确认的文字。"
                 }
             }
         }
@@ -191,7 +191,7 @@ object OcrArbitrator {
         return ArbitrationResult(
             state="OCR_CONFIRMED", selected=selected, displayLabel=label, ocrText=rawText,
             ocrConfidence=confidence, promotedFromReserve=promoted,
-            speechText="识别到\${label}，标签文字为\${reliableText.trim()}。",
+            speechText="识别到${label}，标签文字为${reliableText.trim()}。",
             matchKind="EXACT_ALIAS", matchedAlias=match.alias, matchCoverage=1f
         )
     }
