@@ -3,7 +3,7 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="true" />
     <application
         android:allowBackup="false"
-        android:label="蓝星 YOLOE 原版视觉实验"
+        android:label="蓝星 YOLOE + OpenOCR 智能仲裁实验"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name=".MainActivity"
