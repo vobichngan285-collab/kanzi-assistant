@@ -54,7 +54,7 @@ object ModelCatalog {
             fileName = "yoloe-26n-seg-pf.onnx",
             runtime = RuntimeKind.ONNX_DETECTOR,
             sourceUrl = RELEASE_URL,
-            defaultConfig = "Ultralytics default: imgsz=640, conf=0.25, IoU=0.70, max_det=300; prompt-free"
+            defaultConfig = "Ultralytics default: imgsz=640, conf=0.25, IoU=0.50, max_det=300; prompt-free"
             ,classCount = 4585,
             labelsAsset = "yoloe_labels.json"
         ),
@@ -64,7 +64,7 @@ object ModelCatalog {
             fileName = "yolov8s-worldv2-arena.onnx",
             runtime = RuntimeKind.ONNX_DETECTOR,
             sourceUrl = RELEASE_URL,
-            defaultConfig = "Ultralytics default: imgsz=640, conf=0.25, IoU=0.70, max_det=300; fixed prompt list world_classes.json",
+            defaultConfig = "Ultralytics default: imgsz=640, conf=0.25, IoU=0.50, max_det=300; fixed prompt list world_classes.json",
             labelsAsset = "world_classes.json"
         ),
         ModelSpec(

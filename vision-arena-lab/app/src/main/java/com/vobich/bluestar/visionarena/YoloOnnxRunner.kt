@@ -115,7 +115,7 @@ class YoloOnnxRunner(private val context: Context) {
                     for (candidate in sorted) {
                         var suppressed = false
                         for (prior in kept) {
-                            if (prior.classId == candidate.classId && iou(prior, candidate) > 0.70f) {
+                            if (prior.classId == candidate.classId && iou(prior, candidate) > 0.50f) {
                                 suppressed = true
                                 break
                             }

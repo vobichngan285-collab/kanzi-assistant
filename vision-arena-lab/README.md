@@ -14,7 +14,7 @@
 ## 测试原则
 
 - 每张测试图片可勾选多个模型，应用按顺序逐个加载、推理、释放，避免同时占用大量内存。
-- 两个 YOLO 模型使用 Ultralytics 默认推理阈值：conf=0.25、IoU=0.70、max_det=300；原始 ONNX 输出在 Android 侧按官方默认单标签 NMS 规则解码。
+- 两个 YOLO 模型使用 Ultralytics 默认推理阈值：conf=0.25、IoU=0.50、max_det=300；原始 ONNX 输出在 Android 侧按官方默认单标签 NMS 规则解码。
 - YOLOv8s-Worldv2 使用固定的 `world_classes.json` 词表；每次报告记录词表和模型文件 SHA-256。
 - 两个 VLM 使用同一条固定中文视觉描述指令，不接入 OCR，不做文字二次确认或视觉/OCR 仲裁。
 - 应用记录原始模型输出、初始化/推理耗时、模型文件大小和 SHA-256、设备信息、图片 SHA-256、人工参考答案。

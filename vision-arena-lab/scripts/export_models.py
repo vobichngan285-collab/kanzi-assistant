@@ -99,7 +99,7 @@ def main() -> None:
             "device": "cpu",
             "no_quantization": True
         },
-        "yoloe_default_inference_reference": "Ultralytics YOLOE predict defaults; Android decoder uses conf=0.25, IoU=0.70, max_det=300",
+        "ultralytics_predict_defaults": {"conf": 0.25, "iou": 0.50, "max_det": 300, "agnostic_nms": false, "imgsz": 640, "version": ultralytics.__version__},
         "world_prompt_list": world_classes,
         "models": model_records
     }
