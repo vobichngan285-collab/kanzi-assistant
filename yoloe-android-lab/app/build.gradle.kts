@@ -6,11 +6,11 @@ android {
     namespace = "com.vobich.bluestar.yoloelab"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.vobich.bluestar.yoloelab.v003"
+        applicationId = "com.vobich.bluestar.yoloelab.v004"
         minSdk = 28
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.0.3"
+        versionCode = 4
+        versionName = "0.0.4"
         ndk { abiFilters += "arm64-v8a" }
     }
     compileOptions {
@@ -33,4 +33,6 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.2")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+    implementation("org.opencv:opencv:4.12.0")
+    testImplementation("junit:junit:4.13.2")
 }
