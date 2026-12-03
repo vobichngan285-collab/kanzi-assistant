@@ -115,7 +115,7 @@ class MainActivity : ComponentActivity() {
         addLabel("测试记录", 17f)
         sceneId = EditText(this).apply {
             hint = "场景编号，例如 SCENE_001"
-            singleLine = true
+            isSingleLine = true
         }
         root.addView(sceneId)
         groundTruth = EditText(this).apply {
@@ -321,13 +321,9 @@ class MainActivity : ComponentActivity() {
                 }
                 results.add(result)
                 runOnUiThread {
-                    resultText.append("
-
-===== ${spec.displayName} =====
-")
+                    resultText.append("\n\n===== ${spec.displayName} =====\n")
                     resultText.append(result.error ?: result.rawText)
-                    resultText.append("
-耗时：load=${result.loadMs}ms inference=${result.inferenceMs}ms")
+                    resultText.append("\n耗时：load=${result.loadMs}ms inference=${result.inferenceMs}ms")
                 }
             }
             val report = try {
