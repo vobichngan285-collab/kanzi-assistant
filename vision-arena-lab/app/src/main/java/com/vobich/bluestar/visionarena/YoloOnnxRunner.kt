@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 class YoloOnnxRunner(private val context: Context) {
     private val env = OrtEnvironment.getEnvironment()
 
-    fun run(spec: ModelSpec, modelFile: File): ModelResult {
+    fun run(spec: ModelSpec, modelFile: File, imageFile: File): ModelResult {
         val started = SystemClock.elapsedRealtime()
         val modelSha = ReportWriter.sha256(modelFile)
         val labels = ModelCatalog.labels(context, spec)
@@ -33,7 +33,7 @@ class YoloOnnxRunner(private val context: Context) {
         val options = OrtSession.SessionOptions()
         val session = env.createSession(modelFile.absolutePath, options)
         val loadMs = SystemClock.elapsedRealtime() - loadStarted
-        val image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(modelFile.parentFile!!.let { File(it.parentFile, "images/scene-current.img") })) {
+        val image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(imageFile)) {
             decoder, _, _ -> decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
 

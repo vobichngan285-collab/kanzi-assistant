@@ -93,5 +93,5 @@ jobs:
             gh release create "$TAG" --target "$GITHUB_SHA" --title "BlueStar Vision Arena 0.1.0" --notes-file release/README.md --prerelease --draft
           fi
           gh release view "$TAG" --json targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha'
-          gh release upload "$TAG" release/* release/models/* --clobber
+          gh release upload "$TAG" release/BlueStar_Vision_Arena_0.1.0.apk release/README.md release/SHA256SUMS.txt release/models/* --clobber
           gh release edit "$TAG" --draft=false --prerelease

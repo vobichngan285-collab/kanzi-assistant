@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
         val file = pendingCameraFile
         pendingCameraFile = null
         if (success && file != null && file.length() > 0L) {
-            setCurrentImage(file)
+            worker.execute { setCurrentImage(file) }
         } else {
             file?.delete()
             status.text = "未取得拍摄图片"
@@ -306,7 +306,7 @@ class MainActivity : ComponentActivity() {
                 val result = try {
                     require(modelFile.exists() && modelFile.length() > 0L) { "尚未导入模型权重" }
                     when (spec.runtime) {
-                        RuntimeKind.ONNX_DETECTOR -> YoloOnnxRunner(this).run(spec, modelFile)
+                        RuntimeKind.ONNX_DETECTOR -> YoloOnnxRunner(this).run(spec, modelFile, image)
                         RuntimeKind.LITERT_LM -> LiteRtLmRunner().run(spec, modelFile, image)
                     }
                 } catch (t: Throwable) {

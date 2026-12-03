@@ -21,7 +21,13 @@ object ReportWriter {
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+
+    fun sha256(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(bytes)
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
     }
 
     fun write(
@@ -66,6 +72,14 @@ object ReportWriter {
                 appendLine("model_bytes=${result.modelBytes}")
                 appendLine("model_sha256=${result.modelSha256}")
                 appendLine("official_or_runtime_config=${result.spec.defaultConfig}")
+                result.spec.labelsAsset?.let { assetName ->
+                    val labelBytes = context.assets.open(assetName).use { it.readBytes() }
+                    appendLine("labels_asset=$assetName")
+                    appendLine("labels_sha256=${sha256(labelBytes)}")
+                }
+                if (result.spec.runtime == RuntimeKind.LITERT_LM) {
+                    appendLine("vlm_prompt=${LiteRtLmRunner.ARENA_PROMPT}")
+                }
                 appendLine("backend=${result.backend}")
                 appendLine("load_ms=${result.loadMs}")
                 appendLine("preprocess_ms=${result.preprocessMs}")
