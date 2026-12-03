@@ -6,10 +6,10 @@
 
 1. **YOLOE-26n-seg-pf** — Ultralytics prompt-free 目标检测，ONNX Runtime。
 2. **YOLOv8s-Worldv2** — Ultralytics open-vocabulary 目标检测，固定 Arena 类别词表，ONNX Runtime。注意：这是 Ultralytics 的 `yolov8s-worldv2`，不是 Tencent/MMYOLO 的 YOLO-World V2.1-S；后者作为后续候选，避免第一轮引入复杂的 MMDetection/MMCV 导出链。
-3. **FastVLM-0.5B** — LiteRT-LM 视觉语言模型，CPU 语言后端 + GPU 视觉后端。
-4. **Gemma 4 E2B-it** — LiteRT-LM 视觉语言模型，CPU 语言后端 + GPU 视觉后端。
+3. **FastVLM-0.5B** — LiteRT-LM 视觉语言模型，采用模型卡 Android 示例后端：CPU 语言后端 + GPU 视觉后端。
+4. **Gemma 4 E2B-it** — LiteRT-LM 视觉语言模型，使用 LiteRT-LM EngineConfig 默认值：CPU 后端，visionBackend 不显式覆盖。
 
-权重不打进 APK。YOLOE/YOLOv8s-Worldv2 的 ONNX 文件由 GitHub Actions 单独生成并作为 Release 资产发布（当前 FP32 导出分别约 14.9 MB、48.1 MB）；FastVLM/Gemma 4 的 `.litertlm` 文件从模型发布页下载后，在应用中单独导入（当前模型卡文件分别约 1.1 GB、2.58 GB）。不需要一次下载全部模型。
+权重不打进 APK。YOLOE/YOLOv8s-Worldv2 的 ONNX 文件由 GitHub Actions 单独生成，并作为独立文件放在 Actions 构建产物中（当前 FP32 导出分别约 14.9 MiB、48.1 MiB）；FastVLM/Gemma 4 的 `.litertlm` 文件从模型发布页下载后，在应用中单独导入（当前模型卡文件分别约 1.1 GB、2.58 GB）。不需要一次下载全部模型。
 
 ## 测试原则
 
