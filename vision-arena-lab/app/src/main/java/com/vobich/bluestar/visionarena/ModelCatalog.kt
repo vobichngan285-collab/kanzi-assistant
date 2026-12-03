@@ -81,7 +81,7 @@ object ModelCatalog {
             fileName = "gemma-4-E2B-it.litertlm",
             runtime = RuntimeKind.LITERT_LM,
             sourceUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm",
-            defaultConfig = "LiteRT-LM backend=CPU, visionBackend=GPU; shared Arena visual prompt"
+            defaultConfig = "LiteRT-LM EngineConfig default: backend=CPU, visionBackend unset; shared Arena visual prompt"
         )
     )
 

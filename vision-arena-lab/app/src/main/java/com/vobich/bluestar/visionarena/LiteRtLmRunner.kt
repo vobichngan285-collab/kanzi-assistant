@@ -24,13 +24,17 @@ class LiteRtLmRunner {
         val started = SystemClock.elapsedRealtime()
         val modelSha = ReportWriter.sha256(modelFile)
         val loadStarted = SystemClock.elapsedRealtime()
-        val engine = Engine(
+        val engineConfig = if (spec.id == "fastvlm05b") {
             EngineConfig(
                 modelPath = modelFile.absolutePath,
                 backend = Backend.CPU(),
                 visionBackend = Backend.GPU()
             )
-        )
+        } else {
+            // Gemma 4 uses the LiteRT-LM EngineConfig defaults without backend overrides.
+            EngineConfig(modelPath = modelFile.absolutePath)
+        }
+        val engine = Engine(engineConfig)
         var conversation: com.google.ai.edge.litertlm.Conversation? = null
         try {
             engine.initialize()
@@ -76,7 +80,11 @@ class LiteRtLmRunner {
                 loadMs = loadMs,
                 inferenceMs = (totalMs - loadMs).coerceAtLeast(0L),
                 firstTextMs = firstTextMs,
-                backend = "LiteRT-LM / CPU language + GPU vision",
+                backend = if (spec.id == "fastvlm05b") {
+                    "LiteRT-LM / model-card Android example: CPU language + GPU vision"
+                } else {
+                    "LiteRT-LM / EngineConfig defaults: CPU backend, visionBackend unset"
+                },
                 rawText = synchronized(output) { output.toString() }
             )
         } finally {
