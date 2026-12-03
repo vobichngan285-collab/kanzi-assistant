@@ -1,0 +1,348 @@
+name: X200 Qwen3-VL offline ARM64 lab
+
+on:
+  push:
+    branches: [exp/x200-qwen3-vl-offline-20261203]
+    paths:
+      - 'qwen-gguf-lab/**'
+      - 'docs/X200_QWEN3_VL_OFFLINE_20261203.md'
+      - '.github/workflows/x200-qwen3-vl-offline.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: x200-qwen3-vl-offline
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout BlueStar experiment
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned llama.cpp runtime
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: 171527522610996f5f0acf12334e185156ca8f44
+          path: llama
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install model validation dependencies
+        run: |
+          python -m pip install --upgrade pip huggingface_hub pillow
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk
+
+      - name: Download pinned Arm Qwen3-VL pair and record hashes
+        run: |
+          set -euo pipefail
+          mkdir -p weights host-report qwen-gguf-lab/app/src/main/assets
+          python - <<'PY'
+          import hashlib, json, pathlib
+          from huggingface_hub import HfApi, hf_hub_download
+
+          repo = "Arm/qwen3-vl-2b-instruct-q4-k-m-ggml-llama-cpp-vivo-x300"
+          revision_prefix = "52703b1"
+          names = [
+              "Qwen__Qwen3-VL-2B-Instruct_llamacpp_optimized.gguf",
+              "Qwen__Qwen3-VL-2B-Instruct_llamacpp_optimized_mmproj.gguf",
+          ]
+          api = HfApi()
+          info = api.model_info(repo, revision=revision_prefix, files_metadata=True)
+          assert info.sha and len(info.sha) == 40, "Model revision did not resolve to a full immutable SHA"
+          available = {x.rfilename for x in info.siblings}
+          for name in names:
+              assert name in available, f"Missing model file: {name}"
+
+          files = []
+          for name in names:
+              path = pathlib.Path(hf_hub_download(repo, filename=name, revision=info.sha, local_dir="weights"))
+              assert path.is_file() and path.stat().st_size > 0
+              with path.open("rb") as f:
+                  digest = hashlib.file_digest(f, "sha256").hexdigest()
+              files.append({"name": name, "bytes": path.stat().st_size, "sha256": digest})
+
+          sample = pathlib.Path(hf_hub_download(repo, filename="sample_input.jpg", revision=info.sha, local_dir="weights"))
+          assert sample.is_file() and sample.stat().st_size > 0
+
+          manifest = {
+              "models": [{
+                  "id": "arm-qwen3-vl-2b-q4-k-m-q8-mmproj",
+                  "repo": repo,
+                  "revision": info.sha,
+                  "license": "Apache-2.0",
+                  "files": files
+              }]
+          }
+          pathlib.Path("host-report/weights.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+          pathlib.Path("host-report/model-revision.txt").write_text(info.sha + "\n", encoding="utf-8")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Build host CPU runtime
+        run: |
+          set -euo pipefail
+          git -C llama rev-parse HEAD | tee host-report/llama-runtime-revision.txt
+          cmake -S llama -B host-build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_CUDA=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=ON
+          cmake --build host-build --config Release --target llama-server -j 2
+          host-build/bin/llama-server --version | tee host-report/host-runtime-version.txt
+
+      - name: Run host image and Chinese smoke checks
+        run: |
+          set -euo pipefail
+          MODEL="weights/Qwen__Qwen3-VL-2B-Instruct_llamacpp_optimized.gguf"
+          MMPROJ="weights/Qwen__Qwen3-VL-2B-Instruct_llamacpp_optimized_mmproj.gguf"
+          host-build/bin/llama-server -m "$MODEL" --mmproj "$MMPROJ" --jinja --host 127.0.0.1 --port 8081 -ngl 0 --no-mmproj-offload -t 4 -c 4096 -np 1 --no-webui > host-report/server.log 2>&1 &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          for i in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:8081/health >/dev/null; then break; fi
+            kill -0 "$SERVER" || { tail -200 host-report/server.log; exit 1; }
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8081/health
+          python - <<'PY'
+          import base64, io, json, pathlib, re, time, urllib.request
+          from PIL import Image, ImageDraw, ImageFont
+
+          font = ImageFont.truetype("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 48)
+          sign = Image.new("RGB", (1024, 720), "white")
+          draw = ImageDraw.Draw(sign)
+          lines = ["蓝星视觉测试", "蜜雪冰城", "营业时间 09:00-22:00"]
+          for i, line in enumerate(lines):
+              draw.text((70, 80 + i * 170), line, font=font, fill="black")
+          blank = Image.new("RGB", (1024, 720), "white")
+
+          def part_bytes(data, mime):
+              return {"type": "image_url", "image_url": {"url": "data:" + mime + ";base64," + base64.b64encode(data).decode()}}
+
+          def image_part(image):
+              out = io.BytesIO()
+              image.save(out, format="PNG")
+              return part_bytes(out.getvalue(), "image/png")
+
+          def file_part(path):
+              return part_bytes(pathlib.Path(path).read_bytes(), "image/jpeg")
+
+          def ask(content, max_tokens=128):
+              body = {
+                  "messages": [{"role": "user", "content": content}],
+                  "temperature": 0.2, "top_k": 20, "top_p": 0.8,
+                  "seed": 42, "max_tokens": max_tokens, "stream": False,
+                  "cache_prompt": False
+              }
+              req = urllib.request.Request(
+                  "http://127.0.0.1:8081/v1/chat/completions",
+                  data=json.dumps(body, ensure_ascii=False).encode(),
+                  headers={"Content-Type": "application/json"}
+              )
+              t = time.monotonic()
+              with urllib.request.urlopen(req, timeout=240) as response:
+                  obj = json.load(response)
+              choice = obj["choices"][0]
+              return {
+                  "answer": choice["message"]["content"],
+                  "finish_reason": choice.get("finish_reason"),
+                  "elapsed_s": round(time.monotonic() - t, 3),
+                  "usage": obj.get("usage"),
+                  "timings": obj.get("timings")
+              }
+
+          greeting = ask("你好。请用一句中文说明你可以怎样理解图片。", 64)
+          sample = ask([
+              file_part("weights/sample_input.jpg"),
+              {"type": "text", "text": "请用中文描述图片中的主要场景、物体及其位置关系。只描述图中可见内容。"}
+          ], 128)
+          sign_result = ask([
+              image_part(sign),
+              {"type": "text", "text": "按从上到下顺序转录图片中的中文和数字，不要补充或猜测。"}
+          ], 128)
+          blank_result = ask([
+              image_part(blank),
+              {"type": "text", "text": "图片中是否有可见文字？如果没有，请明确回答没有文字，不要猜测。"}
+          ], 64)
+
+          normalize = lambda s: re.sub(r"\s+", "", s or "")
+          expected = normalize("".join(lines))
+          sign_text = normalize(sign_result["answer"])
+          report = {
+              "scope": "host CPU smoke check only; not X200 Pro device acceptance",
+              "greeting": greeting,
+              "sample_image_understanding": sample,
+              "synthetic_chinese_sign": sign_result,
+              "blank_image": blank_result,
+              "expected_sign_text": lines,
+              "sign_exact_match": sign_text == expected,
+              "sign_contains_all_expected": all(x in sign_text for x in map(normalize, lines)),
+              "blank_response_mentions_no_text": any(x in normalize(blank_result["answer"]) for x in ["没有文字", "无文字", "无可见文字"]),
+              "host_smoke_pass": bool(greeting["answer"].strip()) and bool(sample["answer"].strip()) and bool(sign_result["answer"].strip())
+          }
+          pathlib.Path("host-report/results.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+          print(json.dumps(report, ensure_ascii=False, indent=2))
+          assert report["host_smoke_pass"], "Host VLM smoke test returned an empty response"
+          PY
+
+      - name: Download previously verified ARM64 CPU binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: qwen-gguf-android-v013
+          run-id: 46470179918
+          github-token: ${{ github.token }}
+          path: prior-apk
+
+      - name: Verify and reuse CPU runtime binaries
+        run: |
+          set -euo pipefail
+          (cd prior-apk && sha256sum -c SHA256SUMS.txt)
+          mkdir -p android-build/bin android-opt/bin qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a
+          unzip -p prior-apk/BlueStar_Qwen_GGUF_Lab_0.1.3.apk lib/arm64-v8a/libqwenserver.so > android-build/bin/llama-server
+          unzip -p prior-apk/BlueStar_Qwen_GGUF_Lab_0.1.3.apk lib/arm64-v8a/libqwenserver_opt.so > android-opt/bin/llama-server
+          test -s android-build/bin/llama-server
+          test -s android-opt/bin/llama-server
+          cp android-build/bin/llama-server qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver.so
+          cp android-opt/bin/llama-server qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver_opt.so
+          cp prior-apk/server-elf.txt prior-apk/server-deps.txt .
+
+      - name: Add native diagnostic instrumentation
+        run: |
+          python qwen-gguf-lab/instrument_native.py llama
+          git -C llama diff --check
+
+      - name: Install Vulkan cross-compile dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y glslc spirv-headers
+          git clone --depth 1 --branch v1.4.369 https://github.com/KhronosGroup/Vulkan-Headers.git vk-headers
+          git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git spirv-headers-src
+          cmake -S spirv-headers-src -B spirv-headers-build -DCMAKE_INSTALL_PREFIX="$PWD/spirv-install" -DSPIRV_HEADERS_ENABLE_TESTS=OFF
+          cmake --install spirv-headers-build
+
+      - name: Build Android ARM64 Vulkan runtime
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          test -f "$NDK/build/cmake/android.toolchain.cmake"
+          VKLIB=$(find "$NDK/toolchains/llvm/prebuilt" -path '*/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so' -print -quit)
+          test -f "$VKLIB"
+          GLSLC=$(find "$NDK/shader-tools" -name glslc -type f -print -quit 2>/dev/null || true)
+          if [ -z "$GLSLC" ]; then GLSLC=$(command -v glslc); fi
+          "$GLSLC" --version
+          SPIRV_DIR=$(find "$PWD/spirv-install" -iname '*spirv-headers*config.cmake' -printf '%h\n' | head -n1)
+          test -d "$SPIRV_DIR"
+          cmake -S llama -B android-vk -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_VULKAN=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_SERVER=ON -DGGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod+i8mm -DVulkan_INCLUDE_DIR="$PWD/vk-headers/include" -DVulkan_LIBRARY="$VKLIB" -DVulkan_GLSLC_EXECUTABLE="$GLSLC" -DSPIRV-Headers_DIR="$SPIRV_DIR" -DGGML_VULKAN_SPIRV_INCLUDE_DIR="$PWD/spirv-install/include"
+          for feature in DOTPROD FP16_VECTOR_ARITHMETIC MATMUL_INT8; do grep -Eq "^HAVE_$feature:INTERNAL=1$" android-vk/CMakeCache.txt; done
+          cmake --build android-vk --target llama-server -j 2
+          cp android-vk/bin/llama-server qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver_vk.so
+          readelf -h android-vk/bin/llama-server | tee vk-elf.txt
+          grep -q AArch64 vk-elf.txt
+          readelf -d android-vk/bin/llama-server | tee vk-deps.txt
+          ! grep -E 'NEEDED.*(libllama|libggml|libmtmd|libc\+\+_shared|libomp)' vk-deps.txt
+          printf 'Vulkan headers: ' > vk-build-info.txt
+          git -C vk-headers rev-parse HEAD >> vk-build-info.txt
+          printf 'SPIR-V headers: ' >> vk-build-info.txt
+          git -C spirv-headers-src rev-parse HEAD >> vk-build-info.txt
+          "$GLSLC" --version >> vk-build-info.txt
+
+      - name: Prepare Android model manifest
+        run: |
+          set -euo pipefail
+          cp host-report/weights.json qwen-gguf-lab/app/src/main/assets/weights.json
+          python - <<'PY'
+          import json, pathlib
+          p = pathlib.Path("qwen-gguf-lab/app/src/main/assets/weights.json")
+          data = json.loads(p.read_text())
+          assert len(data["models"]) == 1
+          assert data["models"][0]["repo"] == "Arm/qwen3-vl-2b-instruct-q4-k-m-ggml-llama-cpp-vivo-x300"
+          assert len(data["models"][0]["files"]) == 2
+          assert all(x["bytes"] > 0 and len(x["sha256"]) == 64 for x in data["models"][0]["files"])
+          PY
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Install Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Compile isolated offline VLM APK
+        working-directory: qwen-gguf-lab
+        run: gradle --no-daemon --max-workers=2 :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Verify APK identity, offline model-import policy, native binaries and signature
+        run: |
+          set -euo pipefail
+          APK=qwen-gguf-lab/app/build/outputs/apk/debug/app-debug.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$BT/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.qwenoffline' versionCode='1' versionName='0.1.0'" badging.txt
+          grep -F "launchable-activity: name='com.vobich.bluestar.qwengguflab.LabActivity'" badging.txt
+          ! grep -q 'https://huggingface.co' qwen-gguf-lab/app/src/main/java/com/vobich/bluestar/qwengguflab/LabActivity.java
+          grep -q '"--jinja"' qwen-gguf-lab/app/src/main/java/com/vobich/bluestar/qwengguflab/LabActivity.java
+          grep -q '127.0.0.1' qwen-gguf-lab/app/src/main/res/xml/network_security_config.xml
+          python - "$APK" <<'PY'
+          import hashlib, pathlib, sys, zipfile
+          apk = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(apk) as z:
+              names = set(z.namelist())
+              for name in [
+                  "lib/arm64-v8a/libqwenserver.so",
+                  "lib/arm64-v8a/libqwenserver_opt.so",
+                  "lib/arm64-v8a/libqwenserver_vk.so",
+                  "assets/weights.json",
+              ]:
+                  assert name in names, f"APK missing {name}"
+              for name, source in [
+                  ("lib/arm64-v8a/libqwenserver.so", "qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver.so"),
+                  ("lib/arm64-v8a/libqwenserver_opt.so", "qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver_opt.so"),
+                  ("lib/arm64-v8a/libqwenserver_vk.so", "qwen-gguf-lab/app/src/main/jniLibs/arm64-v8a/libqwenserver_vk.so"),
+              ]:
+                  with z.open(name) as f:
+                      got = hashlib.file_digest(f, "sha256").hexdigest()
+                  expected = hashlib.sha256(pathlib.Path(source).read_bytes()).hexdigest()
+                  assert got == expected, f"Native binary mismatch: {name}"
+              assert z.read("assets/weights.json") == pathlib.Path("qwen-gguf-lab/app/src/main/assets/weights.json").read_bytes()
+              assert not any(name.endswith(".gguf") for name in names), "Model weights must remain outside the APK"
+          PY
+          mkdir -p release
+          cp "$APK" release/BlueStar_X200_Offline_Vision_Lab_0.1.0.apk
+          cp qwen-gguf-lab/app/src/main/assets/weights.json release/weights.json
+          cp qwen-gguf-lab/README.md release/README.md
+          cp host-report/results.json host-report/model-revision.txt host-report/llama-runtime-revision.txt host-report/host-runtime-version.txt vk-elf.txt vk-deps.txt vk-build-info.txt release/
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x200-qwen3-vl-offline-010
+          path: release/
+
+      - name: Publish pre-release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          TAG=bluestar-x200-qwen3-vl-offline-010-20261203
+          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "蓝星 X200 Pro 离线视觉大模型实验包 0.1.0" --notes-file release/README.md --prerelease
