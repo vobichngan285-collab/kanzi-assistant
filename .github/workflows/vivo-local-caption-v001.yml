@@ -1,0 +1,56 @@
+name: BlueStar Vivo Local Caption Probe 0.0.1
+
+on:
+  push:
+    branches: [exp/vivo-local-caption-v001-20261203]
+    paths:
+      - 'vivo-local-caption-lab/**'
+      - '.github/workflows/vivo-local-caption-v001.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Prepare Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Build local-only probe APK
+        working-directory: vivo-local-caption-lab
+        run: |
+          gradle --no-daemon --max-workers=2 :app:assembleRelease || {
+            echo 'Gradle build failed; retrying once.'
+            sleep 15
+            gradle --no-daemon --max-workers=2 :app:assembleRelease
+          }
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          APK=vivo-local-caption-lab/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | tee badging.txt
+          grep -F "package: name='com.vobich.bluestar.vivolocalcaption' versionCode='1' versionName='0.0.1'" badging.txt
+          grep -F "launchable-activity: name='com.vobich.bluestar.vivolocalcaption.MainActivity'" badging.txt
+          unzip -Z1 "$APK" | grep -F 'classes.dex'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bluestar-vivo-local-caption-v001
+          path: vivo-local-caption-lab/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 90
