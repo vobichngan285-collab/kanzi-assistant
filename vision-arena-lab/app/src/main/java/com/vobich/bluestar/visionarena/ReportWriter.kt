@@ -62,6 +62,15 @@ object ReportWriter {
             appendLine("image_sha256=${sha256(imageFile)}")
             appendLine("ground_truth=${groundTruth.ifBlank { "NOT_PROVIDED" }}")
             appendLine("selected_model_count=${results.size}")
+            val provenanceBytes = runCatching {
+                context.assets.open("model_provenance.json").use { it.readBytes() }
+            }.getOrNull()
+            if (provenanceBytes != null) {
+                appendLine("model_export_provenance_sha256=${sha256(provenanceBytes)}")
+                appendLine("-- MODEL_EXPORT_PROVENANCE_JSON --")
+                appendLine(String(provenanceBytes, Charsets.UTF_8))
+                appendLine("-- END_MODEL_EXPORT_PROVENANCE_JSON --")
+            }
             appendLine()
             results.forEachIndexed { index, result ->
                 appendLine("===== MODEL_RESULT_${index + 1} =====")

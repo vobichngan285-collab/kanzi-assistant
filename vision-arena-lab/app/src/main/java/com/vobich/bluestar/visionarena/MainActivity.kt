@@ -9,6 +9,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
                 try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(spec.sourceUrl))) }
                 catch (t: Throwable) { status.text = "无法打开模型来源：" + t.message }
             }, LinearLayout.LayoutParams(0, dp(44), 1f))
+            row.addView(makeButton("删除权重") { deleteModelWeight(spec) }, LinearLayout.LayoutParams(0, dp(44), 1f))
             root.addView(row)
             modelStatuses[spec.id] = addLabel("权重：未导入", 12f)
         }
@@ -236,6 +238,12 @@ class MainActivity : ComponentActivity() {
     private fun importModel(uri: Uri, modelId: String) {
         val spec = ModelCatalog.specs.firstOrNull { it.id == modelId } ?: return
         val target = ModelCatalog.modelFile(this, spec)
+        val sourceName = getDisplayName(uri)
+        val expectedExtension = spec.fileName.substringAfterLast('.', "")
+        if (!sourceName.endsWith(".$expectedExtension", ignoreCase = true)) {
+            status.text = "文件类型不正确：${spec.displayName} 需要 .$expectedExtension 文件，当前选择：$sourceName"
+            return
+        }
         status.text = "正在导入 ${spec.displayName} 权重…"
         worker.execute {
             try {
@@ -249,6 +257,26 @@ class MainActivity : ComponentActivity() {
                 target.delete()
                 runOnUiThread { status.text = "模型导入失败：" + t.message }
             }
+        }
+    }
+
+    private fun getDisplayName(uri: Uri): String {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) return cursor.getString(index) ?: ""
+            }
+        }
+        return uri.lastPathSegment.orEmpty()
+    }
+
+    private fun deleteModelWeight(spec: ModelSpec) {
+        val file = ModelCatalog.modelFile(this, spec)
+        if (file.exists() && file.delete()) {
+            modelStatuses[spec.id]?.text = "权重：未导入"
+            status.text = "${spec.displayName} 权重已删除，已释放 ${file.length() / (1024 * 1024)} MB"
+        } else {
+            status.text = if (file.exists()) "删除失败" else "该模型尚未导入权重"
         }
     }
 

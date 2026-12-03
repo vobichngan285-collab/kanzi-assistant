@@ -9,7 +9,7 @@
 3. **FastVLM-0.5B** — LiteRT-LM 视觉语言模型，CPU 语言后端 + GPU 视觉后端。
 4. **Gemma 4 E2B-it** — LiteRT-LM 视觉语言模型，CPU 语言后端 + GPU 视觉后端。
 
-权重不打进 APK。YOLOE/YOLOv8s-Worldv2 的 ONNX 文件由 GitHub Actions 单独生成并作为 Release 资产发布；FastVLM/Gemma 4 的 `.litertlm` 文件从模型发布页下载后，在应用中单独导入。
+权重不打进 APK。YOLOE/YOLOv8s-Worldv2 的 ONNX 文件由 GitHub Actions 单独生成并作为 Release 资产发布（当前 FP32 导出分别约 14.9 MB、48.1 MB）；FastVLM/Gemma 4 的 `.litertlm` 文件从模型发布页下载后，在应用中单独导入（当前模型卡文件分别约 1.1 GB、2.58 GB）。不需要一次下载全部模型。
 
 ## 测试原则
 
@@ -17,7 +17,7 @@
 - 两个 YOLO 模型使用 Ultralytics 默认推理阈值：conf=0.25、IoU=0.50、max_det=300；原始 ONNX 输出在 Android 侧按官方默认单标签 NMS 规则解码。
 - YOLOv8s-Worldv2 使用固定的 `world_classes.json` 词表；每次报告记录词表和模型文件 SHA-256。
 - 两个 VLM 使用同一条固定中文视觉描述指令，不接入 OCR，不做文字二次确认或视觉/OCR 仲裁。
-- 应用记录原始模型输出、初始化/推理耗时、模型文件大小和 SHA-256、设备信息、图片 SHA-256、人工参考答案。
+- 应用记录原始模型输出、初始化/推理耗时、模型文件大小和 SHA-256、原始检查点 SHA-256、导出配置、类别词表 SHA-256、设备信息、图片 SHA-256、人工参考答案。
 - TXT 报告只记录实验事实，不自动把模型置信度解释成真实概率。准确率/召回率由后续根据人工参考答案和原始输出综合评估。
 
 ## 设备说明

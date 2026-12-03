@@ -73,9 +73,9 @@ def main() -> None:
 
     import onnxruntime as ort
     model_records = []
-    for path, source, prompt_count in [
-        (yoloe_out, YOLOE_URL, 4585),
-        (world_out, WORLD_URL, len(world_classes))
+    for path, source, prompt_count, checkpoint in [
+        (yoloe_out, YOLOE_URL, 4585, yoloe_pt),
+        (world_out, WORLD_URL, len(world_classes), world_pt)
     ]:
         session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
         model_records.append({
@@ -83,6 +83,7 @@ def main() -> None:
             "bytes": path.stat().st_size,
             "sha256": sha256(path),
             "source_checkpoint": source,
+            "source_checkpoint_sha256": sha256(checkpoint),
             "prompt_count": prompt_count,
             "inputs": [{"name": x.name, "shape": x.shape, "type": x.type} for x in session.get_inputs()],
             "outputs": [{"name": x.name, "shape": x.shape, "type": x.type} for x in session.get_outputs()],
@@ -103,7 +104,9 @@ def main() -> None:
         "world_prompt_list": world_classes,
         "models": model_records
     }
-    (output_dir / "MODEL_PROVENANCE.json").write_text(json.dumps(provenance, ensure_ascii=False, indent=2), encoding="utf-8")
+    provenance_json = json.dumps(provenance, ensure_ascii=False, indent=2)
+    (output_dir / "MODEL_PROVENANCE.json").write_text(provenance_json, encoding="utf-8")
+    (APP_ASSETS / "model_provenance.json").write_text(provenance_json, encoding="utf-8")
     (output_dir / "MODEL_PROVENANCE.txt").write_text(
         "BlueStar Vision Arena model export\n" +
         f"Ultralytics: {ultralytics.__version__}\n" +

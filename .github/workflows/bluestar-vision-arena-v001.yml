@@ -70,6 +70,7 @@ jobs:
           cp vision-arena-lab/build/models/MODEL_PROVENANCE.* release/models/
           cp vision-arena-lab/app/src/main/assets/world_classes.json release/models/
           cp vision-arena-lab/app/src/main/assets/yoloe_labels.json release/models/
+          cp vision-arena-lab/app/src/main/assets/model_provenance.json release/models/
           (cd release && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:

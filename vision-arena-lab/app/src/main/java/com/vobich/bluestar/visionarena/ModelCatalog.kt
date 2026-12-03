@@ -54,7 +54,7 @@ object ModelCatalog {
             fileName = "yoloe-26n-seg-pf.onnx",
             runtime = RuntimeKind.ONNX_DETECTOR,
             sourceUrl = RELEASE_URL,
-            defaultConfig = "Ultralytics default: imgsz=640, conf=0.25, IoU=0.50, max_det=300; prompt-free"
+            defaultConfig = "ONNX FP32 ≈14.9MB; Ultralytics predict defaults: imgsz=640, conf=0.25, IoU=0.50, max_det=300; prompt-free"
             ,classCount = 4585,
             labelsAsset = "yoloe_labels.json"
         ),
@@ -64,7 +64,7 @@ object ModelCatalog {
             fileName = "yolov8s-worldv2-arena.onnx",
             runtime = RuntimeKind.ONNX_DETECTOR,
             sourceUrl = RELEASE_URL,
-            defaultConfig = "Ultralytics default: imgsz=640, conf=0.25, IoU=0.50, max_det=300; fixed prompt list world_classes.json",
+            defaultConfig = "ONNX FP32 ≈48.1MB; Ultralytics predict defaults: imgsz=640, conf=0.25, IoU=0.50, max_det=300; fixed prompt list",
             labelsAsset = "world_classes.json"
         ),
         ModelSpec(
@@ -73,7 +73,7 @@ object ModelCatalog {
             fileName = "FastVLM-0.5B.litertlm",
             runtime = RuntimeKind.LITERT_LM,
             sourceUrl = "https://huggingface.co/litert-community/FastVLM-0.5B",
-            defaultConfig = "LiteRT-LM sample backend=CPU, visionBackend=GPU; shared Arena visual prompt"
+            defaultConfig = "LiteRT-LM weight ≈1.1GB; model-card Android example: backend=CPU, visionBackend=GPU; shared Arena prompt"
         ),
         ModelSpec(
             id = "gemma4e2b",
@@ -81,7 +81,7 @@ object ModelCatalog {
             fileName = "gemma-4-E2B-it.litertlm",
             runtime = RuntimeKind.LITERT_LM,
             sourceUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm",
-            defaultConfig = "LiteRT-LM EngineConfig default: backend=CPU, visionBackend unset; shared Arena visual prompt"
+            defaultConfig = "LiteRT-LM weight ≈2.58GB; EngineConfig defaults: backend=CPU, visionBackend unset; shared Arena prompt"
         )
     )
 
