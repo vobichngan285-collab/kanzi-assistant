@@ -1,3 +1,49 @@
+# 蓝星 X200 Pro 离线视觉实验室 0.1.0
+
+**目标设备：** vivo X200 Pro（V2405A / MT6991，12GB+256GB，Android 16）  
+**模型：** Arm 优化 Qwen3-VL-2B-Instruct（Q4_K_M 语言模型 + Q8_0 视觉编码器/投影层）  
+**推理：** llama.cpp ARM64，本地 CPU 优化与 Vulkan 对照；不调用云端模型。
+
+## 离线边界
+
+- APK 不提供联网下载模型的功能；必须从手机本地文件导入两份 GGUF。
+- 模型推理由手机本机 ARM64 进程执行，图片和问题不会上传到云端。
+- APK 保留 Android `INTERNET` 权限，仅用于应用内 `127.0.0.1` 回环 HTTP 接口，让 Java UI 与同一手机上的 llama.cpp 进程通信；网络安全配置只允许该回环地址使用明文 HTTP。代码不包含 Hugging Face、云端 API 或远程推理请求。
+- 完成 APK 和两份模型文件下载、导入后，可开启飞行模式进行离线验证。
+- 模型文件不打包进 APK，避免生成超过 1.5GB 的安装包；导入时会复制到应用私有目录并校验文件长度和 SHA-256。
+
+## 模型文件
+
+模型仓库：[`Arm/qwen3-vl-2b-instruct-q4-k-m-ggml-llama-cpp-vivo-x300`](https://huggingface.co/Arm/qwen3-vl-2b-instruct-q4-k-m-ggml-llama-cpp-vivo-x300)  
+固定模型仓库版本：`52703b1`（构建时解析并记录完整 revision SHA）。
+
+1. 语言模型，Q4_K_M，约 1.11GB：  
+   [下载 Qwen__Qwen3-VL-2B-Instruct_llamacpp_optimized.gguf](https://huggingface.co/Arm/qwen3-vl-2b-instruct-q4-k-m-ggml-llama-cpp-vivo-x300/resolve/52703b1/Qwen__Qwen3-VL-2B-Instruct_llamacpp_optimized.gguf)
+2. 视觉编码器及投影层，Q8_0，约 445MB：  
+   [下载 Qwen__Qwen3-VL-2B-Instruct_llamacpp_optimized_mmproj.gguf](https://huggingface.co/Arm/qwen3-vl-2b-instruct-q4-k-m-ggml-llama-cpp-vivo-x300/resolve/52703b1/Qwen__Qwen3-VL-2B-Instruct_llamacpp_optimized_mmproj.gguf)
+
+两份文件必须来自同一模型仓库版本，不能只导入语言模型。建议手机至少预留 4GB 可用空间。
+
+## 手机操作
+
+1. 安装本实验 APK（包名：`com.vobich.bluestar.qwenoffline)，可与原实验室并存）。
+2. 将上述两个 GGUF 文件下载到手机 `Download` 目录。
+3. 打开“蓝星离线视觉实验室”，先点“导入语言模型 GGUF”，选择语言模型文件。
+4. 再点“导入视觉编码器 GGUF”，选择 mmproj 文件；等待两份文件分别完成 SHA-256 校验。
+5. 先选择推理引擎 **B：ARM 优化 CPU**，线程从 4 开始；导入一张图片，使用中文提问。
+6. 确认 CPU 基线可用后，再单独测试 C（Vulkan 视觉 + CPU 语言）和 D（Vulkan 视觉 + Vulkan 语言）。GPU 模式必须通过运行时设备与重算子取证；失败时不会静默回退成 CPU。
+7. 下载和导入完成后开启飞行模式，重复图片问答，验证真正断网可用。
+8. 如有异常，使用“复制诊断日志”发送日志。日志默认不保存模型回答正文，只有主动勾选后才记录。
+
+## 验收边界
+
+- GitHub Actions 编译、APK 签名和文件校验通过，只证明安装包构建正确，不代表 X200 Pro 真机性能已验收。
+- 首轮真机重点记录：模型加载时间、图片与提示词预填充时间、首字延迟、生成 tokens/s、CPU/GPU 实际执行后端、峰值内存、连续运行温度/降频。
+- Arm 的公开性能数据来自 vivo X300，不能直接当作 X200 Pro 的性能承诺；本模型仍属于实验验证对象。
+- 该 APK 是独立实验包，不修改蓝星正式版、OpenOCR v0.4.8 或既有冻结资产。
+
+---
+
 # 蓝星多模型视觉OCR实验室 0.1.5
 仅独立实验分支。正式版与OpenOCR不变。延续 v0.1.4 的固定 llama.cpp 171527522610996f5f0acf12334e185156ca8f44（该版本的多模态文档列有GLM-OCR及HunyuanOCR支持）；保留原CPU二进制和Vulkan构建方法。
 - A：原厂 Qwen3-VL-2B Q4_K_M + F16视觉。
