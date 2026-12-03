@@ -33,7 +33,7 @@
 ## 操作
 
 1. 安装 APK。
-2. 从本项目 GitHub Release 下载 YOLOE 和 YOLOv8s-Worldv2 的 ONNX 权重，分别导入。
+2. 打开本项目 [Vision Arena 工作流](https://github.com/vobichngan285-collab/kanzi-assistant/actions/workflows/bluestar-vision-arena-v001.yml?query=branch%3Aexp%2Fbluestar-vision-arena-v001-20261203)，下载最新构建产物并从其中分别取出 YOLOE 和 YOLOv8s-Worldv2 的 ONNX 文件，再导入应用。当前对话也提供了两个独立权重下载链接。
 3. 如需测试 VLM，再从 FastVLM/Gemma 4 模型页下载通用 `.litertlm` 权重并导入。
 4. 选择图片或拍照，填写场景编号和人工参考答案。
 5. 勾选要参赛的模型，点击“运行所选模型”。

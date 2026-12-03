@@ -45,7 +45,7 @@ data class ModelResult(
 )
 
 object ModelCatalog {
-    const val RELEASE_URL = "https://github.com/vobichngan285-collab/kanzi-assistant/releases/tag/bluestar-vision-arena-v001-20261203"
+    const val RELEASE_URL = "https://github.com/vobichngan285-collab/kanzi-assistant/actions/workflows/bluestar-vision-arena-v001.yml?query=branch%3Aexp%2Fbluestar-vision-arena-v001-20261203"
 
     val specs = listOf(
         ModelSpec(
@@ -54,7 +54,7 @@ object ModelCatalog {
             fileName = "yoloe-26n-seg-pf.onnx",
             runtime = RuntimeKind.ONNX_DETECTOR,
             sourceUrl = RELEASE_URL,
-            defaultConfig = "ONNX FP32 ≈14.9MB; Ultralytics predict defaults: imgsz=640, conf=0.25, IoU=0.50, max_det=300; prompt-free"
+            defaultConfig = "ONNX FP32 ≈14.9MiB; Ultralytics predict defaults: imgsz=640, conf=0.25, IoU=0.50, max_det=300; prompt-free"
             ,classCount = 4585,
             labelsAsset = "yoloe_labels.json"
         ),
@@ -64,7 +64,7 @@ object ModelCatalog {
             fileName = "yolov8s-worldv2-arena.onnx",
             runtime = RuntimeKind.ONNX_DETECTOR,
             sourceUrl = RELEASE_URL,
-            defaultConfig = "ONNX FP32 ≈48.1MB; Ultralytics predict defaults: imgsz=640, conf=0.25, IoU=0.50, max_det=300; fixed prompt list",
+            defaultConfig = "ONNX FP32 ≈48.1MiB; Ultralytics predict defaults: imgsz=640, conf=0.25, IoU=0.50, max_det=300; fixed prompt list",
             labelsAsset = "world_classes.json"
         ),
         ModelSpec(

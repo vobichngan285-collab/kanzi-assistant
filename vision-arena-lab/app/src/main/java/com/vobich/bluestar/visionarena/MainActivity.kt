@@ -272,9 +272,10 @@ class MainActivity : ComponentActivity() {
 
     private fun deleteModelWeight(spec: ModelSpec) {
         val file = ModelCatalog.modelFile(this, spec)
+        val bytesBeforeDelete = if (file.exists()) file.length() else 0L
         if (file.exists() && file.delete()) {
             modelStatuses[spec.id]?.text = "权重：未导入"
-            status.text = "${spec.displayName} 权重已删除，已释放 ${file.length() / (1024 * 1024)} MB"
+            status.text = "${spec.displayName} 权重已删除，已释放 ${bytesBeforeDelete / (1024 * 1024)} MB"
         } else {
             status.text = if (file.exists()) "删除失败" else "该模型尚未导入权重"
         }
