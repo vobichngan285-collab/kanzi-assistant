@@ -809,7 +809,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val decisions = yoloOutput.groups.mapIndexed { index, group ->
                     if (ocrOutput.error != null) {
-                        OcrArbitrator.unavailable(group, ocrOutput.error)
+                        OcrArbitrator.unavailable(group)
                     } else {
                         OcrArbitrator.decide(
                             group,
