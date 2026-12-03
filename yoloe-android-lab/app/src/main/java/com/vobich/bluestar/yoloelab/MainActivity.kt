@@ -911,6 +911,8 @@ class MainActivity : ComponentActivity() {
         rootJson.put("schema_version", "bluestar-yoloe-openocr-arbitration-0.0.4")
         rootJson.put("ocr_engine", "BlueStar OpenOCR frozen v0.1.11 / ONNX Runtime CPU")
         rootJson.put("ocr_db_long_side", 1600)
+        rootJson.put("ocr_recognition_confidence_gate", 0.50)
+        rootJson.put("ocr_assignment", "text-box-center-inside-object-roi_or_overlap")
         rootJson.put("ocr_detector_box_count", ocr.detectorBoxCount)
         rootJson.put("ocr_db_ms", ocr.dbMs)
         rootJson.put("ocr_recognition_ms", ocr.recognitionMs)
@@ -954,16 +956,17 @@ class MainActivity : ComponentActivity() {
 
     private fun initializeSpeech() {
         tts = TextToSpeech(this) { result ->
-            if (isDestroyed) return@TextToSpeech
-            if (result == TextToSpeech.SUCCESS) {
-                val engine = tts ?: return@TextToSpeech
-                val language = engine.setLanguage(Locale.SIMPLIFIED_CHINESE)
-                ttsReady = language != TextToSpeech.LANG_MISSING_DATA &&
-                    language != TextToSpeech.LANG_NOT_SUPPORTED
-                if (ttsReady) {
-                    pendingSpeech?.let {
-                        pendingSpeech = null
-                        speakResult(it)
+            if (!isDestroyed && result == TextToSpeech.SUCCESS) {
+                val engine = tts
+                if (engine != null) {
+                    val language = engine.setLanguage(Locale.SIMPLIFIED_CHINESE)
+                    ttsReady = language != TextToSpeech.LANG_MISSING_DATA &&
+                        language != TextToSpeech.LANG_NOT_SUPPORTED
+                    if (ttsReady) {
+                        pendingSpeech?.let {
+                            pendingSpeech = null
+                            speakResult(it)
+                        }
                     }
                 }
             }
