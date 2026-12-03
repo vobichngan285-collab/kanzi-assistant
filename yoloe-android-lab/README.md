@@ -1,35 +1,51 @@
-# 蓝星 YOLOE-26n 官方原版手机实验 v0.0.2
+# 蓝星 YOLOE-26n 多类别候选实验 v0.0.3
 
-本项目是独立 Android APK，不修改蓝星正式版，也不修改已经完成的蓝星离线版。v0.0.2 使用独立应用包名，可与 v0.0.1 并排安装，方便对同一张照片进行前后对照。
+这是独立 Android 实验 APK。它从 v0.0.2 的冻结提交创建独立分支和独立 applicationId，不修改蓝星正式版、离线版、v0.0.2 或 UI/Camera 分支。
 
-## 模型来源
+## 本版目的
+
+验证 YOLOE-26n prompt-free 模型能否把同一物体的多个类别假设同时交给上层业务，而不是在模型导出时先取单一最高类别。
+
+## 模型与导出
 
 - 官方 checkpoint：`yoloe-26n-seg-pf.pt`
-- 官方地址：`https://github.com/ultralytics/assets/releases/download/v8.4.0/yoloe-26n-seg-pf.pt`
-- 推理模式：Prompt-free
-- 类别：官方内置 4,585 类
-- 不需要用户输入文字提示或视觉示例
-- 不训练、不微调、不裁剪、不量化、不改类别词表
+- 官方来源：`https://github.com/ultralytics/assets/releases/download/v8.4.0/yoloe-26n-seg-pf.pt`
+- 内置官方类别词表：4,585 类
+- 导出格式：ONNX
+- 导出模式：`nms=None`，保留 one-to-many 原始输出
+- 不训练、不微调、不剪枝、不改类别词表、不量化
+- Android 本地 ONNX Runtime 推理；安装包不申请 INTERNET 权限
 
-## 为什么 APK 内不是 .pt
+### 为什么使用 nms=None
 
-PyTorch `.pt` 是官方原始 checkpoint，不是 Android 应用可直接调用的推理格式。构建时使用 Ultralytics 官方 exporter 将其转换为 ONNX；这只改变序列化/运行格式，不重新训练或改变模型权重。
+YOLOE-26 prompt-free checkpoint 保留 one-to-many 和 one-to-one 两条检测分支。
 
-为让 Android 输出与官方默认 YOLOE-26 prompt-free 推理路径一致，导出图固定使用官方默认的一对多检测头和类别相关 NMS：640 输入、conf=0.25、iou=0.7、agnostic_nms=false、max_det=300。v0.0.1 曾误设为 agnostic_nms=true；v0.0.2 已纠正为官方默认值。导出后 APK 使用 ONNX Runtime Android 在手机本地运行。模型文件、原 checkpoint SHA-256、ONNX SHA-256 和完整导出报告会随构建产物提供。
+- `nms=True`：导出时嵌入标准 NMS。当前官方导出包装会对每个 anchor 的类别分数先执行 max，再进行 NMS；同一 anchor 的次高类别分数不会作为备选输出。
+- `nms=False`：选择 one-to-one NMS-free 分支，输出每个检测一个类别 ID，不适合本实验需要的同一候选多类别假设。
+- `nms=None`：导出 one-to-many 原始输出，包含每个 anchor 的全部类别分数。由 Android 自行阈值筛选和后处理。
 
-## 手机上怎么测
+因此，本实验的 ONNX 输出较大，预期会增加手机端内存和后处理负担。必须在 vivo X200 Pro 实测，不能假定性能一定可接受。
+
+## 手机端候选处理策略
+
+1. 低阈值：0.30。只把达到该阈值的类别分数纳入本轮候选列表。
+2. 每个 anchor 最多保留前 5 个达到低阈值的类别假设；若超过上限，报告中标记候选截断。
+3. 同类别 NMS：IoU 0.70，只抑制同一类别的重复框。
+4. 跨类别分组：IoU > 0.50 的框归入同一物体候选组；分组不删除类别备选。
+5. 高阈值：0.60。单一类别候选达到高阈值时标记为“高置信候选”；多个类别同时存在时标记为“识别有歧义”，不直接选择最高分。
+6. 0.30 以下的候选不显示、不进入本轮候选 JSON；该阈值是实验参数，不代表经过校准的真实概率。
+7. 手动拍照模式没有重复播报冷却；5 秒冷却留给未来连续视频播报模式。
+
+候选框与物体分组坐标会通过“复制完整候选 JSON”导出，便于分析。分割 mask prototype 在本版保留于模型输出，但暂不生成 mask 可视化。
+
+## 真机测试
 
 1. 安装 APK 并授予相机权限。
-2. 启动后置摄像头。
-3. 对准街道物体、公共设施、卫生间/男女标识、出口、电梯、菜品等。
-4. 点击“拍照识别”。
-5. 查看原图标注框、类别名称、置信度和本机推理耗时。
-6. 也可以从相册导入图片做对照。
+2. 从相册选择与 v0.0.2 相同的测试照片。
+3. 对照 v0.0.2 的类别、框位置、推理时间和内存。
+4. 检查易拉罐等物体是否同时保留合理的不同类别候选。
+5. 点击“复制完整候选 JSON（含坐标）”，将结果发回分析。
 
-本版重点验证官方默认 NMS 设置对类别误判、重叠检测框的影响；同时在导出报告中保留 PyTorch .pt 与 ONNX 的同图检测结果对照。不加入 OCR、千问、自动导航或原有蓝星离线版代码。首轮以真机能否正确加载、推理和输出为验收目标；速度与识别效果必须在 vivo X200 Pro 实测，不能用云端结果代替。
+## 本版不包含
 
-## 官方文档
-
-- YOLOE：`https://docs.ultralytics.com/models/yoloe`
-- ONNX 导出：`https://docs.ultralytics.com/integrations/onnx`
-- 导出参数：`https://docs.ultralytics.com/modes/export`
+OCR 仲裁、连续视频播报、5 秒播报冷却、千问接入、自动导航。它们留待候选保留链路通过真机验证后再接入。
