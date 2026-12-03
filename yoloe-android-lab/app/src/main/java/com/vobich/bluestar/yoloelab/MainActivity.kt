@@ -458,7 +458,7 @@ class YoloeRunner(private val context: Context) : AutoCloseable {
         postprocessMs: Long
     ): String {
         val root = JSONObject()
-        root.put("schema_version", "bluestar-yoloe-ocr-arbitration-0.0.5")
+        root.put("schema_version", "bluestar-yoloe-ocr-arbitration-0.0.6")
         root.put("model", "yoloe-26n-seg-pf.pt")
         root.put("export_mode", "raw_one_to_many_nms_none")
         root.put("image_width", sourceWidth)
@@ -889,14 +889,27 @@ class MainActivity : ComponentActivity() {
                 output.groups[index].classCandidates.forEach {
                     appendLine("    - " + it.name + " " + percent(it.confidence))
                 }
-                appendLine("  OCR 文字：" + evidence.text.ifBlank { "未读到可用文字" })
+                val reliableText = evidence.lines
+                    .filter { it.confidence >= OcrArbitrator.RELIABLE_LINE_CONFIDENCE }
+                    .joinToString(" ") { it.text.trim() }.trim()
+                val ttsEligible = (output.groups[index].classCandidates.firstOrNull()?.confidence ?: 0f) >=
+                    MIN_TTS_GROUP_CONFIDENCE
+                appendLine("  OCR 原始文字：" + evidence.text.ifBlank { "未读到可用文字" })
+                appendLine("  OCR 可靠文字：" + reliableText.ifBlank { "无（低于 0.50 门槛）" })
                 if (evidence.lines.isNotEmpty()) {
-                    appendLine("  OCR 平均字符分数：" + percent(evidence.meanConfidence))
+                    appendLine("  OCR 平均行置信度（含诊断行）：" + percent(evidence.meanConfidence))
                 }
                 appendLine("  仲裁状态：" + decision.state)
                 appendLine("  最终判断：" + decision.displayLabel.ifBlank { "暂不确认" })
+                if (decision.matchKind != "NONE") {
+                    val matchDetail = if (decision.matchedAlias.isNotBlank()) {
+                        "；匹配片段：" + decision.matchedAlias + "；覆盖率：" + percent(decision.matchCoverage)
+                    } else ""
+                    appendLine("  匹配方式：" + decision.matchKind + matchDetail)
+                }
                 if (decision.promotedFromReserve) appendLine("  说明：OCR 从视觉备用类别中找到了匹配项。")
-                appendLine("  播报内容：" + decision.speechText)
+                appendLine("  TTS 资格：" + if (ttsEligible) "允许播报" else "低于门槛，已抑制")
+                appendLine("  仲裁说明：" + decision.speechText)
             }
         }
         if (output.sceneContextCandidates.isNotEmpty()) {
@@ -907,7 +920,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         appendLine()
-        appendLine("注意：视觉与 OCR 分数均不是校准后的真实概率。文字不匹配或置信度不足时，不强行确认物体身份。")
+        appendLine("注意：视觉与 OCR 分数均不是校准后的真实概率。部分文字匹配只表示候选得到支持，不等同于身份确认；低于 TTS 门槛的物体不会进入语音播报。")
     }
 
     private fun buildIntegratedJson(
@@ -917,10 +930,13 @@ class MainActivity : ComponentActivity() {
         summary: String
     ): String {
         val rootJson = JSONObject(output.json)
-        rootJson.put("schema_version", "bluestar-yoloe-openocr-arbitration-0.0.5")
+        rootJson.put("schema_version", "bluestar-yoloe-openocr-arbitration-0.0.6")
         rootJson.put("ocr_engine", "BlueStar OpenOCR frozen v0.1.11 / ONNX Runtime CPU")
         rootJson.put("ocr_db_long_side", 1600)
-        rootJson.put("ocr_recognition_confidence_gate", 0.50)
+        rootJson.put("ocr_recognition_confidence_gate", OcrArbitrator.RELIABLE_LINE_CONFIDENCE.toDouble())
+        rootJson.put("ocr_partial_match_min_cjk_chars", OcrArbitrator.MIN_PARTIAL_CJK_CHARS)
+        rootJson.put("ocr_partial_match_min_alias_coverage", OcrArbitrator.MIN_PARTIAL_ALIAS_COVERAGE.toDouble())
+        rootJson.put("minimum_visual_confidence_for_partial_rescue", OcrArbitrator.MIN_PARTIAL_VISUAL_CONFIDENCE.toDouble())
         rootJson.put("minimum_group_confidence_for_tts", MIN_TTS_GROUP_CONFIDENCE.toDouble())
         rootJson.put("ocr_assignment", "max_text_box_coverage_then_center_then_specificity")
         rootJson.put("ocr_detail_crop_long_side", 1600)
@@ -937,6 +953,8 @@ class MainActivity : ComponentActivity() {
         for (index in output.groups.indices) {
             val evidence = ocr.groupEvidence.getOrNull(index) ?: GroupOcrEvidence(emptyList(), 0)
             val decision = decisions.getOrNull(index)
+            val ttsEligible = (output.groups[index].classCandidates.firstOrNull()?.confidence ?: 0f) >=
+                MIN_TTS_GROUP_CONFIDENCE
             val lines = JSONArray()
             evidence.lines.forEach { line ->
                 lines.put(
@@ -961,7 +979,13 @@ class MainActivity : ComponentActivity() {
                     .put("final_class", decision?.selected?.name ?: JSONObject.NULL)
                     .put("final_display_label", decision?.displayLabel ?: "")
                     .put("promoted_from_ocr_reserve", decision?.promotedFromReserve ?: false)
-                    .put("spoken_text", decision?.speechText ?: "")
+                    .put("match_kind", decision?.matchKind ?: "NONE")
+                    .put("matched_alias", decision?.matchedAlias ?: "")
+                    .put("match_coverage", decision?.matchCoverage?.toDouble() ?: 0.0)
+                    .put("decision_text", decision?.speechText ?: "")
+                    .put("tts_eligible", ttsEligible)
+                    .put("tts_suppression_reason", if (ttsEligible) JSONObject.NULL else "group_confidence_below_0.45")
+                    .put("spoken_text", if (ttsEligible) decision?.speechText ?: "" else "")
             )
         }
         rootJson.put("ocr_arbitration", arbitration)
@@ -1003,7 +1027,7 @@ class MainActivity : ComponentActivity() {
             pendingSpeech = text
             return
         }
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bluestar-yoloe-v005")
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bluestar-yoloe-v006")
     }
 
     override fun onRequestPermissionsResult(
