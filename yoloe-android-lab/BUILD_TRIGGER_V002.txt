@@ -1,1 +1,0 @@
-v0.0.2 build trigger: official class-aware NMS (agnostic_nms=false); separate applicationId for side-by-side comparison.

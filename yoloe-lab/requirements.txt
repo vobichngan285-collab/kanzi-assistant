@@ -1,6 +1,0 @@
-ultralytics==8.4.225
-Pillow>=10.0,<13.0
-numpy>=1.26,<3.0
-onnx==1.18.0
-onnxruntime==1.22.0
-requests>=2.31,<3.0
