@@ -44,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          apk=out/BlueStar_Phone_Original_Fast_1.0.98.apk
+          apk=out/BlueStar_Guide_ImageSaving_Phone_Original_Fast_1.0.99.apk
           cp cloud-vision-app/app/build/outputs/apk/debug/app-debug.apk "$apk"
           unzip -tq "$apk"
           unzip -Z1 "$apk" > /tmp/bluestar-apk-entries.txt
@@ -56,11 +56,11 @@ jobs:
           badging=$("$AAPT" dump badging "$apk")
           grep -Fq "package: name='com.vobich.bluestar.phoneoriginalfast1099' versionCode='109' versionName='1.0.99-image-saving-phone-original-fast'" <<< "$badging"
           grep -Fq "launchable-activity: name='com.vobich.bluestar.cloudprobe.HomeActivity'" <<< "$badging"
-          (cd out && sha256sum BlueStar_Phone_Original_Fast_1.0.98.apk > SHA256SUMS.txt)
+          (cd out && sha256sum BlueStar_Guide_ImageSaving_Phone_Original_Fast_1.0.99.apk > SHA256SUMS.txt)
           cat out/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: BlueStar_Phone_Original_Fast_1.0.98
+          name: BlueStar_Guide_ImageSaving_Phone_Original_Fast_1.0.99
           path: out/*
           if-no-files-found: error
           retention-days: 30
