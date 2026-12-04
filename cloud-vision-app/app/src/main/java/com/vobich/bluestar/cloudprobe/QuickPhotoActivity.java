@@ -312,15 +312,11 @@ public final class QuickPhotoActivity extends Activity {
         final int request=token;
         imageWorker.execute(()->{
             try{
-                long prepareAt=SystemClock.elapsedRealtime();
                 PhoneStillJpeg.Result result=PhoneStillJpeg.prepare(
                     jpeg,processedRotation,mirror,flip,
                     CloudImageUpload.enabled()?PhoneStillJpeg.NO_UPLOAD_LIMIT:PhoneStillUploadPolicy.normalize(quality));
-                long encodeMs=SystemClock.elapsedRealtime()-prepareAt;
-                CloudImageUpload.mark(result.jpeg,"phone_quick",w,h,jpeg.length);
                 main.post(()->{
                     if(closed||!active||request!=phoneGeneration)return;
-                    if(phoneDiag!=null)phoneDiag.event("jpeg","encode_ms",encodeMs,"ok");
                     if(!phoneReader.recognizePreparedPhoneJpeg(
                         result.jpeg,result.width,result.height,
                         phoneDiag,phoneStartedMs))

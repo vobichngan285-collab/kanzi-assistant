@@ -353,7 +353,6 @@ final class C110FrameReader {
             visible.recycle();
         }
         if(closed||id!=request.get())return;
-        CloudImageUpload.mark(jpeg,"c110_live",jpegW,jpegH,jpeg.length);
         previewDiag.event("jpeg","encode_ms",SystemClock.elapsedRealtime()-encodedAt,"ok");
         previewDiag.event("jpeg","width_px",jpegW,"ok");
         previewDiag.event("jpeg","height_px",jpegH,"ok");
@@ -445,7 +444,6 @@ final class C110FrameReader {
                         String.format(Locale.ROOT,"%.1f",zoomAtTap)+"倍");
                 C110ZoomFrames.JpegResult upload=C110ZoomFrames.limitForCloud(
                     region.jpeg,region.width,region.height,CloudImageUpload.enabled()?C110PhotoUploadPolicy.ORIGINAL:uploadMode);
-                CloudImageUpload.mark(upload.jpeg,physicalQueryMs>=0?"c110_physical":"c110_still",width,height,jpeg.length);
                 if(id!=request.get()||closed)return;
                 photoDiag.event("jpeg","encode_ms",
                     SystemClock.elapsedRealtime()-prepareAt,"ok");

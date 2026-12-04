@@ -30,17 +30,12 @@ final class LayoutParsingClient {
     static CloudVisionClient.Result recognize(byte[] jpeg,CloudProviderStore.Config choice,
                                               Network network,
                                               CloudVisionClient.Cancellation cancel)throws Exception{
-        return recognize(jpeg,choice,network,cancel,"layout_ocr");
-    }
-    static CloudVisionClient.Result recognize(byte[] jpeg,CloudProviderStore.Config choice,
-                                              Network network,CloudVisionClient.Cancellation cancel,String taskId)throws Exception{
         if(cancel!=null)cancel.check();
         if(choice==null||!CloudProviderStore.LAYOUT.equals(choice.protocol))
             throw new IllegalArgumentException("未选择 Layout Parsing 接口");
         if(jpeg==null||jpeg.length<16)
             throw new IllegalArgumentException("缺少需要识别的 JPEG 图片");
-        final CloudImageUpload.Audit imageAudit=CloudImageUpload.prepare(jpeg,taskId,"layout");
-        jpeg=imageAudit.jpeg;
+        jpeg=CloudImageUpload.prepare(jpeg);
         if(jpeg.length>10*1024*1024)
             throw new IllegalArgumentException("图片超过 GLM-OCR 单张10MB限制");
         URL endpoint=new URL(CloudProviderPolicy.validatedUrl(choice.url));
@@ -61,17 +56,14 @@ final class LayoutParsingClient {
                 .put("file","data:image/jpeg;base64,"+
                     Base64.encodeToString(jpeg,Base64.NO_WRAP));
             byte[] request=payload.toString().getBytes(StandardCharsets.UTF_8);
-            imageAudit.body(request.length);
             // Layout/OCR photo JSON has a known length, so avoid double buffering.
             c.setFixedLengthStreamingMode(request.length);
             try(OutputStream out=c.getOutputStream()){
                 out.write(request);
             }
-            imageAudit.sent();
             if(cancel!=null)cancel.check();
             upload=SystemClock.elapsedRealtime()-start;
             int http=c.getResponseCode();
-            imageAudit.http(http);
             headers=SystemClock.elapsedRealtime()-start;
             if(http<200||http>=300){
                 String raw=readLimited(c.getErrorStream());
@@ -102,13 +94,11 @@ final class LayoutParsingClient {
             JSONObject usage=result.optJSONObject("usage");
             if(usage==null)usage=raw.optJSONObject("usage");
             String serverModel=result.optString("model",raw.optString("model",""));
-            imageAudit.success(usage==null?-1:usage.optInt("prompt_tokens",-1),usage==null?-1:usage.optInt("completion_tokens",-1),-1);
             return new CloudVisionClient.Result(readable,choice.model,serverModel,
                 SystemClock.elapsedRealtime()-start,upload,-1,-1,-1,headers,
                 usage==null?-1:usage.optInt("prompt_tokens",-1),
                 usage==null?-1:usage.optInt("completion_tokens",-1));
         }finally{
-            imageAudit.finish(cancel!=null&&cancel.isCancelled());
             if(cancel!=null)cancel.detach(c);
             c.disconnect();
         }

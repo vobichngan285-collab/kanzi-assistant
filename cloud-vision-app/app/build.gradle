@@ -8,11 +8,11 @@ android {
         targetSdk 35
         versionCode 110
         versionName '1.0.100'
-        resValue 'string', 'bluestar_app_label', "蓝星向导 ${versionName}".toString()
+        resValue 'string', 'bluestar_app_label', "蓝星向导 ${versionName} 极速".toString()
         ndk { abiFilters 'arm64-v8a' }
     }
     buildTypes {
-        debug { minifyEnabled false; applicationIdSuffix '.guide1100' }
+        debug { minifyEnabled false; applicationIdSuffix '.guide1100fast' }
         release { minifyEnabled false }
     }
     compileOptions {

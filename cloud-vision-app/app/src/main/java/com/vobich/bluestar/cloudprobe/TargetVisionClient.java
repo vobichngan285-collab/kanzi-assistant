@@ -69,8 +69,7 @@ final class TargetVisionClient {
             "请严格输出一行JSON对象，字段decision只能为found/possible/not_found，"+
             "字段position只能为左侧/中间/右侧/画面中/未知，"+
             "字段evidence为十个中文字以内的照片可见依据，禁止推测道路距离和行走安全。";
-        final CloudImageUpload.Audit imageAudit=CloudImageUpload.prepare(jpeg,"find_target","target");
-        jpeg=imageAudit.jpeg;
+        jpeg=CloudImageUpload.prepare(jpeg);
         JSONObject image=new JSONObject().put("type","image_url").put("image_url",
             new JSONObject().put("url","data:image/jpeg;base64,"+
                 Base64.encodeToString(jpeg,Base64.NO_WRAP)));
@@ -102,18 +101,15 @@ final class TargetVisionClient {
         if(cancel!=null)cancel.attach(c);
         try{
             byte[] request=body.toString().getBytes(StandardCharsets.UTF_8);
-            imageAudit.body(request.length);
             // One image request; send the known byte length without an extra HTTP buffer.
             c.setFixedLengthStreamingMode(request.length);
             long uploadAt=android.os.SystemClock.elapsedRealtime();
             try(OutputStream out=c.getOutputStream()){
                 out.write(request);
             }
-            imageAudit.sent();
             if(uploadMetrics!=null)uploadMetrics.accept(android.os.SystemClock.elapsedRealtime()-uploadAt);
             if(cancel!=null)cancel.check();
             int status=c.getResponseCode();
-            imageAudit.http(status);
             if(status<200||status>=300)
                 throw new Exception("目标寻找云端请求失败 HTTP "+status+
                     "，请确认模型权限及网络");
@@ -127,7 +123,6 @@ final class TargetVisionClient {
             JSONObject usage=response.optJSONObject("usage");
             int promptTokens=usage==null?-1:usage.optInt("prompt_tokens",-1);
             int completionTokens=usage==null?-1:usage.optInt("completion_tokens",-1);
-            imageAudit.success(promptTokens,completionTokens,-1);
             // If the model violates JSON format, treat as uncertainty, NEVER a match.
             JSONObject value;
             try{value=new JSONObject(raw);}
@@ -161,7 +156,6 @@ final class TargetVisionClient {
             return new Result(decision,"这张照片暂时没看到"+t+"。",evidence,
                 serverModel,promptTokens,completionTokens);
         }finally{
-            imageAudit.finish(cancel!=null&&cancel.isCancelled());
             if(cancel!=null)cancel.detach(c);
             c.disconnect();
         }

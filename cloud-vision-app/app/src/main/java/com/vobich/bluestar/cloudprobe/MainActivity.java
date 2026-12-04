@@ -686,7 +686,7 @@ public final class MainActivity extends CameraActivity {
     String lastRecognizedText(){return lastCloudResult;}
     void refreshSelectedTask(String id){refreshTask(id);}
     String runtimeDiagnosticSummary(){
-        String basic=(diagnostics==null?"暂无记录":diagnostics.summary())+CloudImageUpload.summary();
+        String basic=diagnostics==null?"暂无记录":diagnostics.summary();
         if(usingPhoneCamera)return basic+
             "\n当前使用手机摄像头；USB预览FPS不适用，不展示历史USB快照。\n";
         if(!usbForeground)return basic+"\nUSB处于后台，当前帧率不可测。\n";
@@ -806,7 +806,6 @@ public final class MainActivity extends CameraActivity {
     }
     void clearRuntimeDiagnostics(){
         if(diagnostics!=null)diagnostics.clear();
-        CloudImageUpload.clear();
         toastShort("本机诊断记录已清空");
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
@@ -2548,7 +2547,6 @@ public final class MainActivity extends CameraActivity {
             try{
                 FrameCompressor.EncodedJpeg photo=FrameCompressor.encodeAdjusted(
                     frame.pixels,frame.width,frame.height,CloudImageUpload.enabled()?Integer.MAX_VALUE:1080,rotation,mirror,flip,photoZoom);
-                CloudImageUpload.mark(photo.jpeg,usingPhoneCamera?"phone_book":"usb_book",frame.width,frame.height,frame.pixels.length);
                 if(token!=requestVersion.get())return;
                 CloudProviderStore.Config service=CloudProviderStore.resolve(
                     this,CloudProviderStore.OCR,model);
@@ -2940,7 +2938,6 @@ public final class MainActivity extends CameraActivity {
                 byte[] jpeg=c110Source?
                     (c110Upload==null?current.remoteJpeg:c110Upload.jpeg):
                     phoneStill?still.jpeg:encoded.jpeg;
-                CloudImageUpload.mark(jpeg,phoneStill?"phone_still":c110Source?(current.c110LiveFrame?"c110_live":"c110_still"):(usingPhoneCamera?"phone_preview":"usb"),current.width,current.height,directJpeg?current.remoteJpeg.length:current.pixels.length);
                 long encodingMs=SystemClock.elapsedRealtime()-takenAt;
                 if(token!=requestVersion.get())return;
                 if(diagnostics!=null){

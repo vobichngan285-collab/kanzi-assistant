@@ -44,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          apk=out/BlueStar_Guide_1.0.100_SideBySide.apk
+          apk=out/BlueStar_Guide_1.0.100_Fast.apk
           cp cloud-vision-app/app/build/outputs/apk/debug/app-debug.apk "$apk"
           unzip -tq "$apk"
           unzip -Z1 "$apk" > /tmp/bluestar-apk-entries.txt
@@ -54,14 +54,14 @@ jobs:
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           "$APKSIGNER" verify --verbose "$apk"
           badging=$("$AAPT" dump badging "$apk")
-          grep -Fq "package: name='com.vobich.bluestar.guide1100' versionCode='110' versionName='1.0.100'" <<< "$badging"
-          grep -Fxq "application-label:'蓝星向导 1.0.100'" <<< "$badging"
+          grep -Fq "package: name='com.vobich.bluestar.guide1100fast' versionCode='110' versionName='1.0.100'" <<< "$badging"
+          grep -Fxq "application-label:'蓝星向导 1.0.100 极速'" <<< "$badging"
           grep -Fq "launchable-activity: name='com.vobich.bluestar.cloudprobe.HomeActivity'" <<< "$badging"
-          (cd out && sha256sum BlueStar_Guide_1.0.100_SideBySide.apk > SHA256SUMS.txt)
+          (cd out && sha256sum BlueStar_Guide_1.0.100_Fast.apk > SHA256SUMS.txt)
           cat out/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: BlueStar_Guide_1.0.100_SideBySide
+          name: BlueStar_Guide_1.0.100_Fast
           path: out/*
           if-no-files-found: error
           retention-days: 30

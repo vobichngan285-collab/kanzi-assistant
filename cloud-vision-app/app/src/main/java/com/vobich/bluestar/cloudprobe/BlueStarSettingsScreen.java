@@ -342,7 +342,7 @@ final class BlueStarSettingsScreen {
     }
     private void advanced(){
         row("上次识别结果","查看文字并再次朗读",()->navigate("result",""));
-        row("运行诊断","查看耗时、错误记录及导出日志",
+        row("运行诊断","查看错误记录及导出日志",
             ()->navigate("diagnostics",""));
         heading("最近一次录音诊断");
         note(app.lastMicDiagnostic());
