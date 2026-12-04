@@ -1,0 +1,66 @@
+name: Blue Star phone original JPEG experiment
+on:
+  push:
+    branches:
+      - exp/phone-original-fast-v1099-20261205
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ernestp/AndroidUSBCamera
+          ref: 3.6.0
+          path: cloud-vision-app/third_party/AndroidUSBCamera
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check phone upload size policy
+        run: |
+          mkdir -p /tmp/bluestar-phone-policy
+          javac -d /tmp/bluestar-phone-policy \
+            cloud-vision-app/app/src/main/java/com/vobich/bluestar/cloudprobe/PhoneStillUploadPolicy.java \
+            cloud-vision-app/tests/PhoneStillUploadPolicyTest.java
+          java -cp /tmp/bluestar-phone-policy com.vobich.bluestar.cloudprobe.PhoneStillUploadPolicyTest
+      - name: Prepare pinned UVC sources and launcher icons
+        run: |
+          python3 scripts/patch_usbmonitor.py cloud-vision-app/third_party/AndroidUSBCamera/libuvc/src/main/java/com/jiangdg/usb/USBMonitor.java
+          python3 cloud-vision-app/scripts/patch_pinned_uvc.py
+          cd cloud-vision-app
+          java scripts/GenerateLauncherIcons.java
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build Android arm64 debug APK
+        working-directory: cloud-vision-app
+        run: gradle --no-daemon --no-parallel --max-workers=2 :app:assembleDebug
+      - name: Verify APK and record checksum
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          apk=out/BlueStar_Phone_Original_Fast_1.0.98.apk
+          cp cloud-vision-app/app/build/outputs/apk/debug/app-debug.apk "$apk"
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" > /tmp/bluestar-apk-entries.txt
+          grep -Fxq 'lib/arm64-v8a/libUVCCamera.so' /tmp/bluestar-apk-entries.txt
+          grep -Fxq 'lib/arm64-v8a/libvlc.so' /tmp/bluestar-apk-entries.txt
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          "$APKSIGNER" verify --verbose "$apk"
+          badging=$("$AAPT" dump badging "$apk")
+          grep -Fq "package: name='com.vobich.bluestar.phoneoriginalfast1099' versionCode='109' versionName='1.0.99-image-saving-phone-original-fast'" <<< "$badging"
+          grep -Fq "launchable-activity: name='com.vobich.bluestar.cloudprobe.HomeActivity'" <<< "$badging"
+          (cd out && sha256sum BlueStar_Phone_Original_Fast_1.0.98.apk > SHA256SUMS.txt)
+          cat out/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlueStar_Phone_Original_Fast_1.0.98
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30

@@ -27,6 +27,21 @@ final class PhoneStillJpeg {
         if(original==null||original.length<4)throw new IllegalArgumentException("高清JPEG为空");
         int angle=((clockwiseRotation%360)+360)%360;
         if(angle%90!=0)throw new IllegalArgumentException("无法处理的高清拍照旋转角度");
+        if((uploadMode==PhoneStillUploadPolicy.ORIGINAL||uploadMode==NO_UPLOAD_LIMIT)&&
+           angle==0&&!mirrorX&&!flipY&&
+           (original[0]&255)==0xff&&(original[1]&255)==0xd8&&
+           (original[original.length-2]&255)==0xff&&(original[original.length-1]&255)==0xd9){
+            // When the capture already matches the requested geometry, read only dimensions.
+            BitmapFactory.Options bounds=new BitmapFactory.Options();
+            bounds.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(original,0,original.length,bounds);
+            int width=bounds.outWidth,height=bounds.outHeight;
+            if("image/jpeg".equals(bounds.outMimeType)&&width>0&&height>0&&
+               (uploadMode==NO_UPLOAD_LIMIT||
+                PhoneStillUploadPolicy.scaleFor(width,height,uploadMode)>=0.999)){
+                return new Result(original,width,height);
+            }
+        }
         Bitmap source=BitmapFactory.decodeByteArray(original,0,original.length);
         if(source==null)throw new IllegalArgumentException("无法解码手机高清照片");
         Bitmap finalImage=source;
